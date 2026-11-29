@@ -259,7 +259,35 @@ public partial class HelixViewport : FrameworkElement, IDisposable
             {
                 // The Vulkan submission must finish before the D3D11 copy reads the NT texture.
                 Engine?.WaitForIdle();
-                session.CopyToBackBuffer();
+                KeyedMutexCopyResult copyResult = session.CopyToBackBuffer();
+                if (copyResult == KeyedMutexCopyResult.Timeout)
+                {
+                    _logger.LogDebug(
+                        "Timed out acquiring the D3D11 keyed mutex; skipping this WPF frame."
+                    );
+                    _lastRenderTime = args.RenderingTime;
+                    InvalidateVisual();
+                    return;
+                }
+
+                if (copyResult == KeyedMutexCopyResult.Abandoned)
+                {
+                    _logger.LogError(
+                        "The D3D11 keyed mutex was abandoned; recreating the viewport session."
+                    );
+                    _lastRenderTime = args.RenderingTime;
+                    try
+                    {
+                        _lifecycle.Replace(CreateResources);
+                    }
+                    catch (Exception error)
+                    {
+                        _logger.LogError(error, "Failed to recreate the viewport session.");
+                    }
+
+                    InvalidateVisual();
+                    return;
+                }
             }
             catch (Exception error)
             {

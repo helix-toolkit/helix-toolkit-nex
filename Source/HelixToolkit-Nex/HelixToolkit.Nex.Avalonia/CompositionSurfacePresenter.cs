@@ -107,6 +107,36 @@ internal sealed class CompositionSurfacePresenter : Control
     }
 
     /// <summary>
+    /// Ensures composition initialization has completed and GPU interop is available. Safe to call
+    /// repeatedly; a failed initialization is logged and reported as unavailable.
+    /// </summary>
+    /// <returns><see langword="true"/> when a frame can be presented; otherwise <see langword="false"/>.</returns>
+    public async Task<bool> EnsureReadyAsync()
+    {
+        Task? initializeTask = _initializeTask;
+        if (initializeTask is not null)
+        {
+            try
+            {
+                await initializeTask;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Composition initialization failed; presentation is unavailable.");
+            }
+            finally
+            {
+                if (ReferenceEquals(_initializeTask, initializeTask))
+                {
+                    _initializeTask = null;
+                }
+            }
+        }
+
+        return _interop is not null && _surface is not null;
+    }
+
+    /// <summary>
     /// Imports the described shared engine image through <see cref="ICompositionGpuInterop"/> and
     /// updates the composition drawing surface with it, keeping the surface visual sized to the control.
     /// When GPU interop is unavailable, or the described image has a zero dimension, presentation is
@@ -114,35 +144,26 @@ internal sealed class CompositionSurfacePresenter : Control
     /// </summary>
     /// <param name="image">The platform-neutral description of the shared engine output image.</param>
     /// <param name="sync">The synchronization step used to update the surface (keyed mutex on Windows, semaphore on Linux).</param>
-    public async Task PresentAsync(SharedImageDescription image, ISurfaceUpdateSync sync)
+    /// <returns><see langword="true"/> when the frame was presented; otherwise <see langword="false"/>.</returns>
+    public async Task<bool> PresentAsync(SharedImageDescription image, ISurfaceUpdateSync sync)
     {
         ArgumentNullException.ThrowIfNull(image);
         ArgumentNullException.ThrowIfNull(sync);
 
-        if (_initializeTask is not null)
+        if (!await EnsureReadyAsync())
         {
-            try
-            {
-                await _initializeTask;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Composition initialization failed; skipping presentation.");
-                _initializeTask = null;
-                return;
-            }
-            _initializeTask = null;
-        }
-
-        if (_interop is null || _surface is null)
-        {
-            // GPU interop unavailable in this render session; skip presentation.
-            return;
+            return false;
         }
 
         if (image.Width == 0 || image.Height == 0)
         {
-            return;
+            return false;
+        }
+
+        CompositionDrawingSurface? surface = _surface;
+        if (surface is null)
+        {
+            return false;
         }
 
         // Reuse the previously imported image while the shared texture is unchanged; only re-import on
@@ -156,7 +177,7 @@ internal sealed class CompositionSurfacePresenter : Control
         // platform wait/signal (keyed-mutex acquire/release on Windows, semaphore wait/signal on Linux).
         try
         {
-            await sync.UpdateAsync(_surface, imported);
+            await sync.UpdateAsync(surface, imported);
         }
         catch (Exception ex) when (OperatingSystem.IsWindows())
         {
@@ -167,6 +188,8 @@ internal sealed class CompositionSurfacePresenter : Control
                 ex
             );
         }
+
+        return true;
     }
 
     /// <summary>
