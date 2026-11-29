@@ -8,15 +8,14 @@ using HelixToolkit.Nex.Engine.Cameras;
 using HelixToolkit.Nex.Graphics;
 using HelixToolkit.Nex.Graphics.Vulkan;
 using HelixToolkit.Nex.Interop;
+#if WINDOWS
 using HelixToolkit.Nex.Interop.DirectX;
+#endif
 using HelixToolkit.Nex.Rendering;
 using HelixToolkit.Nex.Rendering.PostEffects;
 using HelixToolkit.Nex.Rendering.RenderNodes;
 using HelixToolkit.Nex.Scene;
 using SceneSamples;
-#if WINDOWS
-using HelixToolkit.Nex.Interop.DirectX;
-#endif
 using Format = HelixToolkit.Nex.Graphics.Format;
 
 namespace AvaloniaInterop;
@@ -131,18 +130,31 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     {
         if (OperatingSystem.IsWindows())
         {
-            // Windows path: create a D3D11 device to obtain the adapter LUID, then build a headless
-            // Vulkan context with Win32 external memory bound to that same adapter so the engine's Vulkan
-            // output can be shared into a D3D11 NT-handle texture.
-            using var d3d11 = new D3D11DeviceManager();
+            // Windows path: build a headless Vulkan context with Win32 external memory. The D3D11
+            // shared texture used by the Avalonia bridge follows the Vulkan physical device LUID.
+            // Avalonia's compositor normally lives on the display adapter, and an NT-handle texture
+            // can only be imported by a compositor on the same adapter, so use the display adapter
+            // (D3D9 adapter 0) instead of the adapter with the most dedicated memory. On a hybrid
+            // laptop without a MUX switch that is normally the integrated GPU; after a MUX switch
+            // it is the discrete GPU.
+#if WINDOWS
             _vulkanContext = VulkanBuilder.CreateHeadless(
                 new VulkanContextConfig
                 {
                     EnableExternalMemoryWin32 = true,
-                    RequiredDeviceLuid = d3d11.AdapterLuid,
+                    RequiredDeviceLuid = D3D9AdapterInfo.GetAdapterLuid(),
                     EnableValidation = true,
                 }
             );
+#else
+            _vulkanContext = VulkanBuilder.CreateHeadless(
+                new VulkanContextConfig
+                {
+                    EnableExternalMemoryWin32 = true,
+                    EnableValidation = true,
+                }
+            );
+#endif
         }
         else if (OperatingSystem.IsLinux())
         {

@@ -1,7 +1,10 @@
 using HelixToolkit.Nex.Graphics;
+using HelixToolkit.Nex.Graphics.Vulkan;
 using HelixToolkit.Nex.Interop;
 using HelixToolkit.Nex.Interop.DirectX;
+using Vortice.Direct3D11;
 using Vortice.Direct3D9;
+using Vortice.DXGI;
 using Vortice.Vulkan;
 
 namespace HelixToolkit.Nex.Wpf;
@@ -13,6 +16,8 @@ internal sealed class ViewportSession : IDisposable
 {
     private IDirect3DTexture9? _backBuffer;
     private IDirect3DSurface9? _surface;
+    private D3D11DeviceManager? _d3d11Manager;
+    private ID3D11Texture2D? _copyTarget;
     private SharedTextureResult? _sharedTexture;
     private ImportedVulkanTexture? _importedTexture;
     private nint _sharedHandle;
@@ -29,6 +34,42 @@ internal sealed class ViewportSession : IDisposable
     /// Gets the imported Vulkan render target.
     /// </summary>
     public ImportedVulkanTexture ImportedTexture => _importedTexture!;
+
+    /// <summary>
+    /// Gets whether the Vulkan render target must be copied into the D3D9 back buffer after each
+    /// frame. This is the fallback for adapters (notably Intel integrated GPUs) that cannot import
+    /// a D3D9 KMT handle into Vulkan.
+    /// </summary>
+    public bool RequiresCopy => _copyTarget is not null;
+
+    /// <summary>
+    /// Copies the rendered NT-handle texture into the D3D9-opened back buffer. Only valid when
+    /// <see cref="RequiresCopy"/> is <c>true</c>.
+    /// </summary>
+    /// <remarks>
+    /// The NT texture is created with <c>SharedKeyedMutex</c> because Intel requires the flag.
+    /// The caller waits for the engine to go idle before invoking this method so the Vulkan write
+    /// has completed; the D3D11 copy still acquires key 0 because a keyed-mutex texture cannot be
+    /// accessed without ownership, even by the device that created it.
+    /// </remarks>
+    public void CopyToBackBuffer()
+    {
+        if (_copyTarget is null || _sharedTexture is null || _d3d11Manager is null)
+        {
+            return;
+        }
+
+        using IDXGIKeyedMutex keyedMutex = _sharedTexture.Texture.QueryInterface<IDXGIKeyedMutex>();
+        keyedMutex.AcquireSync(0, 100);
+        try
+        {
+            _d3d11Manager.DeviceContext.CopyResource(_copyTarget, _sharedTexture.Texture);
+        }
+        finally
+        {
+            keyedMutex.ReleaseSync(0);
+        }
+    }
 
     /// <summary>
     /// Creates a fully initialized viewport session.
@@ -83,32 +124,100 @@ internal sealed class ViewportSession : IDisposable
         uint height
     )
     {
-        // 1. D3D9 shared back buffer (X8R8G8B8)
+        // The D3D9, D3D11, and Vulkan devices must all be on the same adapter. Validate this
+        // before creating any shared resources so a misconfigured engine produces a clear error
+        // instead of an E_INVALIDARG from OpenSharedResource or a Vulkan import failure.
+        if (!LuidUtils.Matches(d3d9Manager.AdapterLuid, d3d11Manager.AdapterLuid))
+        {
+            throw new InvalidOperationException(
+                $"The D3D9 adapter LUID '{Convert.ToHexString(d3d9Manager.AdapterLuid)}' does not "
+                    + $"match the D3D11 adapter LUID '{Convert.ToHexString(d3d11Manager.AdapterLuid)}'. "
+                    + "Create the D3D11 device with D3D9AdapterInfo.GetAdapterLuid()."
+            );
+        }
+
+        byte[]? engineLuid = VulkanContextInterop.GetPhysicalDeviceLuid(context);
+        if (
+            engineLuid is not null
+            && !LuidUtils.Matches(engineLuid, d3d11Manager.AdapterLuid)
+        )
+        {
+            throw new InvalidOperationException(
+                $"The Vulkan device LUID '{Convert.ToHexString(engineLuid)}' does not match the "
+                    + $"D3D9 adapter LUID '{Convert.ToHexString(d3d11Manager.AdapterLuid)}'. "
+                    + "Create the Vulkan context with RequiredDeviceLuid = D3D9AdapterInfo.GetAdapterLuid()."
+            );
+        }
+
+        // 1. Prefer the zero-copy D3D9 KMT path when the Vulkan driver supports importing a
+        //    KMT handle for this format. Intel integrated GPUs reject KMT imports, so use an
+        //    NT-handle render target and copy it into the D3D9 back buffer each frame.
+        bool supportsKmt = VulkanExternalMemoryImporter.IsHandleTypeSupported(
+            context,
+            VkExternalMemoryHandleTypeFlags.D3D11TextureKMT,
+            VkFormat.B8G8R8A8Unorm
+        );
+
+        // The fallback copies with CopyResource, which requires identical D3D11 formats.
+        // X8R8G8B8 opens as B8G8R8X8, so use A8R8G8B8 for the copy path to match the
+        // B8G8R8A8 NT-handle texture.
+        var d3d9Format = supportsKmt
+            ? Vortice.Direct3D9.Format.X8R8G8B8
+            : Vortice.Direct3D9.Format.A8R8G8B8;
+
+        // 2. D3D9 shared back buffer.
         _backBuffer = d3d9Manager.Device.CreateTexture(
             width,
             height,
             1u,
-            Usage.RenderTarget,
-            Vortice.Direct3D9.Format.X8R8G8B8,
+            Vortice.Direct3D9.Usage.RenderTarget,
+            d3d9Format,
             Pool.Default,
             ref _sharedHandle
         );
 
-        // 2. Surface level 0 for D3DImage.SetBackBuffer
+        // 3. Surface level 0 for D3DImage.SetBackBuffer
         _surface = _backBuffer.GetSurfaceLevel(0u);
+        _d3d11Manager = d3d11Manager;
 
-        // 3. Open on D3D11 and get KMT handle
-        _sharedTexture = SharedTextureFactory.CreateForWpf(d3d11Manager, _sharedHandle);
-
-        // 4. Import into Vulkan as B8G8R8A8Unorm
-        _importedTexture = VulkanExternalMemoryImporter.Import(
-            context,
-            _sharedTexture.SharedHandle,
-            VkExternalMemoryHandleTypeFlags.D3D11TextureKMT,
-            VkFormat.B8G8R8A8Unorm,
-            width,
-            height
-        );
+        if (supportsKmt)
+        {
+            _sharedTexture = SharedTextureFactory.CreateForWpf(
+                d3d11Manager,
+                _sharedHandle
+            );
+            _importedTexture = VulkanExternalMemoryImporter.Import(
+                context,
+                _sharedTexture.SharedHandle,
+                VkExternalMemoryHandleTypeFlags.D3D11TextureKMT,
+                VkFormat.B8G8R8A8Unorm,
+                width,
+                height
+            );
+        }
+        else
+        {
+            // The D3D11 device must still be on the same adapter as D3D9 so the back buffer
+            // can be opened and used as the CopyResource destination.
+            _copyTarget = SharedTextureFactory.OpenSharedTexture(
+                d3d11Manager,
+                _sharedHandle
+            );
+            _sharedTexture = SharedTextureFactory.CreateSharedNtTexture(
+                d3d11Manager,
+                width,
+                height,
+                Vortice.DXGI.Format.B8G8R8A8_UNorm
+            );
+            _importedTexture = VulkanExternalMemoryImporter.Import(
+                context,
+                _sharedTexture.SharedHandle,
+                VkExternalMemoryHandleTypeFlags.D3D11Texture,
+                VkFormat.B8G8R8A8Unorm,
+                width,
+                height
+            );
+        }
     }
 
     /// <summary>
@@ -125,8 +234,10 @@ internal sealed class ViewportSession : IDisposable
         var failures = new List<Exception>();
         TryDispose(ref _importedTexture, failures);
         TryDispose(ref _sharedTexture, failures);
+        TryDispose(ref _copyTarget, failures);
         TryDispose(ref _surface, failures);
         TryDispose(ref _backBuffer, failures);
+        _d3d11Manager = null;
         _sharedHandle = 0;
 
         if (failures.Count > 0)

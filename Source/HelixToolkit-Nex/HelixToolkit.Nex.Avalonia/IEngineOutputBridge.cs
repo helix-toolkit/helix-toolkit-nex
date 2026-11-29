@@ -27,10 +27,11 @@ public interface IEngineOutputBridge : IDisposable
 
     /// <summary>
     /// The synchronization info passed to <c>Engine.Submit</c> for the engine write. On Windows this
-    /// carries the keyed-mutex keys/handles for the shared D3D11 texture
-    /// (<see cref="KeyedMutexSyncType.D3D11SharedFence"/>); on Linux it carries the exported binary
-    /// semaphore handles (<see cref="KeyedMutexSyncType.ExternalSemaphore"/>) the engine signals/waits
-    /// to serialize its write against the compositor read.
+    /// is <c>default</c>: the control acquires and releases the D3D11 keyed mutex directly through
+    /// <see cref="AcquireForEngine"/> and <see cref="ReleaseForCompositor"/> because an NT-handle
+    /// import cannot use Vulkan's keyed-mutex extension. On Linux it carries the exported binary
+    /// semaphore handles (<see cref="KeyedMutexSyncType.ExternalSemaphore"/>) the engine
+    /// signals/waits to serialize its write against the compositor read.
     /// </summary>
     KeyedMutexSyncInfo EngineSyncInfo { get; }
 
@@ -57,4 +58,25 @@ public interface IEngineOutputBridge : IDisposable
     /// Single-buffered implementations treat this as a no-op.
     /// </summary>
     void AdvanceFrame();
+
+    /// <summary>
+    /// Acquires the shared image for the engine write. Windows implementations use the D3D11 keyed
+    /// mutex directly instead of passing it to Vulkan, because the NT-handle import is not a KMT
+    /// handle and the Vulkan keyed-mutex extension therefore cannot release it for the compositor.
+    /// Platforms whose engine submit already owns the synchronization treat this as a no-op.
+    /// </summary>
+    void AcquireForEngine() { }
+
+    /// <summary>
+    /// Releases the shared image to the compositor after the engine write has completed. Must only be
+    /// called after the GPU work has finished, so the compositor cannot observe a partially written
+    /// frame.
+    /// </summary>
+    void ReleaseForCompositor() { }
+
+    /// <summary>
+    /// Releases an acquired shared image without handing it to the compositor, used when a frame was
+    /// not rendered after <see cref="AcquireForEngine"/> succeeded.
+    /// </summary>
+    void AbortFrame() { }
 }

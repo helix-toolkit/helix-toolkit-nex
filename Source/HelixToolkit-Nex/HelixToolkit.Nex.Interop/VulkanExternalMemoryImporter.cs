@@ -163,6 +163,40 @@ public static class VulkanExternalMemoryImporter
     }
 
     /// <summary>
+    /// Returns whether the current Vulkan device can import the given handle type for the given
+    /// format. This is a non-throwing capability probe used to choose between the KMT and NT
+    /// interop paths.
+    /// </summary>
+    /// <param name="context">The Vulkan context to query.</param>
+    /// <param name="handleType">The external memory handle type to test.</param>
+    /// <param name="format">The image format to test.</param>
+    public static unsafe bool IsHandleTypeSupported(
+        IContext context,
+        VkExternalMemoryHandleTypeFlags handleType,
+        VkFormat format
+    )
+    {
+        if (context is not VulkanContext ctx)
+        {
+            return false;
+        }
+
+        try
+        {
+            var features = QueryExternalMemoryFeatures(
+                ctx.VkPhysicalDevice,
+                format,
+                handleType
+            );
+            return (features & VkExternalMemoryFeatureFlags.Importable) != 0;
+        }
+        catch (NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Determines whether dedicated allocation is required based on external memory feature flags.
     /// Returns true when <see cref="VkExternalMemoryFeatureFlags.DedicatedOnly"/> is set.
     /// </summary>

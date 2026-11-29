@@ -154,7 +154,19 @@ internal sealed class CompositionSurfacePresenter : Control
 
         // Update the surface with the freshly written frame; the sync abstraction performs the
         // platform wait/signal (keyed-mutex acquire/release on Windows, semaphore wait/signal on Linux).
-        await sync.UpdateAsync(_surface, imported);
+        try
+        {
+            await sync.UpdateAsync(_surface, imported);
+        }
+        catch (Exception ex) when (OperatingSystem.IsWindows())
+        {
+            throw new InvalidOperationException(
+                "The Avalonia compositor could not consume the D3D11 shared texture. The compositor "
+                    + "and the engine must use the same GPU adapter. Create the Vulkan context with "
+                    + "RequiredDeviceLuid = D3D9AdapterInfo.GetAdapterLuid().",
+                ex
+            );
+        }
     }
 
     /// <summary>
@@ -236,7 +248,19 @@ internal sealed class CompositionSurfacePresenter : Control
         }
 
         var platformHandle = new PlatformHandle(key, image.ExternalHandleType);
-        return _interop!.ImportImage(platformHandle, properties);
+        try
+        {
+            return _interop!.ImportImage(platformHandle, properties);
+        }
+        catch (Exception ex) when (OperatingSystem.IsWindows())
+        {
+            throw new InvalidOperationException(
+                "Importing the D3D11 shared texture into the Avalonia compositor failed. The "
+                    + "compositor and the engine must use the same GPU adapter. Create the Vulkan "
+                    + "context with RequiredDeviceLuid = D3D9AdapterInfo.GetAdapterLuid().",
+                ex
+            );
+        }
     }
 
     /// <summary>Disposes and clears every cached imported image.</summary>
