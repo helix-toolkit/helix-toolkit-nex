@@ -1,4 +1,3 @@
-```markdown
 # HelixToolkit.Nex.Wpf
 
 HelixToolkit.Nex.Wpf is a package designed to integrate the HelixToolkit.Nex 3D graphics engine with Windows Presentation Foundation (WPF) applications. It provides a seamless way to render 3D content within WPF applications using the Vulkan API, leveraging Direct3D9 for interop with WPF's D3DImage.
@@ -9,6 +8,8 @@ HelixToolkit.Nex.Wpf bridges the gap between the HelixToolkit.Nex engine and WPF
 
 Key concepts include:
 - **D3D9 and Vulkan Interop**: Uses Direct3D9 to create shared textures for WPF's D3DImage, which are then imported into Vulkan for rendering.
+- **Adapter selection**: The D3D9Ex device always uses adapter 0 (the display adapter). `HelixViewport` creates its D3D11 device on the same LUID and validates that the externally owned engine's Vulkan device also matches. Create the engine with `RequiredDeviceLuid = D3D9AdapterInfo.GetAdapterLuid()`.
+- **KMT / NT-handle fallback**: On adapters that support KMT imports (for example NVIDIA), the D3D9 shared texture is imported directly with zero copies. On adapters that do not (for example Intel integrated GPUs), the viewport renders into an NT-handle texture and copies it into the D3D9 back buffer each frame.
 - **Viewport Management**: Provides a `HelixViewport` control for hosting 3D content, supporting multiple viewports sharing a single engine instance.
 - **Dependency Properties**: Simplifies the creation and management of dependency properties within WPF.
 
@@ -28,6 +29,23 @@ Key concepts include:
 var viewport = new HelixViewport();
 // Handle viewport events and rendering logic
 ```
+
+### Creating an engine for the viewport
+
+```csharp
+using var d3d11 = new D3D11DeviceManager(D3D9AdapterInfo.GetAdapterLuid());
+using var context = VulkanBuilder.CreateHeadless(new VulkanContextConfig
+{
+    EnableExternalMemoryWin32 = true,
+    RequiredDeviceLuid = d3d11.AdapterLuid,
+});
+var engine = EngineBuilder.Create(context)
+    .WithDefaultNodes()
+    .WithInteropTarget(EngineInteropTarget.WPF)
+    .Build();
+```
+
+The viewport throws `InvalidOperationException` when the engine's Vulkan LUID does not match the D3D9 adapter, because the shared texture cannot be opened across adapters.
 
 ### Viewport Lifetime
 
@@ -61,16 +79,5 @@ using (var deviceManager = new D3D9DeviceManager())
 
 - **Design Patterns**: The package employs the Factory pattern for creating shared textures and importing them into Vulkan. It also uses the Observer pattern for event handling in the `HelixViewport`.
 - **Dependencies**: Relies on the Vortice.Direct3D9 library for Direct3D9 operations and the HelixToolkit.Nex engine for Vulkan rendering.
-- **Interop Strategy**: Utilizes VK_KHR_external_memory_win32 for sharing textures between Direct3D9 and Vulkan, ensuring efficient resource management and rendering performance.
-
-## Recent Changes
-
-- **Platform Support Update**: The project now conditionally targets `net9.0-windows` for Windows platforms and `net9.0` for Linux platforms, reflecting improved cross-platform compatibility.
-- **HelixViewport Rendering Update**: The `Render` method now requires the imported texture handle as a parameter to ensure the correct texture is used during rendering. This change improves the clarity and correctness of the rendering process by explicitly passing the texture handle.
-- **Configuration Management**: Added explicit configuration management with `Debug` and `Release` configurations to streamline build processes.
-- **Gamma Correction**: Enabled gamma correction in the `HelixViewport` by default to improve color accuracy in rendered scenes.
-- **Resource Management**: Added `EnsureSize` method in `HelixViewport` to handle dynamic resizing of resources, ensuring the viewport adapts to size changes efficiently.
-- **Event Handling Update**: Removed the `BeforeRender` event from `HelixViewport` to streamline the rendering process and reduce complexity.
-- **D3DImage Management**: Improved D3DImage locking and unlocking logic to ensure thread safety and rendering correctness.
-- **Project Reference Update**: Added a project reference to `HelixToolkit.Nex.Interop` to facilitate shared resource management across different platform targets.
-```
+- **Interop Strategy**: Utilizes `VK_KHR_external_memory_win32` for sharing textures between Direct3D9 and Vulkan. The KMT path is zero-copy; the NT-handle fallback uses a per-frame `CopyResource` after `Engine.WaitForIdle()`.
+- **GPU switching**: After a MUX switch, D3D9 adapter 0 becomes the discrete GPU, so the same code uses the KMT path without configuration changes.

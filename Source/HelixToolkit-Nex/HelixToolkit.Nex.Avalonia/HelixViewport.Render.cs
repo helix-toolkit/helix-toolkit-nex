@@ -3,6 +3,8 @@ using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
 using HelixToolkit.Nex.Graphics;
+using HelixToolkit.Nex.Graphics.Vulkan;
+using HelixToolkit.Nex.Interop.DirectX;
 using Microsoft.Extensions.Logging;
 
 namespace HelixToolkit.Nex.Avalonia;
@@ -316,7 +318,37 @@ public partial class HelixViewport
             // Measure the engine render (CPU record + submit) separately from the present wait so the
             // two costs can be compared when diagnosing the frame rate.
             long renderStart = System.Diagnostics.Stopwatch.GetTimestamp();
-            bool rendered = Render(width, height, _bridge.EngineTarget);
+            bool acquired = false;
+            bool handedToCompositor = false;
+            bool rendered = false;
+            try
+            {
+                // The Windows NT-handle path cannot use Vulkan's keyed-mutex submit info (the import
+                // is not a KMT handle), so the engine write is bracketed by explicit D3D11 keyed
+                // mutex acquire/release calls on the shared texture. The compositor acquires the
+                // released key and releases the engine-acquire key back.
+                _bridge.AcquireForEngine();
+                acquired = true;
+
+                rendered = Render(width, height, _bridge.EngineTarget);
+
+                if (rendered && OperatingSystem.IsWindows())
+                {
+                    // The compositor must not read the texture until the Vulkan submission that
+                    // writes it has completed. On Linux the exported semaphore passed through
+                    // EngineSyncInfo already serializes the compositor read.
+                    Engine?.WaitForIdle();
+                    _bridge.ReleaseForCompositor();
+                    handedToCompositor = true;
+                }
+            }
+            finally
+            {
+                if (acquired && !handedToCompositor)
+                {
+                    _bridge.AbortFrame();
+                }
+            }
             double renderMs = System
                 .Diagnostics.Stopwatch.GetElapsedTime(renderStart)
                 .TotalMilliseconds;
@@ -482,19 +514,62 @@ public partial class HelixViewport
         // two and avoiding the single-texture keyed-mutex/semaphore stall that otherwise halves the
         // frame rate.
         var buffers = new IEngineOutputBridge[OutputBufferCount];
-        for (int i = 0; i < buffers.Length; i++)
+        D3D11DeviceManager? d3d11Manager = null;
+        if (OperatingSystem.IsWindows())
         {
-            buffers[i] = CreateSingleBridge(context, width, height);
+            // Create one device for all buffers, on the same adapter as the engine's Vulkan
+            // physical device. The compositor imports the shared NT texture, so the engine and the
+            // D3D11 device must use the same LUID. Do not fall back to the max-memory adapter:
+            // that can silently select a different GPU than the compositor.
+            byte[]? luid = VulkanContextInterop.GetPhysicalDeviceLuid(context);
+            if (luid is null)
+            {
+                throw new InvalidOperationException(
+                    "The Vulkan context does not expose a valid physical-device LUID. Windows "
+                        + "shared-texture interop requires a Vulkan device with a matching DXGI adapter."
+                );
+            }
+
+            d3d11Manager = new D3D11DeviceManager(luid);
         }
-        return new BufferedEngineOutputBridge(buffers);
+
+        try
+        {
+            for (int i = 0; i < buffers.Length; i++)
+            {
+                buffers[i] = CreateSingleBridge(context, width, height, d3d11Manager);
+            }
+            return new BufferedEngineOutputBridge(buffers, d3d11Manager);
+        }
+        catch
+        {
+            foreach (IEngineOutputBridge? buffer in buffers)
+            {
+                buffer?.Dispose();
+            }
+            d3d11Manager?.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Creates one single-buffer platform bridge (Windows shared texture or Linux external memory).</summary>
-    private static IEngineOutputBridge CreateSingleBridge(IContext context, uint width, uint height)
+    private static IEngineOutputBridge CreateSingleBridge(
+        IContext context,
+        uint width,
+        uint height,
+        D3D11DeviceManager? d3d11Manager = null
+    )
     {
         if (OperatingSystem.IsWindows())
         {
-            return new WindowsSharedTextureBridge(context, width, height);
+            if (d3d11Manager is null)
+            {
+                throw new InvalidOperationException(
+                    "A D3D11 device is required for the Windows shared-texture bridge."
+                );
+            }
+
+            return new WindowsSharedTextureBridge(context, width, height, d3d11Manager);
         }
         return new LinuxExternalMemoryBridge(context, width, height);
     }

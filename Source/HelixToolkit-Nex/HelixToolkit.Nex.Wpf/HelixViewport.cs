@@ -21,6 +21,16 @@ namespace HelixToolkit.Nex.Wpf;
 /// and scene data each frame. The optional <see cref="BeforeRender"/> event is raised
 /// as a read-only notification after the client update.
 /// </para>
+/// <para>
+/// On hybrid-GPU systems the externally owned engine must use the same adapter as the D3D9Ex
+/// device that backs <c>D3DImage</c>. Create the Vulkan context with
+/// <c>RequiredDeviceLuid = D3D9AdapterInfo.GetAdapterLuid()</c>; otherwise the D3D9 shared texture
+/// cannot be opened on the D3D11 device. The viewport validates this LUID and throws
+/// <see cref="InvalidOperationException"/> when the engine uses a different adapter. When the
+/// adapter does not support KMT imports (for example Intel integrated GPUs), the viewport
+/// transparently uses an NT-handle render target and copies it into the D3DImage back buffer each
+/// frame.
+/// </para>
 /// </summary>
 public partial class HelixViewport : FrameworkElement, IDisposable
 {
@@ -143,8 +153,9 @@ public partial class HelixViewport : FrameworkElement, IDisposable
             // 1. D3D9 device for the D3DImage back buffer
             _d3d9Manager ??= new D3D9DeviceManager();
 
-            // 2. D3D11 device for shared texture interop
-            _d3d11Manager ??= new D3D11DeviceManager();
+            // 2. D3D11 device for shared texture interop. It must live on the same adapter as
+            //    the D3D9 device, otherwise OpenSharedResource fails with E_INVALIDARG.
+            _d3d11Manager ??= new D3D11DeviceManager(_d3d9Manager.AdapterLuid);
         }
         catch (Exception error)
         {
@@ -241,6 +252,20 @@ public partial class HelixViewport : FrameworkElement, IDisposable
             || !Render((float)ActualWidth, (float)ActualHeight, session.ImportedTexture.Handle)
         )
             return;
+
+        if (session.RequiresCopy)
+        {
+            try
+            {
+                // The Vulkan submission must finish before the D3D11 copy reads the NT texture.
+                Engine?.WaitForIdle();
+                session.CopyToBackBuffer();
+            }
+            catch (Exception error)
+            {
+                _logger.LogError(error, "Failed to copy the rendered texture into the D3D9 back buffer.");
+            }
+        }
 
         _lastRenderTime = args.RenderingTime;
         InvalidateVisual();

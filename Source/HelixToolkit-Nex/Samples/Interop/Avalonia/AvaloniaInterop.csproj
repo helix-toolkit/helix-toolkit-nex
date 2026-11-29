@@ -13,6 +13,10 @@
         <EnableAvaloniaXamlCompilation>true</EnableAvaloniaXamlCompilation>
     </PropertyGroup>
 
+    <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Windows')) And !$(Configuration.Contains('Linux'))">
+        <DefineConstants>$(DefineConstants);WINDOWS</DefineConstants>
+    </PropertyGroup>
+
     <ItemGroup>
         <PackageReference Include="Avalonia" Version="12.*" />
         <PackageReference Include="Avalonia.Desktop" Version="12.*" />

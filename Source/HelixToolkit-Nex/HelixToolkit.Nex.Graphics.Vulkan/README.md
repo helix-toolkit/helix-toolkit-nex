@@ -1,4 +1,3 @@
-```markdown
 # HelixToolkit.Nex.Graphics.Vulkan
 
 HelixToolkit.Nex.Graphics.Vulkan is a C# package that provides a robust and efficient interface for 3D graphics rendering using the Vulkan API. It is part of the HelixToolkit-Nex engine, designed to leverage Vulkan's capabilities for high-performance graphics applications.
@@ -26,6 +25,7 @@ Key features include:
 | `VulkanImmediateCommands`     | Handles immediate command buffer execution and synchronization.             |
 | `VulkanPipelineBuilder`       | Facilitates the creation of Vulkan graphics pipelines.                      |
 | `VulkanStagingDevice`         | Manages staging buffers for efficient data transfer to the GPU.             |
+| `VulkanContextInterop`        | Public helpers for interop layers; exposes the selected physical-device LUID. |
 | `BarrierPlanner`              | Provides GPU-free helpers for deciding what barriers to emit.               |
 | `Bindings` (enum)             | Defines descriptor set binding points for Vulkan pipelines.                 |
 | `DeviceQueues`                | Manages Vulkan device queues for graphics, compute, and transfer operations.|
@@ -41,13 +41,29 @@ var config = new VulkanContextConfig
     EnableVma = true,
     TerminateOnValidationError = false,
     PreferredPresentMode = VkPresentModeKHR.FifoRelaxed,
-    ForceIntegratedGPU = false,
+    ForceIntegratedGPU = false, // ignored when RequiredDeviceLuid is set
+    RequiredDeviceLuid = null,  // set to a DXGI/D3D9 adapter LUID for interop
     MaxStagingBufferSize = 128u * 1024u * 1024u,
     EnableExternalMemoryFd = true // Enable external memory FD for Linux interop
 };
 
 var context = VulkanBuilder.Create(config, windowHandle, displayHandle);
 ```
+
+### Selecting an adapter for external-memory interop
+
+When sharing textures with D3D11 (WPF, WinUI, or Avalonia on Windows), select the physical device whose LUID matches the DXGI adapter:
+
+```csharp
+byte[] adapterLuid = D3D9AdapterInfo.GetAdapterLuid();
+var config = new VulkanContextConfig
+{
+    EnableExternalMemoryWin32 = true,
+    RequiredDeviceLuid = adapterLuid,
+};
+```
+
+`RequiredDeviceLuid` takes precedence over `ForceIntegratedGPU`. Use `VulkanContextInterop.GetPhysicalDeviceLuid(context)` to read the selected device's LUID when building the matching D3D11 device. When the required LUID is not found, context creation fails with an error listing the available device LUIDs.
 
 ### Recording Commands
 
@@ -175,4 +191,3 @@ Dependencies:
 ## Compatibility
 
 - Updated to target .NET 9.0 for improved performance and feature support.
-```

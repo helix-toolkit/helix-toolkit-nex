@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup Condition="!$([MSBuild]::IsOSPlatform('Linux'))">
         <TargetFramework>net9.0-windows</TargetFramework>
         <UseWPF>true</UseWPF>
@@ -27,6 +27,7 @@
 
     <ItemGroup Condition="!$([MSBuild]::IsOSPlatform('Linux'))">
         <ProjectReference Include="..\HelixToolkit.Nex.Engine\HelixToolkit.Nex.Engine.csproj" />
+        <ProjectReference Include="..\HelixToolkit.Nex.Graphics.Vulkan\HelixToolkit.Nex.Graphics.Vulkan.csproj" />
         <ProjectReference Include="..\HelixToolkit.Nex.Interop.DirectX\HelixToolkit.Nex.Interop.DirectX.csproj" />
     </ItemGroup>
     <ItemGroup Condition="!$([MSBuild]::IsOSPlatform('Linux'))">

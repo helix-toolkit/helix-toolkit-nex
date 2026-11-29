@@ -192,6 +192,13 @@ internal sealed partial class VulkanContext
 
     public string DeviceName { get; private set; } = string.Empty;
 
+    /// <summary>
+    /// The 8-byte LUID reported by <c>VkPhysicalDeviceIDProperties</c> for the selected physical
+    /// device, or <c>null</c> when the driver does not expose a valid LUID. Used by the interop
+    /// layer to create its D3D11 device on the same adapter as Vulkan.
+    /// </summary>
+    public byte[]? PhysicalDeviceLuid { get; private set; }
+
     public ref readonly VkPhysicalDeviceProperties2 VkPhysicalDeviceProperties2 =>
         ref _vkPhysicalDeviceProperties2;
     public ref readonly VkPhysicalDeviceVulkan11Properties VkPhysicalDeviceVulkan11Properties =>

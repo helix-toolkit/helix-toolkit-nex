@@ -7,9 +7,13 @@ namespace HelixToolkit.Nex.Interop.DirectX;
 
 /// <summary>
 /// Manages the D3D11 device and provides the DXGI adapter LUID.
-/// Shared by both WPF and WinUI paths.
-/// Only supports creating a single D3D11 device for the discrete GPU, as that's the only scenario where the LUID is needed to correlate with Vulkan.
-/// Does not support software adapters or multiple GPUs or integrated GPU.
+/// Shared by the WPF, WinUI, and Avalonia interop paths.
+/// <para>
+/// By default the adapter with the most dedicated video memory is selected, preserving the
+/// historical discrete-GPU behavior. Callers that need a specific adapter can pass an explicit
+/// 8-byte LUID. The WPF and Avalonia interop paths use the LUID of the display adapter so that
+/// their shared textures can be opened or imported on the same adapter.
+/// </para>
 /// </summary>
 public sealed unsafe class D3D11DeviceManager : IDisposable
 {
@@ -34,24 +38,53 @@ public sealed unsafe class D3D11DeviceManager : IDisposable
     /// </summary>
     public byte[] AdapterLuid { get; }
 
+    /// <summary>
+    /// Creates a device using the adapter with the most dedicated video memory.
+    /// </summary>
     public D3D11DeviceManager()
+        : this(null, false) { }
+
+    /// <summary>
+    /// Creates a device on the adapter with the supplied 8-byte LUID.
+    /// </summary>
+    /// <param name="adapterLuid">
+    /// The LUID of the DXGI adapter to use. The value must be exactly 8 bytes, in the same
+    /// little-endian layout as <see cref="AdapterLuid"/> and
+    /// <c>VulkanContextConfig.RequiredDeviceLuid</c>.
+    /// </param>
+    public D3D11DeviceManager(byte[] adapterLuid)
+        : this(adapterLuid, true) { }
+
+    private D3D11DeviceManager(byte[]? adapterLuid, bool requireLuid)
     {
+        if (requireLuid && !LuidUtils.IsValid(adapterLuid))
+        {
+            throw new ArgumentException(
+                "A LUID-based adapter selection requires an 8-byte LUID.",
+                nameof(adapterLuid)
+            );
+        }
+
         DXGI.CreateDXGIFactory1(out IDXGIFactory1? factory).CheckError();
         using var f = factory;
         if (factory == null)
         {
             throw new InvalidOperationException("Failed to create DXGI Factory.");
         }
-        using var adapter = FindDiscreteGraphicCard(factory);
+
+        using var adapter = FindAdapter(factory, requireLuid ? adapterLuid : null);
         if (adapter is null)
         {
-            throw new NotSupportedException("No suitable discrete graphics card found.");
+            throw new NotSupportedException("No suitable graphics card found.");
         }
+
         _logger.LogInformation(
-            "Using adapter: {Description}, Dedicated Memory: {DedicatedMemory} MB",
+            "Using adapter: {Description}, Dedicated Memory: {DedicatedMemory} MB, LUID: {Luid}",
             adapter.Description.Description,
-            adapter.Description.DedicatedVideoMemory / (1024 * 1024)
+            adapter.Description.DedicatedVideoMemory / (1024 * 1024),
+            Convert.ToHexString(LuidUtils.ToBytes(adapter.Description.Luid))
         );
+
         D3D11
             .D3D11CreateDevice(
                 adapter,
@@ -67,50 +100,84 @@ public sealed unsafe class D3D11DeviceManager : IDisposable
     }
 
     /// <summary>
-    /// Finds the best discrete GPU adapter. Only discrete GPUs are considered because
-    /// Vulkan-to-D3D11 interoperation (<c>VkExternalMemoryHandleTypeFlags.D3D11TextureKMT</c>)
-    /// requires a discrete graphics card. Integrated GPUs are not supported for interop.
+    /// Finds the adapter matching the requested LUID, or the hardware adapter with the most
+    /// dedicated video memory when no LUID is supplied. Microsoft Basic Render adapters are skipped.
     /// </summary>
-    private static IDXGIAdapter? FindDiscreteGraphicCard(IDXGIFactory1 factory)
+    private static IDXGIAdapter? FindAdapter(IDXGIFactory1 factory, byte[]? requiredLuid)
     {
+        if (requiredLuid is not null)
+        {
+            for (int i = 0; factory.EnumAdapters((uint)i, out IDXGIAdapter? adapter).Success; i++)
+            {
+                var desc = adapter!.Description;
+                if (
+                    !IsBasicRenderAdapter(desc)
+                    && LuidUtils.Matches(requiredLuid, desc.Luid)
+                )
+                {
+                    return adapter;
+                }
+
+                adapter.Dispose();
+            }
+
+            throw new NotSupportedException(
+                $"No DXGI adapter matches the required LUID '{Convert.ToHexString(requiredLuid)}'."
+            );
+        }
+
         IDXGIAdapter? bestAdapter = null;
         ulong bestDedicatedMemory = 0;
-        ulong bestSystemMemory = 0;
 
-        for (int i = 0; factory!.EnumAdapters((uint)i, out IDXGIAdapter? adapter).Success; i++)
+        for (int i = 0; factory.EnumAdapters((uint)i, out IDXGIAdapter? adapter).Success; i++)
         {
             var desc = adapter!.Description;
 
-            // Skip software/basic render adapters
-            if (desc.VendorId == 0x1414 && desc.DeviceId == 0x8c) // Microsoft Basic Render Driver
+            if (IsBasicRenderAdapter(desc))
             {
                 adapter.Dispose();
                 continue;
             }
 
-            if (desc.DedicatedVideoMemory > bestDedicatedMemory)
+            if (
+                bestAdapter is null
+                || desc.DedicatedVideoMemory > bestDedicatedMemory
+            )
             {
                 bestAdapter?.Dispose();
                 bestAdapter = adapter;
                 bestDedicatedMemory = desc.DedicatedVideoMemory;
-                bestSystemMemory = desc.DedicatedSystemMemory;
-            }
-            else if (desc.DedicatedSystemMemory > bestSystemMemory)
-            {
-                if (desc.DedicatedVideoMemory >= bestDedicatedMemory)
-                {
-                    bestAdapter?.Dispose();
-                    bestAdapter = adapter;
-                    bestSystemMemory = desc.DedicatedSystemMemory;
-                }
             }
             else
             {
                 adapter.Dispose();
             }
         }
+
+        // On a pure integrated GPU, some drivers report zero dedicated video memory. Fall back to
+        // the first hardware adapter instead of failing with "no suitable graphics card".
+        if (bestAdapter is null)
+        {
+            for (int i = 0; factory.EnumAdapters((uint)i, out IDXGIAdapter? adapter).Success; i++)
+            {
+                if (!IsBasicRenderAdapter(adapter!.Description))
+                {
+                    return adapter;
+                }
+
+                adapter.Dispose();
+            }
+        }
+
         return bestAdapter;
     }
+
+    /// <summary>
+    /// Returns <c>true</c> for the Microsoft Basic Render Driver, which cannot be used for
+    /// shared-texture interop.
+    /// </summary>
+    private static bool IsBasicRenderAdapter(AdapterDescription description) =>
+        description.VendorId == 0x1414 && description.DeviceId == 0x8c;
 
     private byte[] RetrieveAdapterLuid()
     {
@@ -120,12 +187,7 @@ public sealed unsafe class D3D11DeviceManager : IDisposable
         try
         {
             dxgiDevice.GetAdapter(out adapter).CheckError();
-            // Convert Luid to 8-byte array (Low 4 bytes + High 4 bytes, little-endian)
-            var luid = adapter.Description.Luid;
-            var result = new byte[8];
-            BitConverter.GetBytes(luid.LowPart).CopyTo(result, 0);
-            BitConverter.GetBytes(luid.HighPart).CopyTo(result, 4);
-            return result;
+            return LuidUtils.ToBytes(adapter.Description.Luid);
         }
         finally
         {

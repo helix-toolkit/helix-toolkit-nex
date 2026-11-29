@@ -287,6 +287,14 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
             _vkPhysicalDeviceVulkan12Properties = deviceProps1_2;
             _vkPhysicalDeviceVulkan13Properties = deviceProps1_3;
 
+            VkPhysicalDeviceIDProperties idProperties = new();
+            VkPhysicalDeviceProperties2 idProperties2 = new() { pNext = &idProperties };
+            VK.vkGetPhysicalDeviceProperties2(_vkPhysicalDevice, &idProperties2);
+            if (idProperties.deviceLUIDValid)
+            {
+                PhysicalDeviceLuid = new ReadOnlySpan<byte>(idProperties.deviceLUID, 8).ToArray();
+            }
+
             VerifyRequiredDeviceExtensions();
 
             using var deviceExtensionNames = new VkStringArray(_deviceExtensions);
