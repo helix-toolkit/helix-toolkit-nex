@@ -3,6 +3,21 @@ using HelixToolkit.Nex.Graphics;
 namespace HelixToolkit.Nex.Avalonia;
 
 /// <summary>
+/// Result of acquiring a shared output buffer for the engine write.
+/// </summary>
+public enum EngineAcquireResult
+{
+    /// <summary>The buffer was acquired and may be rendered into.</summary>
+    Acquired,
+
+    /// <summary>The keyed mutex could not be acquired before the timeout; the frame must be skipped.</summary>
+    Timeout,
+
+    /// <summary>The keyed mutex was abandoned; the shared output resources must be recreated.</summary>
+    Abandoned,
+}
+
+/// <summary>
 /// Abstracts the per-viewport shared engine output resource and its synchronization, hiding the
 /// platform difference between the Windows path (D3D11 shared NT-handle texture + keyed mutex) and
 /// the Linux path (exportable Vulkan external memory + semaphore). The control selects one concrete
@@ -65,14 +80,20 @@ public interface IEngineOutputBridge : IDisposable
     /// handle and the Vulkan keyed-mutex extension therefore cannot release it for the compositor.
     /// Platforms whose engine submit already owns the synchronization treat this as a no-op.
     /// </summary>
-    void AcquireForEngine() { }
+    /// <returns>
+    /// <see cref="EngineAcquireResult.Acquired"/> when the buffer is writable;
+    /// <see cref="EngineAcquireResult.Timeout"/> when this frame must be skipped; or
+    /// <see cref="EngineAcquireResult.Abandoned"/> when the resources must be recreated.
+    /// </returns>
+    EngineAcquireResult AcquireForEngine() => EngineAcquireResult.Acquired;
 
     /// <summary>
     /// Releases the shared image to the compositor after the engine write has completed. Must only be
     /// called after the GPU work has finished, so the compositor cannot observe a partially written
     /// frame.
     /// </summary>
-    void ReleaseForCompositor() { }
+    /// <returns><see langword="true"/> when the image was handed off; otherwise <see langword="false"/>.</returns>
+    bool ReleaseForCompositor() => true;
 
     /// <summary>
     /// Releases an acquired shared image without handing it to the compositor, used when a frame was

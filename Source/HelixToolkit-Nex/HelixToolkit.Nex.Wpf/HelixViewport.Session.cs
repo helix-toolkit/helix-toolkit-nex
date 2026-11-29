@@ -2,12 +2,28 @@ using HelixToolkit.Nex.Graphics;
 using HelixToolkit.Nex.Graphics.Vulkan;
 using HelixToolkit.Nex.Interop;
 using HelixToolkit.Nex.Interop.DirectX;
+using SharpGen.Runtime;
 using Vortice.Direct3D11;
 using Vortice.Direct3D9;
 using Vortice.DXGI;
 using Vortice.Vulkan;
 
 namespace HelixToolkit.Nex.Wpf;
+
+/// <summary>
+/// Result of copying the Vulkan-rendered NT texture into the D3D9 back buffer.
+/// </summary>
+internal enum KeyedMutexCopyResult
+{
+    /// <summary>The copy was queued and completed successfully.</summary>
+    Success,
+
+    /// <summary>The D3D11 keyed mutex could not be acquired before the timeout.</summary>
+    Timeout,
+
+    /// <summary>The D3D11 keyed mutex was abandoned; the session resources must be recreated.</summary>
+    Abandoned,
+}
 
 /// <summary>
 /// Owns the native resources used by one loaded viewport surface.
@@ -18,6 +34,7 @@ internal sealed class ViewportSession : IDisposable
     private IDirect3DSurface9? _surface;
     private D3D11DeviceManager? _d3d11Manager;
     private ID3D11Texture2D? _copyTarget;
+    private ID3D11Query? _copyCompletionQuery;
     private SharedTextureResult? _sharedTexture;
     private ImportedVulkanTexture? _importedTexture;
     private nint _sharedHandle;
@@ -50,25 +67,79 @@ internal sealed class ViewportSession : IDisposable
     /// The NT texture is created with <c>SharedKeyedMutex</c> because Intel requires the flag.
     /// The caller waits for the engine to go idle before invoking this method so the Vulkan write
     /// has completed; the D3D11 copy still acquires key 0 because a keyed-mutex texture cannot be
-    /// accessed without ownership, even by the device that created it.
+    /// accessed without ownership, even by the device that created it. The copy is asynchronous, so
+    /// this method also inserts a D3D11 event query and waits for it before the back buffer is
+    /// presented or the source texture is reused.
     /// </remarks>
-    public void CopyToBackBuffer()
+    /// <returns>The copy result; callers skip timed-out frames and recreate abandoned sessions.</returns>
+    public KeyedMutexCopyResult CopyToBackBuffer()
     {
-        if (_copyTarget is null || _sharedTexture is null || _d3d11Manager is null)
+        if (
+            _copyTarget is null
+            || _copyCompletionQuery is null
+            || _sharedTexture is null
+            || _d3d11Manager is null
+        )
         {
-            return;
+            return KeyedMutexCopyResult.Success;
         }
 
         using IDXGIKeyedMutex keyedMutex = _sharedTexture.Texture.QueryInterface<IDXGIKeyedMutex>();
-        keyedMutex.AcquireSync(0, 100);
+        int acquireResult = KeyedMutexInterop.AcquireSync(keyedMutex, 0, 100);
+        if (acquireResult == KeyedMutexInterop.WaitTimeoutHResult)
+        {
+            return KeyedMutexCopyResult.Timeout;
+        }
+
+        if (acquireResult == KeyedMutexInterop.WaitAbandonedHResult)
+        {
+            return KeyedMutexCopyResult.Abandoned;
+        }
+
+        KeyedMutexInterop.ThrowIfNotOk(acquireResult);
         try
         {
-            _d3d11Manager.DeviceContext.CopyResource(_copyTarget, _sharedTexture.Texture);
+            ID3D11DeviceContext context = _d3d11Manager.DeviceContext;
+            context.CopyResource(_copyTarget, _sharedTexture.Texture);
+            context.End(_copyCompletionQuery);
+            context.Flush();
+
+            var timeout = System.Diagnostics.Stopwatch.StartNew();
+            while (true)
+            {
+                Result queryResult = context.GetData(
+                    _copyCompletionQuery,
+                    IntPtr.Zero,
+                    0u,
+                    AsyncGetDataFlags.None
+                );
+                if (queryResult == Result.Ok)
+                {
+                    break;
+                }
+
+                if (queryResult != Result.False)
+                {
+                    queryResult.CheckError();
+                }
+
+                if (timeout.ElapsedMilliseconds > 1000)
+                {
+                    throw new TimeoutException(
+                        "Timed out waiting for the D3D11 copy into the D3D9 back buffer to complete."
+                    );
+                }
+
+                Thread.SpinWait(100);
+            }
         }
         finally
         {
-            keyedMutex.ReleaseSync(0);
+            int releaseResult = KeyedMutexInterop.ReleaseSync(keyedMutex, 0);
+            KeyedMutexInterop.ThrowIfNotOk(releaseResult);
         }
+
+        return KeyedMutexCopyResult.Success;
     }
 
     /// <summary>
@@ -209,6 +280,9 @@ internal sealed class ViewportSession : IDisposable
                 height,
                 Vortice.DXGI.Format.B8G8R8A8_UNorm
             );
+            _copyCompletionQuery = d3d11Manager.Device.CreateQuery(
+                new QueryDescription(Vortice.Direct3D11.QueryType.Event, QueryFlags.None)
+            );
             _importedTexture = VulkanExternalMemoryImporter.Import(
                 context,
                 _sharedTexture.SharedHandle,
@@ -234,6 +308,7 @@ internal sealed class ViewportSession : IDisposable
         var failures = new List<Exception>();
         TryDispose(ref _importedTexture, failures);
         TryDispose(ref _sharedTexture, failures);
+        TryDispose(ref _copyCompletionQuery, failures);
         TryDispose(ref _copyTarget, failures);
         TryDispose(ref _surface, failures);
         TryDispose(ref _backBuffer, failures);

@@ -173,24 +173,82 @@ internal sealed class WindowsSharedTextureBridge : IEngineOutputBridge
     }
 
     /// <inheritdoc />
-    public void AcquireForEngine()
+    public EngineAcquireResult AcquireForEngine()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        _keyedMutex?.AcquireSync(VulkanAcquireKey, (int)KeyedMutexTimeoutMs);
+
+        if (_keyedMutex is null)
+        {
+            return EngineAcquireResult.Acquired;
+        }
+
+        int result = KeyedMutexInterop.AcquireSync(
+            _keyedMutex,
+            VulkanAcquireKey,
+            (int)KeyedMutexTimeoutMs
+        );
+        if (result == 0)
+        {
+            return EngineAcquireResult.Acquired;
+        }
+
+        if (result == KeyedMutexInterop.WaitTimeoutHResult)
+        {
+            _logger.LogWarning("Timed out acquiring the shared output keyed mutex; skipping the frame.");
+            return EngineAcquireResult.Timeout;
+        }
+
+        if (result == KeyedMutexInterop.WaitAbandonedHResult)
+        {
+            _logger.LogError("The shared output keyed mutex was abandoned; recreating the output resources.");
+            return EngineAcquireResult.Abandoned;
+        }
+
+        KeyedMutexInterop.ThrowIfNotOk(result);
+        return EngineAcquireResult.Acquired;
     }
 
     /// <inheritdoc />
-    public void ReleaseForCompositor()
+    public bool ReleaseForCompositor()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        _keyedMutex?.ReleaseSync(VulkanReleaseKey);
+
+        if (_keyedMutex is null)
+        {
+            return true;
+        }
+
+        int result = KeyedMutexInterop.ReleaseSync(_keyedMutex, VulkanReleaseKey);
+        if (result == 0)
+        {
+            return true;
+        }
+
+        _logger.LogError(
+            "Failed to release the shared output keyed mutex to the compositor: HRESULT 0x{Result:X8}.",
+            result
+        );
+        return false;
     }
 
     /// <inheritdoc />
     public void AbortFrame()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        _keyedMutex?.ReleaseSync(VulkanAcquireKey);
+
+        if (_keyedMutex is null)
+        {
+            return;
+        }
+
+        int result = KeyedMutexInterop.ReleaseSync(_keyedMutex, VulkanAcquireKey);
+        if (result != 0)
+        {
+            _logger.LogError(
+                "Failed to release the abandoned shared output frame: HRESULT 0x{Result:X8}.",
+                result
+            );
+        }
     }
 
     /// <inheritdoc />

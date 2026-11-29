@@ -94,6 +94,13 @@ public partial class HelixViewport
     /// </summary>
     private bool _sizeChanged = true;
 
+    /// <summary>
+    /// Set when a shared-output resource failed (abandoned keyed mutex, release failure, or a skipped
+    /// present). The next tick drains pending presents, disposes the bridge, and recreates it, so a
+    /// buffer is never reused while the compositor still owns it.
+    /// </summary>
+    private volatile bool _bridgeRecreateRequested;
+
     /// <summary>The top-level the control is attached to, used to request compositor animation frames.</summary>
     private TopLevel? _topLevel;
 
@@ -288,6 +295,20 @@ public partial class HelixViewport
         _rendering = true;
         try
         {
+            // A failed present or keyed-mutex handoff can leave a buffer owned by the compositor. Do
+            // not render into it again: wait for the engine, drain the queued presents, drop the
+            // imported images, and recreate the bridge on the next tick.
+            if (_bridgeRecreateRequested)
+            {
+                _bridgeRecreateRequested = false;
+                Engine?.WaitForIdle();
+                await DrainPendingPresentsAsync();
+                _presenter?.ReleaseImportedImage();
+                Disposer.DisposeAndRemove(ref _bridge);
+                _sizeChanged = true;
+                return;
+            }
+
             // Before a resize recreates (and disposes) the output buffers, drain every in-flight
             // present so the compositor is not still reading a texture that is about to be destroyed.
             if (_sizeChanged)
@@ -299,6 +320,14 @@ public partial class HelixViewport
             EnsureSize();
 
             if (_bridge is null || _presenter is null)
+            {
+                return;
+            }
+
+            // Do not render into a shared output that cannot be presented: when the compositor has no
+            // GPU interop (or initialization failed), a presented buffer would stay at the compositor
+            // key forever and stall the next engine acquisition.
+            if (!await _presenter.EnsureReadyAsync())
             {
                 return;
             }
@@ -327,7 +356,21 @@ public partial class HelixViewport
                 // is not a KMT handle), so the engine write is bracketed by explicit D3D11 keyed
                 // mutex acquire/release calls on the shared texture. The compositor acquires the
                 // released key and releases the engine-acquire key back.
-                _bridge.AcquireForEngine();
+                EngineAcquireResult acquireResult = _bridge.AcquireForEngine();
+                if (acquireResult == EngineAcquireResult.Timeout)
+                {
+                    // The compositor still owns this buffer; skip the frame rather than blocking the
+                    // UI thread or rendering into a texture it is reading.
+                    return;
+                }
+
+                if (acquireResult == EngineAcquireResult.Abandoned)
+                {
+                    _logger.LogError("The shared output keyed mutex was abandoned; recreating the output resources.");
+                    _bridgeRecreateRequested = true;
+                    return;
+                }
+
                 acquired = true;
 
                 rendered = Render(width, height, _bridge.EngineTarget);
@@ -338,8 +381,15 @@ public partial class HelixViewport
                     // writes it has completed. On Linux the exported semaphore passed through
                     // EngineSyncInfo already serializes the compositor read.
                     Engine?.WaitForIdle();
-                    _bridge.ReleaseForCompositor();
-                    handedToCompositor = true;
+                    if (_bridge.ReleaseForCompositor())
+                    {
+                        handedToCompositor = true;
+                    }
+                    else
+                    {
+                        _logger.LogError("Failed to hand the shared output to the compositor; recreating the output resources.");
+                        _bridgeRecreateRequested = true;
+                    }
                 }
             }
             finally
@@ -372,7 +422,7 @@ public partial class HelixViewport
             // the compositor's ~2-vsync present latency so throughput reaches the display refresh rather
             // than stalling at half of it. The multi-buffered bridge gives each in-flight present its own
             // output texture, and the engine's read-finished semaphore wait keeps buffer reuse correct.
-            Task present = _presenter.PresentAsync(description, surfaceSync);
+            Task present = PresentFrameAsync(description, surfaceSync);
             _pendingPresents.Enqueue(present);
 
             double presentMs = 0;
@@ -596,6 +646,29 @@ public partial class HelixViewport
 
         Disposer.DisposeAndRemove(ref _bridge);
         _presenter?.ReleaseImportedImage();
+    }
+
+    /// <summary>
+    /// Presents one frame and schedules a bridge recreation when the presenter cannot consume it, so
+    /// the buffer that was released to the compositor key is not reused without a corresponding read.
+    /// </summary>
+    private async Task PresentFrameAsync(SharedImageDescription description, ISurfaceUpdateSync sync)
+    {
+        try
+        {
+            if (!await _presenter!.PresentAsync(description, sync))
+            {
+                _logger.LogWarning(
+                    "The compositor skipped the shared output frame; scheduling output resource recreation."
+                );
+                _bridgeRecreateRequested = true;
+            }
+        }
+        catch
+        {
+            _bridgeRecreateRequested = true;
+            throw;
+        }
     }
 
     /// <summary>

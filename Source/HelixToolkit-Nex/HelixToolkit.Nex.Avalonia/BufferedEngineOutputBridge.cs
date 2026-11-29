@@ -69,10 +69,10 @@ internal sealed class BufferedEngineOutputBridge : IEngineOutputBridge
     public void AdvanceFrame() => _writeIndex = (_writeIndex + 1) % _buffers.Length;
 
     /// <inheritdoc />
-    public void AcquireForEngine() => _buffers[_writeIndex].AcquireForEngine();
+    public EngineAcquireResult AcquireForEngine() => _buffers[_writeIndex].AcquireForEngine();
 
     /// <inheritdoc />
-    public void ReleaseForCompositor() => _buffers[_writeIndex].ReleaseForCompositor();
+    public bool ReleaseForCompositor() => _buffers[_writeIndex].ReleaseForCompositor();
 
     /// <inheritdoc />
     public void AbortFrame() => _buffers[_writeIndex].AbortFrame();
