@@ -380,15 +380,24 @@ public partial class HelixViewport
                     // The compositor must not read the texture until the Vulkan submission that
                     // writes it has completed. On Linux the exported semaphore passed through
                     // EngineSyncInfo already serializes the compositor read.
-                    Engine?.WaitForIdle();
+                    // Wait only for this frame's submission instead of draining every in-flight
+                    // frame. TODO: a per-buffer timeline semaphore or fence would let the release
+                    // happen without blocking the UI thread at all; track that as a performance
+                    // follow-up.
+                    Engine?.WaitForLastSubmit();
                     if (_bridge.ReleaseForCompositor())
                     {
                         handedToCompositor = true;
                     }
                     else
                     {
-                        _logger.LogError("Failed to hand the shared output to the compositor; recreating the output resources.");
+                        // The compositor still owns the texture. Do not queue a present for it:
+                        // the compositor would wait forever for a key the engine never released.
+                        _logger.LogError(
+                            "Failed to hand the shared output to the compositor; skipping this frame and recreating the output resources."
+                        );
                         _bridgeRecreateRequested = true;
+                        return;
                     }
                 }
             }

@@ -175,19 +175,9 @@ internal sealed class CompositionSurfacePresenter : Control
 
         // Update the surface with the freshly written frame; the sync abstraction performs the
         // platform wait/signal (keyed-mutex acquire/release on Windows, semaphore wait/signal on Linux).
-        try
-        {
-            await sync.UpdateAsync(surface, imported);
-        }
-        catch (Exception ex) when (OperatingSystem.IsWindows())
-        {
-            throw new InvalidOperationException(
-                "The Avalonia compositor could not consume the D3D11 shared texture. The compositor "
-                    + "and the engine must use the same GPU adapter. Create the Vulkan context with "
-                    + "RequiredDeviceLuid = D3D9AdapterInfo.GetAdapterLuid().",
-                ex
-            );
-        }
+        // Adapter mismatches are diagnosed when the image is imported; update failures can also be
+        // timeouts, cancellation, or device loss, so do not relabel every exception as a LUID issue.
+        await sync.UpdateAsync(surface, imported);
 
         return true;
     }

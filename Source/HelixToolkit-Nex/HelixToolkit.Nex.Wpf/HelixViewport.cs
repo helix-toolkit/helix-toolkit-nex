@@ -291,7 +291,25 @@ public partial class HelixViewport : FrameworkElement, IDisposable
             }
             catch (Exception error)
             {
-                _logger.LogError(error, "Failed to copy the rendered texture into the D3D9 back buffer.");
+                // A failed copy can leave the NT texture's keyed mutex owned and the back buffer
+                // stale. Recreate the session and skip this present rather than displaying the old
+                // D3D9 surface.
+                _logger.LogError(
+                    error,
+                    "Failed to copy the rendered texture into the D3D9 back buffer; recreating the viewport session."
+                );
+                _lastRenderTime = args.RenderingTime;
+                try
+                {
+                    _lifecycle.Replace(CreateResources);
+                }
+                catch (Exception recreateError)
+                {
+                    _logger.LogError(recreateError, "Failed to recreate the viewport session.");
+                }
+
+                InvalidateVisual();
+                return;
             }
         }
 

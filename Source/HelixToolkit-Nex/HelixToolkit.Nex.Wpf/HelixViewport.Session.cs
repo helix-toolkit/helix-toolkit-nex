@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using HelixToolkit.Nex.Graphics;
 using HelixToolkit.Nex.Graphics.Vulkan;
 using HelixToolkit.Nex.Interop;
@@ -65,13 +66,16 @@ internal sealed class ViewportSession : IDisposable
     /// </summary>
     /// <remarks>
     /// The NT texture is created with <c>SharedKeyedMutex</c> because Intel requires the flag.
-    /// The caller waits for the engine to go idle before invoking this method so the Vulkan write
-    /// has completed; the D3D11 copy still acquires key 0 because a keyed-mutex texture cannot be
-    /// accessed without ownership, even by the device that created it. The copy is asynchronous, so
-    /// this method also inserts a D3D11 event query and waits for it before the back buffer is
-    /// presented or the source texture is reused.
+    /// The caller waits for the engine to go idle before invoking this method, so all Vulkan
+    /// writes have completed before the D3D11 copy starts. The D3D11 device acquires key 0 around
+    /// <c>CopyResource</c> because this is a D3D11 keyed-mutex resource; Vulkan does not acquire
+    /// the mutex, and the keyed-mutex handshake is not used to order the two APIs. The copy is
+    /// asynchronous, so this method also inserts a D3D11 event query and waits for it before the
+    /// back buffer is presented or the source texture is reused.
     /// </remarks>
-    /// <returns>The copy result; callers skip timed-out frames and recreate abandoned sessions.</returns>
+    /// <returns>
+    /// The copy result; callers skip timed-out frames and recreate abandoned or failed sessions.
+    /// </returns>
     public KeyedMutexCopyResult CopyToBackBuffer()
     {
         if (
@@ -97,6 +101,8 @@ internal sealed class ViewportSession : IDisposable
         }
 
         KeyedMutexInterop.ThrowIfNotOk(acquireResult);
+        Exception? copyError = null;
+        int releaseResult = 0;
         try
         {
             ID3D11DeviceContext context = _d3d11Manager.DeviceContext;
@@ -133,12 +139,31 @@ internal sealed class ViewportSession : IDisposable
                 Thread.SpinWait(100);
             }
         }
+        catch (Exception error)
+        {
+            copyError = error;
+        }
         finally
         {
-            int releaseResult = KeyedMutexInterop.ReleaseSync(keyedMutex, 0);
-            KeyedMutexInterop.ThrowIfNotOk(releaseResult);
+            releaseResult = KeyedMutexInterop.ReleaseSync(keyedMutex, 0);
         }
 
+        if (copyError is not null)
+        {
+            // Do not let a secondary release failure hide the copy failure that caused it. The
+            // caller will recreate the session because the back buffer/mutex state is unknown.
+            if (releaseResult < 0)
+            {
+                System.Diagnostics.Trace.TraceError(
+                    "Releasing the D3D11 keyed mutex failed after a copy error: HRESULT 0x{0:X8}.",
+                    releaseResult
+                );
+            }
+
+            ExceptionDispatchInfo.Capture(copyError).Throw();
+        }
+
+        KeyedMutexInterop.ThrowIfNotOk(releaseResult);
         return KeyedMutexCopyResult.Success;
     }
 

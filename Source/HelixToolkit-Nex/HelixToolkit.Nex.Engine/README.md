@@ -200,6 +200,7 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 - `BeginFrame()`: Prepares the engine for a new frame (frame pacing and picking readback). Must be called once per frame before rendering; `Submit` throws if it was not called.
 - `Submit(ICommandBuffer commandBuffer, in TextureHandle present)`: Submits a command buffer for execution on the GPU.
 - `Submit(ICommandBuffer commandBuffer, in TextureHandle present, KeyedMutexSyncInfo syncInfo)`: Submits a command buffer with synchronization information.
+- `WaitForLastSubmit()`: Waits for the current frame's submission without draining older in-flight frames.
 - `CreatePickingRequest(RenderContext context, Vector2 coord, Action<PickingResponse> responseCallback)`: Creates an asynchronous picking request.
 
 ### New Overloads for `RenderOffscreen`

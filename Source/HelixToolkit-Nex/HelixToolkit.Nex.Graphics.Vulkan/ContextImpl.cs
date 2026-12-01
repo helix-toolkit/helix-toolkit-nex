@@ -1407,6 +1407,14 @@ internal sealed partial class VulkanContext : Initializable, IContext
             {
                 case KeyedMutexSyncType.D3D11SharedFence:
                 {
+                    if (!HasWin32KeyedMutex)
+                    {
+                        throw new NotSupportedException(
+                            "D3D11 shared-fence synchronization requires VK_KHR_win32_keyed_mutex, "
+                                + "which is not enabled on this Vulkan device."
+                        );
+                    }
+
                     VkDeviceMemory acquireSyncMem = new(syncInfo.AcquireSyncHandle);
                     VkDeviceMemory releaseSyncMem = new(syncInfo.ReleaseSyncHandle);
                     var info = new VkWin32KeyedMutexAcquireReleaseInfoKHR()

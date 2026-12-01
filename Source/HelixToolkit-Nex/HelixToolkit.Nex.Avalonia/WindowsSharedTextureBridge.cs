@@ -46,7 +46,9 @@ internal sealed class WindowsSharedTextureBridge : IEngineOutputBridge
     private const uint CompositionReleaseKey = 0;
 
     /// <summary>Keyed-mutex acquire timeout (ms) used for the engine write.</summary>
-    private const uint KeyedMutexTimeoutMs = 1000;
+    // Acquisition runs on the UI thread. A zero timeout makes this a try-acquire: if the
+    // compositor still owns the buffer, skip the frame instead of blocking input and layout.
+    private const uint KeyedMutexTimeoutMs = 0;
 
     /// <summary>The engine Vulkan context the shared texture is imported into.</summary>
     private readonly IContext _context;
