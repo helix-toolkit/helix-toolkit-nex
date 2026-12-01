@@ -154,21 +154,8 @@ public sealed unsafe class D3D11DeviceManager : IDisposable
             }
         }
 
-        // On a pure integrated GPU, some drivers report zero dedicated video memory. Fall back to
-        // the first hardware adapter instead of failing with "no suitable graphics card".
-        if (bestAdapter is null)
-        {
-            for (int i = 0; factory.EnumAdapters((uint)i, out IDXGIAdapter? adapter).Success; i++)
-            {
-                if (!IsBasicRenderAdapter(adapter!.Description))
-                {
-                    return adapter;
-                }
-
-                adapter.Dispose();
-            }
-        }
-
+        // When every hardware adapter reports zero dedicated memory, the loop above already
+        // selects the first one; no separate fallback is needed.
         return bestAdapter;
     }
 

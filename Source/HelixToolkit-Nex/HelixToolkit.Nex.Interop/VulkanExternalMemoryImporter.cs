@@ -40,11 +40,20 @@ public static class VulkanExternalMemoryImporter
         var physicalDevice = ctx.VkPhysicalDevice;
 
         // 1. Query external memory properties for the format/handle type
-        var externalMemoryFeatures = QueryExternalMemoryFeatures(
+        VkResult queryResult = QueryExternalMemoryFeatures(
             physicalDevice,
             format,
-            handleType
+            handleType,
+            out VkExternalMemoryFeatureFlags externalMemoryFeatures
         );
+        if (queryResult == VkResult.ErrorFormatNotSupported)
+        {
+            throw new NotSupportedException(
+                $"External memory handle type '{handleType}' is not supported for format '{format}'."
+            );
+        }
+
+        queryResult.CheckResult("Failed to query external image format properties");
 
         // 2. Create VkImage with ExternalMemoryImageCreateInfo in pNext
         VkExternalMemoryImageCreateInfo externalMemoryImageInfo = new()
@@ -181,19 +190,14 @@ public static class VulkanExternalMemoryImporter
             return false;
         }
 
-        try
-        {
-            var features = QueryExternalMemoryFeatures(
-                ctx.VkPhysicalDevice,
-                format,
-                handleType
-            );
-            return (features & VkExternalMemoryFeatureFlags.Importable) != 0;
-        }
-        catch (NotSupportedException)
-        {
-            return false;
-        }
+        VkResult result = QueryExternalMemoryFeatures(
+            ctx.VkPhysicalDevice,
+            format,
+            handleType,
+            out VkExternalMemoryFeatureFlags features
+        );
+        return result == VkResult.Success
+            && (features & VkExternalMemoryFeatureFlags.Importable) != 0;
     }
 
     /// <summary>
@@ -206,12 +210,14 @@ public static class VulkanExternalMemoryImporter
     /// <summary>
     /// Queries external memory feature flags for the given format and handle type.
     /// </summary>
-    internal static unsafe VkExternalMemoryFeatureFlags QueryExternalMemoryFeatures(
+    internal static unsafe VkResult QueryExternalMemoryFeatures(
         VkPhysicalDevice physicalDevice,
         VkFormat format,
-        VkExternalMemoryHandleTypeFlags handleType
+        VkExternalMemoryHandleTypeFlags handleType,
+        out VkExternalMemoryFeatureFlags features
     )
     {
+        features = default;
         VkPhysicalDeviceExternalImageFormatInfo externalFormatInfo = new()
         {
             handleType = handleType,
@@ -239,15 +245,11 @@ public static class VulkanExternalMemoryImporter
             &formatProperties
         );
 
-        if (result == VkResult.ErrorFormatNotSupported)
+        if (result == VkResult.Success)
         {
-            throw new NotSupportedException(
-                $"External memory handle type '{handleType}' is not supported for format '{format}'."
-            );
+            features = externalFormatProperties.externalMemoryProperties.externalMemoryFeatures;
         }
 
-        result.CheckResult("Failed to query external image format properties");
-
-        return externalFormatProperties.externalMemoryProperties.externalMemoryFeatures;
+        return result;
     }
 }

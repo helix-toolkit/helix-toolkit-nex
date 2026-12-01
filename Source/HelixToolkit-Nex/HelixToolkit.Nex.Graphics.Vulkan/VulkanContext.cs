@@ -53,7 +53,9 @@ public sealed class VulkanContextConfig()
 
     /// <summary>
     /// When true, enables VK_KHR_external_memory_win32 and VK_KHR_external_memory
-    /// device extensions during Vulkan device creation. Default false.
+    /// device extensions during Vulkan device creation. When the driver supports it,
+    /// VK_KHR_win32_keyed_mutex is enabled as well for D3D11 keyed-mutex synchronization.
+    /// Default false.
     /// </summary>
     public bool EnableExternalMemoryWin32 = false;
 
@@ -103,6 +105,7 @@ public sealed class VulkanContextConfig()
 internal sealed partial class VulkanContext
 {
     public const uint32_t KMaxYcbcrConversionData = 256; // maximum number of Ycbcr conversions that can be created in the context
+    internal const string Win32KeyedMutexExtension = "VK_KHR_win32_keyed_mutex";
     public const uint32_t KDescriptorSetInputAttachments = 1;
     private static readonly ILogger _logger = LogManager.Create<VulkanContext>();
     private static readonly ITracer _tracer = TracerFactory.GetTracer(nameof(VulkanContext));
@@ -271,6 +274,7 @@ internal sealed partial class VulkanContext
     public bool HasExtDeviceFault { private set; get; } = false;
     public bool HasDiagnosticCheckPoints { private set; get; } = false;
     public bool HasExtDebugUtils { private set; get; } = false;
+    public bool HasWin32KeyedMutex { private set; get; } = false;
 
     public bool HasKHRSwapchainMaintenance1 { private set; get; } = false;
 

@@ -47,6 +47,10 @@ var engine = EngineBuilder.Create(context)
 
 The viewport throws `InvalidOperationException` when the engine's Vulkan LUID does not match the D3D9 adapter, because the shared texture cannot be opened across adapters.
 
+### NT-handle fallback synchronization
+
+On adapters without KMT import support, the viewport renders into an NT-handle texture and copies it into the D3D9 back buffer. The viewport calls `Engine.WaitForIdle()` before the copy, so every Vulkan submission that writes the source texture has completed. The D3D11 device then acquires key 0 of the texture's keyed mutex, calls `CopyResource`, and releases key 0. The keyed mutex is required because Intel rejects `SharedNTHandle` without `SharedKeyedMutex`. The viewport does not submit a Vulkan keyed-mutex acquire/release for this texture; it relies on `WaitForIdle` so Vulkan and the D3D11 copy never access the texture concurrently. The copy is asynchronous, so the viewport also waits on a D3D11 event query before presenting or reusing the source texture.
+
 ### Viewport Lifetime
 
 `Unloaded` only suspends rendering so the same `HelixViewport` can be loaded
