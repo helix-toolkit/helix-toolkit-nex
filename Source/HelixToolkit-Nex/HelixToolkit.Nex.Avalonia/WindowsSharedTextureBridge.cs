@@ -132,8 +132,10 @@ internal sealed class WindowsSharedTextureBridge : IEngineOutputBridge
     /// <inheritdoc />
     /// <remarks>
     /// The Windows path synchronizes with the D3D11 keyed mutex directly around the engine submit
-    /// (see <see cref="AcquireForEngine"/> / <see cref="ReleaseForCompositor"/>). Passing the imported
-    /// NT memory to Vulkan's keyed-mutex acquire/release is invalid, so no Vulkan sync info is used.
+    /// (see <see cref="AcquireForEngine"/> / <see cref="ReleaseForCompositor"/>). Vulkan keyed-mutex
+    /// sync requires <c>VK_KHR_win32_keyed_mutex</c>, which may be unavailable; this bridge therefore
+    /// uses the explicit D3D11 path and reports no Vulkan sync info. With the extension enabled, the
+    /// imported NT memory is valid for <c>VkWin32KeyedMutexAcquireReleaseInfoKHR</c> as well.
     /// </remarks>
     public KeyedMutexSyncInfo EngineSyncInfo => default;
 
@@ -196,7 +198,9 @@ internal sealed class WindowsSharedTextureBridge : IEngineOutputBridge
 
         if (result == KeyedMutexInterop.WaitTimeoutHResult)
         {
-            _logger.LogWarning("Timed out acquiring the shared output keyed mutex; skipping the frame.");
+            _logger.LogDebug(
+                "The shared output buffer is still owned by the compositor; skipping the frame."
+            );
             return EngineAcquireResult.Timeout;
         }
 
