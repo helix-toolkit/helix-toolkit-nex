@@ -12,6 +12,7 @@ This package is designed to bridge the gap between DirectX and Vulkan by managin
 |--------------------------|-----------------------------------------------------------------------------|
 | `D3D11DeviceManager`     | Manages the D3D11 device. By default selects the adapter with the most dedicated video memory; can be pinned to an 8-byte LUID to target an integrated or discrete GPU. |
 | `D3D9AdapterInfo`        | Queries the 8-byte LUID of the D3D9Ex adapter used by WPF's `D3DImage`.     |
+| `KeyedMutexInterop`      | Raw `IDXGIKeyedMutex` acquire/release calls that return the HRESULT unchanged, so `WAIT_TIMEOUT` and `WAIT_ABANDONED` can be distinguished from success. |
 | `LuidUtils`              | Converts and compares DXGI/D3D9 LUIDs in the 8-byte format used by Vulkan. |
 | `SharedHandleType`       | Enum identifying the type of shared handle used for DirectX-Vulkan interop. |
 | `SharedTextureFactory`   | Static class for creating D3D11 textures in shared mode for Vulkan interop. |
@@ -48,6 +49,28 @@ var d3d11Manager = new D3D11DeviceManager();
 uint width = 1920;
 uint height = 1080;
 var sharedTexture = SharedTextureFactory.CreateForWinUI(d3d11Manager, width, height);
+```
+
+### Synchronizing a Shared Texture with a Keyed Mutex
+
+`KeyedMutexInterop` wraps the `IDXGIKeyedMutex` acquire and release calls and returns the raw HRESULT. Use it when you need to distinguish `WAIT_TIMEOUT` and `WAIT_ABANDONED` from success:
+
+```csharp
+using Vortice.DXGI;
+
+using var mutex = sharedTexture.Texture.QueryInterface<IDXGIKeyedMutex>();
+
+int hr = KeyedMutexInterop.AcquireSync(mutex, key: 0, milliseconds: 1000);
+if (hr == KeyedMutexInterop.WaitTimeoutHResult)
+{
+    // Not released by the other owner in time; skip this frame.
+    return;
+}
+KeyedMutexInterop.ThrowIfNotOk(hr); // Throws on failure or WAIT_ABANDONED
+
+// ... use the texture ...
+
+KeyedMutexInterop.ReleaseSync(mutex, key: 0);
 ```
 
 ## Architecture Notes

@@ -63,6 +63,8 @@ var config = new VulkanContextConfig
 };
 ```
 
+When `EnableExternalMemoryWin32` is true and the driver supports it, `VK_KHR_win32_keyed_mutex` is enabled as well for D3D11 keyed-mutex synchronization.
+
 `RequiredDeviceLuid` takes precedence over `ForceIntegratedGPU`. Use `VulkanContextInterop.GetPhysicalDeviceLuid(context)` to read the selected device's LUID when building the matching D3D11 device. When the required LUID is not found, context creation fails with an error listing the available device LUIDs.
 
 ### Recording Commands
@@ -77,6 +79,8 @@ commandBuffer.EndRendering();
 commandBuffer.EndEncoding();
 context.Submit(commandBuffer, presentTexture, syncInfo);
 ```
+
+`Submit` with a `KeyedMutexSyncType.D3D11SharedFence` sync type throws `NotSupportedException` when `VK_KHR_win32_keyed_mutex` is not enabled on the Vulkan device. Create the context with `EnableExternalMemoryWin32 = true` on a driver that supports this extension.
 
 ### Creating a Texture
 

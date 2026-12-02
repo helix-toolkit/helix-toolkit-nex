@@ -70,11 +70,14 @@ public static readonly DependencyProperty MyProperty = HelixProperty.Register<My
 
 ### Managing D3D9 Device
 
+`D3D9DeviceManager.AdapterLuid` returns the 8-byte LUID of the adapter used by the D3D9Ex device. Pass this value to the `D3D11DeviceManager` constructor so the D3D11 device opens the shared texture on the same adapter.
+
 ```csharp
 using (var deviceManager = new D3D9DeviceManager())
 {
     var context = deviceManager.Context;
     var device = deviceManager.Device;
+    byte[] adapterLuid = deviceManager.AdapterLuid;
     // Use context and device for rendering operations
 }
 ```
