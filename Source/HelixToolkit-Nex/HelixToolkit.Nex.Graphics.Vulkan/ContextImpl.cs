@@ -1415,19 +1415,32 @@ internal sealed partial class VulkanContext : Initializable, IContext
                         );
                     }
 
+                    // The Windows Intel driver honors VkWin32KeyedMutexAcquireReleaseInfoKHR
+                    // only through legacy vkQueueSubmit; vkQueueSubmit2 ignores the keyed-mutex
+                    // pNext there. Non-Intel devices use the normal v2 submit, which avoids the
+                    // legacy submit overhead.
+                    const uint IntelVendorId = 0x8086;
+                    bool useLegacyKeyedMutexSubmit =
+                        _vkPhysicalDeviceProperties2.properties.vendorID == IntelVendorId;
+                    ulong acquireKey = syncInfo.AcquireKey;
+                    ulong releaseKey = syncInfo.ReleaseKey;
                     VkDeviceMemory acquireSyncMem = new(syncInfo.AcquireSyncHandle);
                     VkDeviceMemory releaseSyncMem = new(syncInfo.ReleaseSyncHandle);
+                    // pAcquireTimeouts is uint32_t milliseconds in the Vulkan specification.
+                    uint acquireTimeoutMs = syncInfo.Timeout;
                     var info = new VkWin32KeyedMutexAcquireReleaseInfoKHR()
                     {
                         acquireCount = 1,
-                        pAcquireKeys = &syncInfo.AcquireKey,
+                        pAcquireKeys = &acquireKey,
                         pAcquireSyncs = &acquireSyncMem,
-                        pAcquireTimeouts = &syncInfo.Timeout,
+                        pAcquireTimeouts = &acquireTimeoutMs,
                         releaseCount = 1,
-                        pReleaseKeys = &syncInfo.ReleaseKey,
+                        pReleaseKeys = &releaseKey,
                         pReleaseSyncs = &releaseSyncMem,
                     };
-                    vkCmdBuffer.LastSubmitHandle = Immediate!.Submit(vkCmdBuffer, &info);
+                    vkCmdBuffer.LastSubmitHandle = useLegacyKeyedMutexSubmit
+                        ? Immediate!.SubmitV1(vkCmdBuffer, &info)
+                        : Immediate!.Submit(vkCmdBuffer, &info);
                     break;
                 }
                 case KeyedMutexSyncType.ExternalSemaphore:

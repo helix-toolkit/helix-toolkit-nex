@@ -214,9 +214,9 @@ public partial class HelixViewport
 #elif HxWinUI
         Engine!.Submit(cmdBuf, TextureHandle.Null, _vulkanSyncInfo);
 #elif HxAvalonia
-        // On Windows the D3D11 keyed mutex is acquired/released around Submit instead of being
-        // passed to Vulkan (the NT-handle import is not a KMT handle). On Linux the default
-        // (SyncType.None) is used because the frame is serialized with Vulkan semaphores.
+        // On Windows _frameSyncInfo is D3D11SharedFence when the Vulkan queue owns the keyed-mutex
+        // handoff, or None when the D3D11 fallback brackets this submit with IDXGIKeyedMutex. On
+        // Linux it carries the external semaphores used to serialize with the compositor.
         Engine!.Submit(cmdBuf, TextureHandle.Null, _frameSyncInfo);
 #else
 #error Unknown framework

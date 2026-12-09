@@ -58,6 +58,13 @@ internal sealed class CompositionSurfacePresenter : Control
     public bool GpuInteropAvailable => _interop is not null;
 
     /// <summary>
+    /// Whether the compositor can import a Windows D3D11 shared NT-handle texture and synchronize it
+    /// with a keyed mutex. False on non-Windows render sessions and when the compositor backend does
+    /// not expose the required capabilities.
+    /// </summary>
+    internal bool SupportsWindowsKeyedMutex { get; private set; }
+
+    /// <summary>
     /// Begins the composition handshake once the control is attached to the visual tree and the
     /// compositor is available.
     /// </summary>
@@ -73,6 +80,10 @@ internal sealed class CompositionSurfacePresenter : Control
     /// </summary>
     private async Task InitializeCompositionAsync()
     {
+        // Fail closed: a re-attach must not inherit the capability advertised by a previous
+        // composition session.
+        SupportsWindowsKeyedMutex = false;
+
         Compositor? compositor = ElementComposition.GetElementVisual(this)?.Compositor;
         if (compositor is null)
         {
@@ -104,6 +115,51 @@ internal sealed class CompositionSurfacePresenter : Control
                     + "engine frame presentation will be skipped."
             );
         }
+        else
+        {
+            try
+            {
+                SupportsWindowsKeyedMutex = SupportsKeyedMutex(_interop);
+            }
+            catch (Exception ex)
+            {
+                // A capability query failure must not enable the engine-sync path: keep the
+                // explicit D3D11 handoff as the safe fallback.
+                SupportsWindowsKeyedMutex = false;
+                _logger.LogWarning(
+                    ex,
+                    "Failed to query Avalonia compositor keyed-mutex capabilities; using the D3D11 fallback."
+                );
+            }
+
+            _logger.LogInformation(
+                "Avalonia compositor D3D11 NT-handle keyed-mutex support: {Supported}.",
+                SupportsWindowsKeyedMutex
+            );
+        }
+    }
+
+    private static bool SupportsKeyedMutex(ICompositionGpuInterop interop)
+    {
+        string handleType = WindowsSharedTextureBridge.D3D11TextureNtHandleType;
+        bool supportsHandleType = false;
+        foreach (string supportedType in interop.SupportedImageHandleTypes)
+        {
+            if (string.Equals(supportedType, handleType, StringComparison.Ordinal))
+            {
+                supportsHandleType = true;
+                break;
+            }
+        }
+
+        if (!supportsHandleType)
+        {
+            return false;
+        }
+
+        CompositionGpuImportedImageSynchronizationCapabilities capabilities =
+            interop.GetSynchronizationCapabilities(handleType);
+        return (capabilities & CompositionGpuImportedImageSynchronizationCapabilities.KeyedMutex) != 0;
     }
 
     /// <summary>
@@ -330,6 +386,7 @@ internal sealed class CompositionSurfacePresenter : Control
 
         _surface = null;
         _interop = null;
+        SupportsWindowsKeyedMutex = false;
     }
 
     /// <summary>Disposes an imported composition image, logging and swallowing any failure.</summary>

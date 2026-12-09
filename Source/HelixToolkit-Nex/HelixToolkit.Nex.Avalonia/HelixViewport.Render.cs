@@ -6,6 +6,7 @@ using HelixToolkit.Nex.Graphics;
 using HelixToolkit.Nex.Graphics.Vulkan;
 using HelixToolkit.Nex.Interop.DirectX;
 using Microsoft.Extensions.Logging;
+using Vortice.Vulkan;
 
 namespace HelixToolkit.Nex.Avalonia;
 
@@ -301,25 +302,42 @@ public partial class HelixViewport
             if (_bridgeRecreateRequested)
             {
                 _bridgeRecreateRequested = false;
-                Engine?.WaitForIdle();
+                try
+                {
+                    Engine?.WaitForIdle();
+                }
+                catch (Exception ex)
+                {
+                    // A device-loss failure can also make the idle wait throw. Recreate the output
+                    // resources anyway; the engine may recover on the next tick.
+                    _logger.LogWarning(
+                        ex,
+                        "Engine did not become idle while recreating the shared output; recreating anyway."
+                    );
+                }
                 await DrainPendingPresentsAsync();
                 _presenter?.ReleaseImportedImage();
-                Disposer.DisposeAndRemove(ref _bridge);
+                try
+                {
+                    Disposer.DisposeAndRemove(ref _bridge);
+                }
+                catch (Exception ex)
+                {
+                    // Disposal can touch a lost device as well. Drop the reference so the next tick
+                    // retries creation instead of repeatedly disposing the same broken bridge.
+                    _logger.LogWarning(
+                        ex,
+                        "Failed to dispose the shared output after a submit failure; dropping it."
+                    );
+                    _bridge = null;
+                }
                 _sizeChanged = true;
                 return;
             }
 
             // Before a resize recreates (and disposes) the output buffers, drain every in-flight
             // present so the compositor is not still reading a texture that is about to be destroyed.
-            if (_sizeChanged)
-            {
-                Engine?.WaitForIdle();
-                await DrainPendingPresentsAsync();
-            }
-
-            EnsureSize();
-
-            if (_bridge is null || _presenter is null)
+            if (_presenter is null)
             {
                 return;
             }
@@ -328,6 +346,19 @@ public partial class HelixViewport
             // GPU interop (or initialization failed), a presented buffer would stay at the compositor
             // key forever and stall the next engine acquisition.
             if (!await _presenter.EnsureReadyAsync())
+            {
+                return;
+            }
+
+            if (_sizeChanged)
+            {
+                Engine?.WaitForIdle();
+                await DrainPendingPresentsAsync();
+            }
+
+            EnsureSize();
+
+            if (_bridge is null)
             {
                 return;
             }
@@ -344,6 +375,10 @@ public partial class HelixViewport
             // Hand the current write buffer's sync to the shared submit path before rendering.
             _frameSyncInfo = _bridge.EngineSyncInfo;
 
+            // When the bridge owns synchronization, the submit acquires/releases the key (or signals
+            // the external semaphore). The UI thread must not perform the D3D11 handoff or wait for
+            // the submit to finish.
+            bool requiresUiThreadHandoff = _bridge.RequiresUiThreadHandoff;
             // Measure the engine render (CPU record + submit) separately from the present wait so the
             // two costs can be compared when diagnosing the frame rate.
             long renderStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -352,38 +387,53 @@ public partial class HelixViewport
             bool rendered = false;
             try
             {
-                // The Windows NT-handle path cannot use Vulkan's keyed-mutex submit info (the import
-                // is not a KMT handle), so the engine write is bracketed by explicit D3D11 keyed
-                // mutex acquire/release calls on the shared texture. The compositor acquires the
-                // released key and releases the engine-acquire key back.
-                EngineAcquireResult acquireResult = _bridge.AcquireForEngine();
-                if (acquireResult == EngineAcquireResult.Timeout)
+                if (requiresUiThreadHandoff)
                 {
-                    // The compositor still owns this buffer; skip the frame rather than blocking the
-                    // UI thread or rendering into a texture it is reading.
-                    return;
+                    // Fallback: bracket the engine write with explicit D3D11 keyed-mutex
+                    // acquire/release calls on the shared texture. The compositor acquires the
+                    // released key and releases the engine-acquire key back.
+                    EngineAcquireResult acquireResult = _bridge.AcquireForEngine();
+                    if (acquireResult == EngineAcquireResult.Timeout)
+                    {
+                        // The compositor still owns this buffer; skip the frame rather than blocking
+                        // the UI thread or rendering into a texture it is reading.
+                        return;
+                    }
+
+                    if (acquireResult == EngineAcquireResult.Abandoned)
+                    {
+                        _logger.LogError("The shared output keyed mutex was abandoned; recreating the output resources.");
+                        _bridgeRecreateRequested = true;
+                        return;
+                    }
+
+                    acquired = true;
                 }
 
-                if (acquireResult == EngineAcquireResult.Abandoned)
+                try
                 {
-                    _logger.LogError("The shared output keyed mutex was abandoned; recreating the output resources.");
+                    rendered = Render(width, height, _bridge.EngineTarget);
+                }
+                catch (VkException ex) when (!requiresUiThreadHandoff)
+                {
+                    // A GPU-side keyed-mutex submit failure (including device loss) can leave the
+                    // shared texture half-owned. Drop the bridge so the next tick recreates the
+                    // output resources instead of retrying a broken submission forever. User
+                    // scene callbacks are not submit failures; let their exceptions reach the
+                    // outer tick handler without recreating the output.
+                    _logger.LogError(
+                        ex,
+                        "Vulkan keyed-mutex output submit failed; recreating the shared output resources."
+                    );
                     _bridgeRecreateRequested = true;
                     return;
                 }
 
-                acquired = true;
-
-                rendered = Render(width, height, _bridge.EngineTarget);
-
-                if (rendered && OperatingSystem.IsWindows())
+                if (rendered && OperatingSystem.IsWindows() && requiresUiThreadHandoff)
                 {
                     // The compositor must not read the texture until the Vulkan submission that
-                    // writes it has completed. On Linux the exported semaphore passed through
-                    // EngineSyncInfo already serializes the compositor read.
-                    // Wait only for this frame's submission instead of draining every in-flight
-                    // frame. TODO: a per-buffer timeline semaphore or fence would let the release
-                    // happen without blocking the UI thread at all; track that as a performance
-                    // follow-up.
+                    // writes it has completed. Wait only for this frame's submission instead of
+                    // draining every in-flight frame.
                     Engine?.WaitForLastSubmit();
                     if (_bridge.ReleaseForCompositor())
                     {
@@ -535,7 +585,20 @@ public partial class HelixViewport
         // nonzero size are both available, then seed the camera-controller viewport size.
         if (_bridge is null)
         {
-            _bridge = CreateBridge(_engine.Context, width, height);
+            bool requestEngineSync = false;
+            if (OperatingSystem.IsWindows() && UseVulkanKeyedMutex)
+            {
+                requestEngineSync = _presenter?.SupportsWindowsKeyedMutex == true;
+                if (!requestEngineSync)
+                {
+                    _logger.LogWarning(
+                        "Vulkan keyed-mutex output sync was requested but the Avalonia compositor "
+                            + "does not support D3D11 NT-handle keyed mutex; using the D3D11 handoff."
+                    );
+                }
+            }
+
+            _bridge = CreateBridge(_engine.Context, width, height, requestEngineSync);
             UpdateViewportSize(width, height);
             _sizeChanged = false;
             return;
@@ -565,8 +628,16 @@ public partial class HelixViewport
     /// <param name="context">The engine's Vulkan context.</param>
     /// <param name="width">Nonzero output width in pixels.</param>
     /// <param name="height">Nonzero output height in pixels.</param>
+    /// <param name="useVulkanKeyedMutex">
+    /// Whether to use Vulkan keyed-mutex sync for the engine write when the device supports it.
+    /// </param>
     /// <returns>The platform-appropriate bridge.</returns>
-    private static IEngineOutputBridge CreateBridge(IContext context, uint width, uint height)
+    private static IEngineOutputBridge CreateBridge(
+        IContext context,
+        uint width,
+        uint height,
+        bool useVulkanKeyedMutex
+    )
     {
         // Multi-buffer the shared output (OutputBufferCount buffers) so the engine can render the next
         // frame into a free buffer while the compositor still reads the presented ones, decoupling the
@@ -574,6 +645,7 @@ public partial class HelixViewport
         // frame rate.
         var buffers = new IEngineOutputBridge[OutputBufferCount];
         D3D11DeviceManager? d3d11Manager = null;
+        bool useEngineSync = false;
         if (OperatingSystem.IsWindows())
         {
             // Create one device for all buffers, on the same adapter as the engine's Vulkan
@@ -589,6 +661,15 @@ public partial class HelixViewport
                 );
             }
 
+            useEngineSync = useVulkanKeyedMutex && VulkanContextInterop.HasWin32KeyedMutex(context);
+            if (useVulkanKeyedMutex && !useEngineSync)
+            {
+                _logger.LogWarning(
+                    "Vulkan keyed-mutex output sync was requested but VK_KHR_win32_keyed_mutex is "
+                        + "not enabled on the engine device; using the D3D11 handoff."
+                );
+            }
+
             d3d11Manager = new D3D11DeviceManager(luid);
         }
 
@@ -596,7 +677,7 @@ public partial class HelixViewport
         {
             for (int i = 0; i < buffers.Length; i++)
             {
-                buffers[i] = CreateSingleBridge(context, width, height, d3d11Manager);
+                buffers[i] = CreateSingleBridge(context, width, height, d3d11Manager, useEngineSync);
             }
             return new BufferedEngineOutputBridge(buffers, d3d11Manager);
         }
@@ -616,7 +697,8 @@ public partial class HelixViewport
         IContext context,
         uint width,
         uint height,
-        D3D11DeviceManager? d3d11Manager = null
+        D3D11DeviceManager? d3d11Manager = null,
+        bool useEngineSync = false
     )
     {
         if (OperatingSystem.IsWindows())
@@ -628,7 +710,13 @@ public partial class HelixViewport
                 );
             }
 
-            return new WindowsSharedTextureBridge(context, width, height, d3d11Manager);
+            return new WindowsSharedTextureBridge(
+                context,
+                width,
+                height,
+                d3d11Manager,
+                useEngineSync
+            );
         }
         return new LinuxExternalMemoryBridge(context, width, height);
     }
@@ -673,7 +761,7 @@ public partial class HelixViewport
                 _bridgeRecreateRequested = true;
             }
         }
-        catch
+        catch (Exception)
         {
             _bridgeRecreateRequested = true;
             throw;

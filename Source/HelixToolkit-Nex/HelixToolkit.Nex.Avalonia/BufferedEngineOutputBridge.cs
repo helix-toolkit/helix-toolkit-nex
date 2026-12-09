@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using HelixToolkit.Nex.Graphics;
 using HelixToolkit.Nex.Interop.DirectX;
 
@@ -59,6 +60,9 @@ internal sealed class BufferedEngineOutputBridge : IEngineOutputBridge
     public KeyedMutexSyncInfo EngineSyncInfo => _buffers[_writeIndex].EngineSyncInfo;
 
     /// <inheritdoc />
+    public bool RequiresUiThreadHandoff => _buffers[_writeIndex].RequiresUiThreadHandoff;
+
+    /// <inheritdoc />
     public SharedImageDescription CreateImportDescription() =>
         _buffers[_writeIndex].CreateImportDescription();
 
@@ -98,16 +102,33 @@ internal sealed class BufferedEngineOutputBridge : IEngineOutputBridge
         }
         _disposed = true;
 
-        try
+        // Dispose every buffer even if one fails: a lost device or a broken shared handle must not
+        // prevent the remaining buffers and the shared D3D11 device from being released.
+        Exception? disposeError = null;
+        foreach (IEngineOutputBridge buffer in _buffers)
         {
-            foreach (IEngineOutputBridge buffer in _buffers)
+            try
             {
                 buffer.Dispose();
             }
+            catch (Exception ex)
+            {
+                disposeError ??= ex;
+            }
         }
-        finally
+
+        try
         {
             _ownedD3d11Manager?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            disposeError ??= ex;
+        }
+
+        if (disposeError is not null)
+        {
+            ExceptionDispatchInfo.Capture(disposeError).Throw();
         }
     }
 }

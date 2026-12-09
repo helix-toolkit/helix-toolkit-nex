@@ -13,4 +13,16 @@ public static class VulkanContextInterop
     /// </summary>
     public static byte[]? GetPhysicalDeviceLuid(IContext context) =>
         context is VulkanContext { PhysicalDeviceLuid: { Length: 8 } luid } ? luid : null;
+
+    /// <summary>
+    /// Gets whether the context's Vulkan device has <c>VK_KHR_win32_keyed_mutex</c> enabled.
+    /// </summary>
+    /// <remarks>
+    /// This reflects the extension actually enabled on the device (including extensions forced
+    /// through <c>VulkanContextConfig.ExtensionsDevice</c>), not just driver support. It is the
+    /// capability the interop layer must check before passing a
+    /// <c>VkWin32KeyedMutexAcquireReleaseInfoKHR</c> structure to <c>vkQueueSubmit</c>.
+    /// </remarks>
+    public static bool HasWin32KeyedMutex(IContext context) =>
+        context is VulkanContext { HasWin32KeyedMutex: true };
 }

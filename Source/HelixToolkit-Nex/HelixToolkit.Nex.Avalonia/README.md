@@ -8,7 +8,7 @@ The engine renders offscreen with Vulkan; each platform shares that output into 
 
 Two platform composition paths share a single control:
 
-- **Windows** — the engine renders into a D3D11 shared NT-handle texture (created by `SharedTextureFactory`, imported into Vulkan via `VulkanExternalMemoryImporter`). The D3D11 device is created on the engine's Vulkan adapter and shared by all output buffers. The same NT handle is imported into the Avalonia compositor, and engine writes / composition reads are serialized with the D3D11 keyed mutex. Because the compositor normally runs on the display adapter, create the Vulkan context with `RequiredDeviceLuid = D3D9AdapterInfo.GetAdapterLuid()`.
+- **Windows** — the engine renders into a D3D11 shared NT-handle texture (created by `SharedTextureFactory`, imported into Vulkan via `VulkanExternalMemoryImporter`). The D3D11 device is created on the engine's Vulkan adapter and shared by all output buffers. The same NT handle is imported into the Avalonia compositor. By default engine writes / composition reads are serialized on the UI thread with `IDXGIKeyedMutex` (`AcquireSync(0)` / `ReleaseSync(1)`). Set `UseVulkanKeyedMutex = true` to let the Vulkan queue own key 0/1 instead via `VkWin32KeyedMutexAcquireReleaseInfoKHR`, removing the per-frame UI-thread wait; this requires the engine device to enable `VK_KHR_win32_keyed_mutex`, otherwise the control logs a warning and keeps the D3D11 handoff. Because the compositor normally runs on the display adapter, create the Vulkan context with `RequiredDeviceLuid = D3D9AdapterInfo.GetAdapterLuid()`.
 - **Linux** — the engine renders into a Vulkan image whose device memory is exported as external memory (opaque-fd / dma-buf). The exported POSIX file descriptor is imported into the Avalonia Vulkan compositor, and an exported Vulkan semaphore serializes engine writes against composition reads. No OpenGL/EGL or software-composition fallback is used.
 
 The control reuses the shared partial-class viewport logic (`HelixToolkit.Nex.Interop.PlatformShared`) under the `HxAvalonia` compilation symbol — exactly the way the WPF and WinUI hosts do — so input handling, the render loop, and the bindable-property definitions stay consistent across hosts. An Avalonia `StyledProperty` adapter maps the shared WPF/WinUI dependency-property vocabulary onto Avalonia's property system.
@@ -47,6 +47,7 @@ Key concepts:
 | `RotateMouseButton`  | `ViewportMouseButton` | `Left`   | Mouse button that rotates the camera.               |
 | `PanMouseButton`     | `ViewportMouseButton` | `Middle` | Mouse button that pans the camera.                  |
 | `PointerRingEnabled` | `bool`                | `false`  | Toggles the on-screen pointer ring overlay.         |
+| `UseVulkanKeyedMutex` | `bool` | `false` | Windows: let the Vulkan queue own the keyed mutex (requires `VK_KHR_win32_keyed_mutex`); removes the UI-thread wait. |
 
 ## Usage Examples
 
@@ -73,6 +74,22 @@ Add the namespace and bind the engine, viewport client, camera controller, and p
     </Grid>
 </Window>
 ```
+
+On Windows, add `UseVulkanKeyedMutex="True"` to opt into GPU-side keyed-mutex synchronization. When the engine device has `VK_KHR_win32_keyed_mutex` enabled and the Avalonia compositor supports D3D11 NT-handle keyed mutex, the platform bridge returns `D3D11SharedFence` sync info; the Vulkan submit acquires key 0 and releases key 1, so the render tick no longer calls `AcquireForEngine`, `Engine.WaitForLastSubmit`, or `ReleaseForCompositor`. If either capability is unavailable the control logs a warning and keeps the D3D11 handoff; changing the property recreates the output resources.
+
+### Opt-in Vulkan keyed-mutex engine sync
+
+By default the Windows bridge performs `AcquireSync(0)` on the UI thread, waits for the engine submit, and calls `ReleaseSync(1)` before queuing the compositor update. With `UseVulkanKeyedMutex="True"`, the bridge instead passes the imported `VkDeviceMemory` in `EngineSyncInfo`, so the Vulkan queue acquires key 0 and releases key 1 after the submitted work completes. The UI thread no longer calls `WaitForLastSubmit`.
+
+```xml
+<hx:HelixViewport
+    Engine="{Binding Engine}"
+    UseVulkanKeyedMutex="True" />
+```
+
+The engine device must have `VK_KHR_win32_keyed_mutex` enabled and the compositor must advertise `D3D11TextureNtHandle` with the `KeyedMutex` synchronization capability. `VulkanContextInit` enables the extension automatically when `EnableExternalMemoryWin32` is set and the driver exposes it. If either capability is unavailable, the control logs a warning and keeps the D3D11 handoff. The engine-sync path uses a non-zero 1000 ms acquire timeout because Vulkan's keyed-mutex timeout semantics are not well defined.
+
+On the tested Intel Windows driver, `VkWin32KeyedMutexAcquireReleaseInfoKHR` is honored only by `vkQueueSubmit` (v1); `vkQueueSubmit2` silently ignores the keyed-mutex information. The engine therefore uses the v1 entry point on Intel devices and the normal v2 submit on non-Intel devices. The D3D11 fallback remains available when the extension is absent.
 
 ### Building a platform-appropriate engine
 
