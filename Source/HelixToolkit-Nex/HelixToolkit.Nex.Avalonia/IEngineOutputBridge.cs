@@ -24,6 +24,13 @@ public enum EngineAcquireResult
 /// bridge based on the host operating system and drives it each frame: the engine renders into
 /// <see cref="EngineTarget"/>, the presenter imports <see cref="CreateImportDescription"/> through
 /// <c>ICompositionGpuInterop</c>, and <see cref="CreateSurfaceSync"/> serializes the compositor read.
+/// <para>
+/// On Windows the engine write can be synchronized two ways. By default the control brackets the
+/// submit with explicit D3D11 <c>AcquireSync</c>/<c>ReleaseSync</c> calls. When the Vulkan device has
+/// <c>VK_KHR_win32_keyed_mutex</c> enabled and the host opts in, the bridge instead returns a
+/// <see cref="KeyedMutexSyncType.D3D11SharedFence"/> structure from <see cref="EngineSyncInfo"/> and
+/// the GPU queue acquires key 0 and releases key 1, keeping the UI thread out of the handoff.
+/// </para>
 /// </summary>
 public interface IEngineOutputBridge : IDisposable
 {
@@ -42,13 +49,23 @@ public interface IEngineOutputBridge : IDisposable
 
     /// <summary>
     /// The synchronization info passed to <c>Engine.Submit</c> for the engine write. On Windows this
-    /// is <c>default</c>: the control acquires and releases the D3D11 keyed mutex directly through
-    /// <see cref="AcquireForEngine"/> and <see cref="ReleaseForCompositor"/> because an NT-handle
-    /// import cannot use Vulkan's keyed-mutex extension. On Linux it carries the exported binary
-    /// semaphore handles (<see cref="KeyedMutexSyncType.ExternalSemaphore"/>) the engine
-    /// signals/waits to serialize its write against the compositor read.
+    /// is <c>default</c> for the D3D11 fallback, where the control acquires and releases the keyed
+    /// mutex through <see cref="AcquireForEngine"/> and <see cref="ReleaseForCompositor"/>. When
+    /// Vulkan keyed-mutex engine sync is enabled it carries
+    /// <see cref="KeyedMutexSyncType.D3D11SharedFence"/> sync info with the imported memory handles
+    /// and acquire/release keys. On Linux it carries the exported binary semaphore handles
+    /// (<see cref="KeyedMutexSyncType.ExternalSemaphore"/>) the engine signals/waits to serialize its
+    /// write against the compositor read.
     /// </summary>
     KeyedMutexSyncInfo EngineSyncInfo { get; }
+
+    /// <summary>
+    /// Whether the control must bracket the engine write with <see cref="AcquireForEngine"/>,
+    /// <see cref="Engine.WaitForLastSubmit"/>, and <see cref="ReleaseForCompositor"/>. This is true
+    /// for the Windows D3D11 keyed-mutex fallback; it is false when the submit itself owns the
+    /// synchronization (Windows Vulkan keyed mutex or Linux external semaphores).
+    /// </summary>
+    bool RequiresUiThreadHandoff => true;
 
     /// <summary>
     /// Creates the surface-update synchronization used by the presenter to serialize the compositor
@@ -75,10 +92,10 @@ public interface IEngineOutputBridge : IDisposable
     void AdvanceFrame();
 
     /// <summary>
-    /// Acquires the shared image for the engine write. Windows implementations use the D3D11 keyed
-    /// mutex directly instead of passing it to Vulkan, because the NT-handle import is not a KMT
-    /// handle and the Vulkan keyed-mutex extension therefore cannot release it for the compositor.
-    /// Platforms whose engine submit already owns the synchronization treat this as a no-op.
+    /// Acquires the shared image for the engine write when the D3D11 fallback is active. Windows
+    /// implementations use the D3D11 keyed mutex directly in that mode. Platforms whose engine
+    /// submit already owns the synchronization (Linux semaphores and Windows Vulkan keyed-mutex
+    /// engine sync) treat this as a no-op.
     /// </summary>
     /// <returns>
     /// <see cref="EngineAcquireResult.Acquired"/> when the buffer is writable;

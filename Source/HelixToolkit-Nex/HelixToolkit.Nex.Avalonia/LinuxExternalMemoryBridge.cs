@@ -202,6 +202,9 @@ internal sealed class LinuxExternalMemoryBridge : IEngineOutputBridge
         };
 
     /// <inheritdoc />
+    public bool RequiresUiThreadHandoff => false;
+
+    /// <inheritdoc />
     /// <remarks>
     /// Returns the exported external-memory POSIX file descriptor (opaque-fd) together with the
     /// allocation size and, when applicable, the dma-buf format modifier, typed as a Vulkan

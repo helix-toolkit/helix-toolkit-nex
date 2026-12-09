@@ -310,6 +310,7 @@ internal sealed class VulkanImmediateCommands : IDisposable
         // Releases the SubmitLock entered by the matching Acquire (see SubmitLock). Wrapped in
         // try/finally so a submit-time failure (e.g. a device-lost thrown by CheckResult) still
         // releases the lock instead of deadlocking every subsequent Acquire.
+        bool submitted = false;
         try
         {
             HxDebug.Assert(cmdBuf.IsEncoding);
@@ -363,6 +364,14 @@ internal sealed class VulkanImmediateCommands : IDisposable
                     result = VK.vkQueueSubmit2(_queue, 1u, &si, cmdBuf.Fence);
                 }
 
+                // A successful submit has handed the command buffer to the queue. A device-loss
+                // result is also treated as submitted: the driver may have consumed the buffer even
+                // though the queue cannot make progress, so it must not be reset and reused.
+                if (result == VkResult.Success || result == VkResult.ErrorDeviceLost)
+                {
+                    submitted = true;
+                }
+
                 if (_hasExtDeviceFault && result == VkResult.ErrorDeviceLost)
                 {
                     ReportDeviceFault();
@@ -377,6 +386,7 @@ internal sealed class VulkanImmediateCommands : IDisposable
                 _presentSignalSemaphore.semaphore = VkSemaphore.Null;
 
                 _inFlightQueue.Enqueue(cmdBuf.Handle.BufferIndex);
+                submitted = true;
 
                 _submitCounter++;
                 if (_submitCounter == 0)
@@ -387,9 +397,187 @@ internal sealed class VulkanImmediateCommands : IDisposable
                 return _lastSubmitHandle;
             }
         }
+        catch
+        {
+            if (!submitted)
+            {
+                RecycleFailedSubmit(cmdBuf);
+            }
+            throw;
+        }
         finally
         {
             Monitor.Exit(SubmitLock);
+        }
+    }
+
+    /// <summary>
+    /// Submits a command buffer through the legacy <c>vkQueueSubmit</c> entry point. Some Windows
+    /// drivers implement keyed-mutex synchronization for <c>VkSubmitInfo</c> but not for
+    /// <c>VkSubmitInfo2</c>, so the interop path can select this variant.
+    /// </summary>
+    public unsafe SubmitHandle SubmitV1(CommandBuffer cmdBuf, void* submitInfoPNext = null)
+    {
+        bool submitted = false;
+        try
+        {
+            HxDebug.Assert(cmdBuf.IsEncoding);
+            cmdBuf.EndEncoding();
+
+            var waitSemaphores = stackalloc VkSemaphore[2];
+            uint numWaitSemaphores = 0;
+            if (_waitSemaphore.semaphore != VkSemaphore.Null)
+            {
+                waitSemaphores[numWaitSemaphores++] = _waitSemaphore.semaphore;
+            }
+            if (_lastSubmitSemaphore.semaphore != VkSemaphore.Null)
+            {
+                waitSemaphores[numWaitSemaphores++] = _lastSubmitSemaphore.semaphore;
+            }
+
+            var waitStages = stackalloc VkPipelineStageFlags[2];
+            for (uint i = 0; i < numWaitSemaphores; ++i)
+            {
+                waitStages[i] = VkPipelineStageFlags.AllCommands;
+            }
+
+            var signalSemaphores = stackalloc VkSemaphore[3];
+            uint numSignalSemaphores = 0;
+            signalSemaphores[numSignalSemaphores++] = cmdBuf.Semaphore;
+            if (_signalSemaphore.semaphore != VkSemaphore.Null)
+            {
+                signalSemaphores[numSignalSemaphores++] = _signalSemaphore.semaphore;
+            }
+            if (_presentSignalSemaphore.semaphore != VkSemaphore.Null)
+            {
+                signalSemaphores[numSignalSemaphores++] = _presentSignalSemaphore.semaphore;
+            }
+
+            // VkSubmitInfo has no per-semaphore value, so chain a timeline info struct when
+            // either of the optional semaphores is a timeline semaphore.
+            VkTimelineSemaphoreSubmitInfo timelineInfo = default;
+            ulong* waitValues = stackalloc ulong[2];
+            ulong* signalValues = stackalloc ulong[3];
+            bool hasTimelineSemaphore =
+                _waitSemaphore.value != 0 || _signalSemaphore.value != 0;
+            if (hasTimelineSemaphore)
+            {
+                uint waitValueIndex = 0;
+                if (_waitSemaphore.semaphore != VkSemaphore.Null)
+                {
+                    waitValues[waitValueIndex++] = _waitSemaphore.value;
+                }
+                if (_lastSubmitSemaphore.semaphore != VkSemaphore.Null)
+                {
+                    waitValues[waitValueIndex++] = 0;
+                }
+
+                uint signalValueIndex = 0;
+                signalValues[signalValueIndex++] = 0; // cmdBuf.Semaphore is binary.
+                if (_signalSemaphore.semaphore != VkSemaphore.Null)
+                {
+                    signalValues[signalValueIndex++] = _signalSemaphore.value;
+                }
+                if (_presentSignalSemaphore.semaphore != VkSemaphore.Null)
+                {
+                    signalValues[signalValueIndex++] = 0;
+                }
+
+                timelineInfo = new VkTimelineSemaphoreSubmitInfo()
+                {
+                    waitSemaphoreValueCount = numWaitSemaphores,
+                    pWaitSemaphoreValues = waitValues,
+                    signalSemaphoreValueCount = numSignalSemaphores,
+                    pSignalSemaphoreValues = signalValues,
+                    pNext = submitInfoPNext,
+                };
+            }
+
+            VkCommandBuffer commandBuffer = cmdBuf.CmdBuffer;
+            VkSubmitInfo si = new()
+            {
+                waitSemaphoreCount = numWaitSemaphores,
+                pWaitSemaphores = waitSemaphores,
+                pWaitDstStageMask = waitStages,
+                commandBufferCount = 1u,
+                pCommandBuffers = &commandBuffer,
+                signalSemaphoreCount = numSignalSemaphores,
+                pSignalSemaphores = signalSemaphores,
+                pNext = hasTimelineSemaphore ? (void*)&timelineInfo : submitInfoPNext,
+            };
+
+            VkResult result;
+            lock (_queueSubmitLock)
+            {
+                result = VK.vkQueueSubmit(_queue, 1u, &si, cmdBuf.Fence);
+            }
+
+            // A successful submit has handed the command buffer to the queue. A device-loss result
+            // is also treated as submitted for the same reason as Submit: the driver may have
+            // consumed the buffer and it must not be recycled.
+            if (result == VkResult.Success || result == VkResult.ErrorDeviceLost)
+            {
+                submitted = true;
+            }
+
+            if (_hasExtDeviceFault && result == VkResult.ErrorDeviceLost)
+            {
+                ReportDeviceFault();
+            }
+            result.CheckResult();
+
+            _lastSubmitSemaphore.semaphore = cmdBuf.Semaphore;
+            _lastSubmitHandle = cmdBuf.Handle;
+            _waitSemaphore.semaphore = VkSemaphore.Null;
+            _signalSemaphore.semaphore = VkSemaphore.Null;
+            _presentSignalSemaphore.semaphore = VkSemaphore.Null;
+
+            _inFlightQueue.Enqueue(cmdBuf.Handle.BufferIndex);
+            submitted = true;
+
+            _submitCounter++;
+            if (_submitCounter == 0)
+            {
+                _submitCounter++;
+            }
+
+            return _lastSubmitHandle;
+        }
+        catch
+        {
+            if (!submitted)
+            {
+                RecycleFailedSubmit(cmdBuf);
+            }
+            throw;
+        }
+        finally
+        {
+            Monitor.Exit(SubmitLock);
+        }
+    }
+
+    /// <summary>
+    /// Returns a command buffer to the pool after a queue submit failed before it was enqueued.
+    /// Without this the buffer stays neither free nor in flight, and the pool eventually stalls.
+    /// </summary>
+    private void RecycleFailedSubmit(CommandBuffer cmdBuf)
+    {
+        try
+        {
+            if (!cmdBuf.IsEncoding && !cmdBuf.IsAvailable)
+            {
+                cmdBuf.Reset();
+                _freeStack.Push(cmdBuf.Handle.BufferIndex);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Failed to recycle command buffer {BufferIndex} after a failed queue submit.",
+                cmdBuf.Handle.BufferIndex
+            );
         }
     }
 
