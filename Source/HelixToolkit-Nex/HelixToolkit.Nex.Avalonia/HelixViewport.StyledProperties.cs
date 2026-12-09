@@ -48,6 +48,18 @@ public partial class HelixViewport
     /// <summary>Bindable alias for the shared <c>PointerRingEnabledDp</c> registration.</summary>
     public static readonly StyledProperty<bool> PointerRingEnabledProperty;
 
+    /// <summary>
+    /// Enables Vulkan keyed-mutex synchronization for the Windows shared output.
+    /// </summary>
+    /// <remarks>
+    /// When <see langword="true"/> and the engine device has <c>VK_KHR_win32_keyed_mutex</c>
+    /// enabled, the bridge hands the imported memory to Vulkan through
+    /// <c>VkWin32KeyedMutexAcquireReleaseInfoKHR</c>; the GPU acquires key 0 and releases key 1
+    /// without blocking the UI thread. Otherwise the default D3D11 UI-thread handoff is used.
+    /// </remarks>
+    public static readonly StyledProperty<bool> UseVulkanKeyedMutexProperty =
+        AvaloniaProperty.Register<HelixViewport, bool>(nameof(UseVulkanKeyedMutex));
+
     static HelixViewport()
     {
         EngineProperty = (StyledProperty<Engine.Engine?>)EngineDp.Avalonia;
@@ -56,5 +68,20 @@ public partial class HelixViewport
         RotateMouseButtonProperty = (StyledProperty<ViewportMouseButton>)RotateMouseButtonDp.Avalonia;
         PanMouseButtonProperty = (StyledProperty<ViewportMouseButton>)PanMouseButtonDp.Avalonia;
         PointerRingEnabledProperty = (StyledProperty<bool>)PointerRingEnabledDp.Avalonia;
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether Windows output uses Vulkan keyed-mutex
+    /// synchronization instead of the D3D11 UI-thread handoff. The default is <see langword="false"/>.
+    /// </summary>
+    /// <remarks>
+    /// This is an opt-in path. It only takes effect when the engine device has
+    /// <c>VK_KHR_win32_keyed_mutex</c> enabled; otherwise the control logs a warning and falls back
+    /// to the D3D11 handoff. Changing the value recreates the output bridge on the next tick.
+    /// </remarks>
+    public bool UseVulkanKeyedMutex
+    {
+        get => GetValue(UseVulkanKeyedMutexProperty);
+        set => SetValue(UseVulkanKeyedMutexProperty, value);
     }
 }
