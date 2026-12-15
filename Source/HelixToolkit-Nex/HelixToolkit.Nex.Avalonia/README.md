@@ -75,7 +75,7 @@ Add the namespace and bind the engine, viewport client, camera controller, and p
 </Window>
 ```
 
-On Windows, add `UseVulkanKeyedMutex="True"` to opt into GPU-side keyed-mutex synchronization. When the engine device has `VK_KHR_win32_keyed_mutex` enabled and the Avalonia compositor supports D3D11 NT-handle keyed mutex, the platform bridge returns `D3D11SharedFence` sync info; the Vulkan submit acquires key 0 and releases key 1, so the render tick no longer calls `AcquireForEngine`, `Engine.WaitForLastSubmit`, or `ReleaseForCompositor`. If either capability is unavailable the control logs a warning and keeps the D3D11 handoff; changing the property recreates the output resources.
+On Windows, add `UseVulkanKeyedMutex="True"` to opt into GPU-side keyed-mutex synchronization. When the Avalonia compositor supports D3D11 NT-handle keyed mutex and the engine device has `VK_KHR_win32_keyed_mutex` enabled, the platform bridge returns `D3D11SharedFence` sync info; the Vulkan submit acquires key 0 and releases key 1, so the render tick no longer calls `AcquireForEngine`, `Engine.WaitForLastSubmit`, or `ReleaseForCompositor`. If `VK_KHR_win32_keyed_mutex` is unavailable on the engine device, the control logs a warning and falls back to the D3D11 UI-thread handoff; if the Windows compositor itself lacks `D3D11TextureNtHandle` or `KeyedMutex` support, GPU interop is marked unavailable for that session and presentation is skipped. Changing the property recreates the output resources.
 
 ### Opt-in Vulkan keyed-mutex engine sync
 
@@ -87,7 +87,7 @@ By default the Windows bridge performs `AcquireSync(0)` on the UI thread, waits 
     UseVulkanKeyedMutex="True" />
 ```
 
-The engine device must have `VK_KHR_win32_keyed_mutex` enabled and the compositor must advertise `D3D11TextureNtHandle` with the `KeyedMutex` synchronization capability. `VulkanContextInit` enables the extension automatically when `EnableExternalMemoryWin32` is set and the driver exposes it. If either capability is unavailable, the control logs a warning and keeps the D3D11 handoff. The engine-sync path uses a non-zero 1000 ms acquire timeout because Vulkan's keyed-mutex timeout semantics are not well defined.
+The engine device must have `VK_KHR_win32_keyed_mutex` enabled and the compositor must advertise `D3D11TextureNtHandle` with the `KeyedMutex` synchronization capability. `VulkanContextInit` enables the extension automatically when `EnableExternalMemoryWin32` is set and the driver exposes it. If only `VK_KHR_win32_keyed_mutex` is unavailable, the control logs a warning and keeps the D3D11 handoff; if the Windows compositor lacks `D3D11TextureNtHandle` or `KeyedMutex` support, GPU interop is marked unavailable for that session and presentation is skipped (because the D3D11 handoff requires the same compositor capabilities). The engine-sync path uses a non-zero 1000 ms acquire timeout because Vulkan's keyed-mutex timeout semantics are not well defined.
 
 On the tested Intel Windows driver, `VkWin32KeyedMutexAcquireReleaseInfoKHR` is honored only by `vkQueueSubmit` (v1); `vkQueueSubmit2` silently ignores the keyed-mutex information. The engine therefore uses the v1 entry point on Intel devices and the normal v2 submit on non-Intel devices. The D3D11 fallback remains available when the extension is absent.
 

@@ -585,19 +585,16 @@ public partial class HelixViewport
         // nonzero size are both available, then seed the camera-controller viewport size.
         if (_bridge is null)
         {
-            bool requestEngineSync = false;
-            if (OperatingSystem.IsWindows() && UseVulkanKeyedMutex)
+            // On Windows, both the Vulkan keyed-mutex path and the D3D11 UI-thread handoff require
+            // compositor D3D11 NT-handle keyed-mutex support. EnsureReadyAsync already gates on
+            // this, so skip bridge creation defensively if the capability is absent rather than
+            // falling back to an unusable D3D11 handoff.
+            if (OperatingSystem.IsWindows() && _presenter?.SupportsWindowsKeyedMutex != true)
             {
-                requestEngineSync = _presenter?.SupportsWindowsKeyedMutex == true;
-                if (!requestEngineSync)
-                {
-                    _logger.LogWarning(
-                        "Vulkan keyed-mutex output sync was requested but the Avalonia compositor "
-                            + "does not support D3D11 NT-handle keyed mutex; using the D3D11 handoff."
-                    );
-                }
+                return;
             }
 
+            bool requestEngineSync = OperatingSystem.IsWindows() && UseVulkanKeyedMutex;
             _bridge = CreateBridge(_engine.Context, width, height, requestEngineSync);
             UpdateViewportSize(width, height);
             _sizeChanged = false;
