@@ -377,7 +377,7 @@ internal sealed class VulkanImmediateCommands : IDisposable
                     ReportDeviceFault();
                 }
 
-                result.CheckResult();
+                ThrowIfSubmitFailed(result);
 
                 _lastSubmitSemaphore.semaphore = cmdBuf.Semaphore;
                 _lastSubmitHandle = cmdBuf.Handle;
@@ -386,7 +386,6 @@ internal sealed class VulkanImmediateCommands : IDisposable
                 _presentSignalSemaphore.semaphore = VkSemaphore.Null;
 
                 _inFlightQueue.Enqueue(cmdBuf.Handle.BufferIndex);
-                submitted = true;
 
                 _submitCounter++;
                 if (_submitCounter == 0)
@@ -524,7 +523,8 @@ internal sealed class VulkanImmediateCommands : IDisposable
             {
                 ReportDeviceFault();
             }
-            result.CheckResult();
+
+            ThrowIfSubmitFailed(result);
 
             _lastSubmitSemaphore.semaphore = cmdBuf.Semaphore;
             _lastSubmitHandle = cmdBuf.Handle;
@@ -533,7 +533,6 @@ internal sealed class VulkanImmediateCommands : IDisposable
             _presentSignalSemaphore.semaphore = VkSemaphore.Null;
 
             _inFlightQueue.Enqueue(cmdBuf.Handle.BufferIndex);
-            submitted = true;
 
             _submitCounter++;
             if (_submitCounter == 0)
@@ -554,6 +553,24 @@ internal sealed class VulkanImmediateCommands : IDisposable
         finally
         {
             Monitor.Exit(SubmitLock);
+        }
+    }
+
+    /// <summary>
+    /// Ensures a queue-submit result is strictly <see cref="VkResult.Success"/>.
+    /// <para>
+    /// <c>CheckResult()</c> only throws on negative error codes, but a keyed-mutex acquire timeout
+    /// can return positive <see cref="VkResult.Timeout"/>. Throwing <see cref="VkException"/> for
+    /// every non-success result prevents recording an unexecuted command buffer as in-flight
+    /// (which would leave its fence and compositor keyed-mutex wait unsignaled) and lets failed
+    /// submissions recycle the command buffer and trigger output recovery.
+    /// </para>
+    /// </summary>
+    internal static void ThrowIfSubmitFailed(VkResult result)
+    {
+        if (result != VkResult.Success)
+        {
+            throw new VkException(result, $"Vulkan queue submit failed with {result}.");
         }
     }
 

@@ -105,8 +105,27 @@ internal sealed class CompositionSurfacePresenter : Control
         ElementComposition.SetElementChildVisual(this, _visual);
 
         // May return null when the current Avalonia render session has no GPU interop backend.
-        _interop = await compositor.TryGetCompositionGpuInterop();
-        if (_interop is null)
+        ICompositionGpuInterop? interop = await compositor.TryGetCompositionGpuInterop();
+        ApplyGpuInterop(interop, OperatingSystem.IsWindows());
+    }
+
+    /// <summary>
+    /// Validates and records the acquired GPU interop handle for the current platform.
+    /// <para>
+    /// On Windows, both the Vulkan keyed-mutex path and the D3D11 UI-thread handoff require
+    /// compositor support for <c>D3D11TextureNtHandle</c> with
+    /// <see cref="CompositionGpuImportedImageSynchronizationCapabilities.KeyedMutex"/>. When those
+    /// capabilities are absent or cannot be queried, GPU interop is marked unavailable for this
+    /// session so presentation is skipped instead of failing repeatedly and triggering output
+    /// recreation.
+    /// </para>
+    /// </summary>
+    internal void ApplyGpuInterop(ICompositionGpuInterop? interop, bool isWindows)
+    {
+        SupportsWindowsKeyedMutex = false;
+        _interop = null;
+
+        if (interop is null)
         {
             // GPU interop is unavailable in this render session. Log the condition and continue;
             // PresentAsync will skip frame presentation without throwing or terminating the app.
@@ -114,29 +133,43 @@ internal sealed class CompositionSurfacePresenter : Control
                 "Composition GPU interop is unavailable in the current Avalonia render session; "
                     + "engine frame presentation will be skipped."
             );
+            return;
         }
-        else
+
+        if (isWindows)
         {
+            bool supportsKeyedMutex;
             try
             {
-                SupportsWindowsKeyedMutex = SupportsKeyedMutex(_interop);
+                supportsKeyedMutex = SupportsKeyedMutex(interop);
             }
             catch (Exception ex)
             {
-                // A capability query failure must not enable the engine-sync path: keep the
-                // explicit D3D11 handoff as the safe fallback.
-                SupportsWindowsKeyedMutex = false;
                 _logger.LogWarning(
                     ex,
-                    "Failed to query Avalonia compositor keyed-mutex capabilities; using the D3D11 fallback."
+                    "Failed to query Avalonia compositor D3D11 NT-handle keyed-mutex capabilities; "
+                        + "engine frame presentation will be skipped."
                 );
+                return;
             }
 
+            if (!supportsKeyedMutex)
+            {
+                _logger.LogWarning(
+                    "Avalonia compositor does not support D3D11 NT-handle keyed-mutex interop; "
+                        + "engine frame presentation will be skipped."
+                );
+                return;
+            }
+
+            SupportsWindowsKeyedMutex = true;
             _logger.LogInformation(
                 "Avalonia compositor D3D11 NT-handle keyed-mutex support: {Supported}.",
                 SupportsWindowsKeyedMutex
             );
         }
+
+        _interop = interop;
     }
 
     private static bool SupportsKeyedMutex(ICompositionGpuInterop interop)
