@@ -65,6 +65,10 @@ public partial class HelixViewport : IDisposable
         ReleaseResources();
         Disposer.DisposeAndRemove(ref _renderContext);
 
+        _engineFaulted = false;
+        _bridgeRecreateRequested = false;
+        _sizeChanged = true;
+
         _engine = engine;
         if (_engine is null)
         {

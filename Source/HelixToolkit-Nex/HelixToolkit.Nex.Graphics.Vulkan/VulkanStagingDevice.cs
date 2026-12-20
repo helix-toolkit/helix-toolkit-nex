@@ -412,6 +412,7 @@ internal sealed class VulkanStagingDevice : IDisposable
                 }
             }
 
+            cmdBuf.RecordImageLayoutBeforeTransition(image);
             image.ImageLayout = VK.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
             desc.Handle = _ctx.UploadImmediate!.Submit(cmdBuf);
