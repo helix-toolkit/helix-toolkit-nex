@@ -82,6 +82,23 @@ context.Submit(commandBuffer, presentTexture, syncInfo);
 
 `Submit` with a `KeyedMutexSyncType.D3D11SharedFence` sync type throws `NotSupportedException` when `VK_KHR_win32_keyed_mutex` is not enabled on the Vulkan device. Create the context with `EnableExternalMemoryWin32 = true` on a driver that supports this extension.
 
+### Checking Win32 Keyed-Mutex Support
+
+Use `VulkanContextInterop.HasWin32KeyedMutex` to check whether `VK_KHR_win32_keyed_mutex` is enabled on the context's Vulkan device before submitting a `D3D11SharedFence` sync:
+
+```csharp
+if (VulkanContextInterop.HasWin32KeyedMutex(context))
+{
+    context.Submit(commandBuffer, presentTexture, syncInfo);
+}
+else
+{
+    Console.WriteLine("VK_KHR_win32_keyed_mutex is not enabled on this device.");
+}
+```
+
+The check reflects the extension actually enabled on the device, including extensions forced through `VulkanContextConfig.ExtensionsDevice`, not only driver support.
+
 ### Creating a Texture
 
 ```csharp
