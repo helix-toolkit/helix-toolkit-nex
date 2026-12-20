@@ -381,10 +381,13 @@ internal sealed class VulkanImmediateCommands : IDisposable
 
                 _lastSubmitSemaphore.semaphore = cmdBuf.Semaphore;
                 _lastSubmitHandle = cmdBuf.Handle;
-                _waitSemaphore.semaphore = VkSemaphore.Null;
-                _signalSemaphore.semaphore = VkSemaphore.Null;
-                _presentSignalSemaphore.semaphore = VkSemaphore.Null;
+                ClearOneShotSemaphores(
+                    ref _waitSemaphore,
+                    ref _signalSemaphore,
+                    ref _presentSignalSemaphore
+                );
 
+                cmdBuf.CommitImageLayouts();
                 _inFlightQueue.Enqueue(cmdBuf.Handle.BufferIndex);
 
                 _submitCounter++;
@@ -398,9 +401,18 @@ internal sealed class VulkanImmediateCommands : IDisposable
         }
         catch
         {
+            ClearOneShotSemaphores(
+                ref _waitSemaphore,
+                ref _signalSemaphore,
+                ref _presentSignalSemaphore
+            );
             if (!submitted)
             {
                 RecycleFailedSubmit(cmdBuf);
+            }
+            else
+            {
+                cmdBuf.CommitImageLayouts();
             }
             throw;
         }
@@ -411,9 +423,10 @@ internal sealed class VulkanImmediateCommands : IDisposable
     }
 
     /// <summary>
-    /// Submits a command buffer through the legacy <c>vkQueueSubmit</c> entry point. Some Windows
-    /// drivers implement keyed-mutex synchronization for <c>VkSubmitInfo</c> but not for
-    /// <c>VkSubmitInfo2</c>, so the interop path can select this variant.
+    /// Submits a command buffer through the legacy <c>vkQueueSubmit</c> entry point.
+    /// <c>VK_KHR_win32_keyed_mutex</c> specifies <c>VkWin32KeyedMutexAcquireReleaseInfoKHR</c> only
+    /// for the <c>VkSubmitInfo</c> <c>pNext</c> chain (not <c>VkSubmitInfo2</c>), so keyed-mutex
+    /// submissions use this variant across all drivers.
     /// </summary>
     public unsafe SubmitHandle SubmitV1(CommandBuffer cmdBuf, void* submitInfoPNext = null)
     {
@@ -528,10 +541,13 @@ internal sealed class VulkanImmediateCommands : IDisposable
 
             _lastSubmitSemaphore.semaphore = cmdBuf.Semaphore;
             _lastSubmitHandle = cmdBuf.Handle;
-            _waitSemaphore.semaphore = VkSemaphore.Null;
-            _signalSemaphore.semaphore = VkSemaphore.Null;
-            _presentSignalSemaphore.semaphore = VkSemaphore.Null;
+            ClearOneShotSemaphores(
+                ref _waitSemaphore,
+                ref _signalSemaphore,
+                ref _presentSignalSemaphore
+            );
 
+            cmdBuf.CommitImageLayouts();
             _inFlightQueue.Enqueue(cmdBuf.Handle.BufferIndex);
 
             _submitCounter++;
@@ -544,9 +560,18 @@ internal sealed class VulkanImmediateCommands : IDisposable
         }
         catch
         {
+            ClearOneShotSemaphores(
+                ref _waitSemaphore,
+                ref _signalSemaphore,
+                ref _presentSignalSemaphore
+            );
             if (!submitted)
             {
                 RecycleFailedSubmit(cmdBuf);
+            }
+            else
+            {
+                cmdBuf.CommitImageLayouts();
             }
             throw;
         }
@@ -554,6 +579,24 @@ internal sealed class VulkanImmediateCommands : IDisposable
         {
             Monitor.Exit(SubmitLock);
         }
+    }
+
+    /// <summary>
+    /// Clears the one-shot wait/signal/present semaphores configured for a single submit while
+    /// preserving each slot's <c>stageMask</c> and leaving <c>_lastSubmitSemaphore</c> untouched.
+    /// </summary>
+    internal static void ClearOneShotSemaphores(
+        ref VkSemaphoreSubmitInfo waitSemaphore,
+        ref VkSemaphoreSubmitInfo signalSemaphore,
+        ref VkSemaphoreSubmitInfo presentSignalSemaphore
+    )
+    {
+        waitSemaphore.semaphore = VkSemaphore.Null;
+        waitSemaphore.value = 0;
+        signalSemaphore.semaphore = VkSemaphore.Null;
+        signalSemaphore.value = 0;
+        presentSignalSemaphore.semaphore = VkSemaphore.Null;
+        presentSignalSemaphore.value = 0;
     }
 
     /// <summary>
@@ -575,11 +618,14 @@ internal sealed class VulkanImmediateCommands : IDisposable
     }
 
     /// <summary>
-    /// Returns a command buffer to the pool after a queue submit failed before it was enqueued.
-    /// Without this the buffer stays neither free nor in flight, and the pool eventually stalls.
+    /// Returns a command buffer to the pool after a queue submit failed before it was enqueued,
+    /// rolling back any CPU-tracked image layout transitions recorded into it.
+    /// Without this the buffer stays neither free nor in flight, and subsequent frames emit
+    /// barriers against layouts that never executed on the GPU.
     /// </summary>
     private void RecycleFailedSubmit(CommandBuffer cmdBuf)
     {
+        cmdBuf.RollbackImageLayouts();
         try
         {
             if (!cmdBuf.IsEncoding && !cmdBuf.IsAvailable)

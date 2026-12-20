@@ -22,6 +22,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
     }
 
     private readonly VulkanContext _ctx;
+    private readonly ImageLayoutRollbackTracker _imageLayoutTracker = new();
     private InputAttachment _inputAttachments = new();
     public uint DrawCallCount { private set; get; } = 0;
     public uint DispatchCallCount { private set; get; } = 0;
@@ -174,6 +175,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         {
             throw new InvalidOperationException("Command buffer is currently acquired.");
         }
+        _imageLayoutTracker.Commit();
         VK.vkResetCommandBuffer(CmdBuffer, 0);
         CmdBuffer = VkCommandBuffer.Null;
         unsafe
@@ -183,6 +185,24 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         }
         return true;
     }
+
+    /// <summary>
+    /// Records <paramref name="image"/>'s current CPU-tracked layout before this command buffer
+    /// mutates it, so a rejected queue submit can roll back the layout without leaving stale state.
+    /// </summary>
+    internal void RecordImageLayoutBeforeTransition(VulkanImage image) =>
+        _imageLayoutTracker.RecordBeforeTransition(image);
+
+    /// <summary>
+    /// Restores the pre-recording <see cref="VulkanImage.ImageLayout"/> of every image whose layout
+    /// was transitioned while encoding this command buffer.
+    /// </summary>
+    internal void RollbackImageLayouts() => _imageLayoutTracker.Rollback();
+
+    /// <summary>
+    /// Discards recorded rollback entries once the command buffer has been submitted to the queue.
+    /// </summary>
+    internal void CommitImageLayouts() => _imageLayoutTracker.Commit();
 
     /// <summary>
     /// Prepares a texture for use in a compute shader by transitioning it to the appropriate layout.
@@ -216,6 +236,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             return;
         }
 
+        RecordImageLayoutBeforeTransition(tex);
         tex.TransitionLayout(
             CmdBuffer,
             tex.IsStorageImage
@@ -262,6 +283,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                 {
                     continue;
                 }
+                RecordImageLayoutBeforeTransition(colorTex);
                 CmdBuffer.TransitionToColorAttachment(colorTex);
             }
             // handle MSAA
@@ -281,6 +303,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                     continue;
                 }
                 colorResolveTex.IsResolveAttachment = true;
+                RecordImageLayoutBeforeTransition(colorResolveTex);
                 CmdBuffer.TransitionToColorAttachment(colorResolveTex);
             }
         }
@@ -301,6 +324,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                 );
                 HxDebug.Assert(depthImg!.IsDepthFormat, "Invalid depth attachment format");
                 var flags = depthImg.GetImageAspectFlags();
+                RecordImageLayoutBeforeTransition(depthImg);
                 depthImg.TransitionLayout(
                     CmdBuffer,
                     VK.VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
@@ -328,6 +352,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                 );
                 depthResolveImg.IsResolveAttachment = true;
                 var flags = depthResolveImg.GetImageAspectFlags();
+                RecordImageLayoutBeforeTransition(depthResolveImg);
                 depthResolveImg.TransitionLayout(
                     CmdBuffer,
                     VK.VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
@@ -945,6 +970,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             range
         );
 
+        RecordImageLayoutBeforeTransition(img);
         img.ImageLayout = newLayout;
     }
 
@@ -1022,6 +1048,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             range
         );
 
+        RecordImageLayoutBeforeTransition(img);
         img.ImageLayout = newLayout;
     }
 
@@ -1241,6 +1268,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             rangeDst
         );
 
+        RecordImageLayoutBeforeTransition(imgDst);
         imgDst.ImageLayout = newLayout;
     }
 
@@ -1873,6 +1901,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             }
             VkImageAspectFlags flags = img.GetImageAspectFlags();
             // set the result of the previous render pass
+            RecordImageLayoutBeforeTransition(img);
             img.TransitionLayout(
                 CmdBuffer,
                 img.IsSampledImage
@@ -1907,6 +1936,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         );
 
         var flags = img.GetImageAspectFlags();
+        RecordImageLayoutBeforeTransition(img);
         img.TransitionLayout(
             CmdBuffer,
             VkImageLayout.RenderingLocalRead,
@@ -2071,6 +2101,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                 VK.VK_REMAINING_ARRAY_LAYERS
             )
         );
+        RecordImageLayoutBeforeTransition(img);
         img.ImageLayout = newLayout;
         return true;
     }
@@ -2626,6 +2657,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
 
     private void ResetStates()
     {
+        _imageLayoutTracker.Commit();
         DrawCallCount = 0;
         DispatchCallCount = 0;
         LastPipelineBound = VkPipeline.Null;
@@ -2667,5 +2699,36 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         // Do not change this code. Put cleanup code in 'Dispose(bool disposing)' method
         Dispose(disposing: true);
         GC.SuppressFinalize(this);
+    }
+}
+
+/// <summary>
+/// Tracks the initial CPU-side <see cref="VulkanImage.ImageLayout"/> of every image transitioned
+/// while encoding a command buffer, allowing rejected submissions to roll back layout state so
+/// subsequent submissions emit valid barriers.
+/// </summary>
+internal sealed class ImageLayoutRollbackTracker
+{
+    private readonly Dictionary<VulkanImage, VkImageLayout> _initialLayouts = new();
+
+    internal int Count => _initialLayouts.Count;
+
+    public void RecordBeforeTransition(VulkanImage image)
+    {
+        _initialLayouts.TryAdd(image, image.ImageLayout);
+    }
+
+    public void Rollback()
+    {
+        foreach (var (image, initialLayout) in _initialLayouts)
+        {
+            image.ImageLayout = initialLayout;
+        }
+        _initialLayouts.Clear();
+    }
+
+    public void Commit()
+    {
+        _initialLayouts.Clear();
     }
 }

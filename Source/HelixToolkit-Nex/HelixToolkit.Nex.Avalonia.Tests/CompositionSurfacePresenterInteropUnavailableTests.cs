@@ -186,4 +186,34 @@ public sealed class CompositionSurfacePresenterInteropUnavailableTests
         Assert.IsTrue(presenter.GpuInteropAvailable);
         Assert.IsFalse(presenter.SupportsWindowsKeyedMutex);
     }
+
+    [TestMethod]
+    [TestCategory("avalonia-interop")]
+    public async Task HandleBridgeRecreationAsync_WhenWaitForIdleSucceeds_ClearsResizeFlagWithoutFaulting()
+    {
+        var viewport = PointerInputTestSupport.CreateBareViewport();
+        bool waited = false;
+
+        await viewport.HandleBridgeRecreationAsync(() => waited = true);
+
+        Assert.IsTrue(waited);
+        Assert.IsFalse(viewport.IsEngineFaulted);
+        Assert.IsFalse(viewport.IsSizeChanged);
+        Assert.IsFalse(viewport.IsBridgeRecreateRequested);
+    }
+
+    [TestMethod]
+    [TestCategory("avalonia-interop")]
+    public async Task HandleBridgeRecreationAsync_WhenWaitForIdleThrows_MarksEngineFaultedAndClearsSizeChanged()
+    {
+        var viewport = PointerInputTestSupport.CreateBareViewport();
+
+        await viewport.HandleBridgeRecreationAsync(() =>
+            throw new InvalidOperationException("Simulated device loss during WaitForIdle")
+        );
+
+        Assert.IsTrue(viewport.IsEngineFaulted);
+        Assert.IsFalse(viewport.IsSizeChanged);
+        Assert.IsFalse(viewport.IsBridgeRecreateRequested);
+    }
 }

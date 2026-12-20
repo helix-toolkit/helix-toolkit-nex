@@ -1372,6 +1372,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
                 return SubmitHandle.Null;
             }
 
+            vkCmdBuffer.RecordImageLayoutBeforeTransition(tex);
             tex.TransitionLayout(
                 vkCmdBuffer.CmdBuffer,
                 VK.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
@@ -1415,13 +1416,9 @@ internal sealed partial class VulkanContext : Initializable, IContext
                         );
                     }
 
-                    // The Windows Intel driver honors VkWin32KeyedMutexAcquireReleaseInfoKHR
-                    // only through legacy vkQueueSubmit; vkQueueSubmit2 ignores the keyed-mutex
-                    // pNext there. Non-Intel devices use the normal v2 submit, which avoids the
-                    // legacy submit overhead.
-                    const uint IntelVendorId = 0x8086;
-                    bool useLegacyKeyedMutexSubmit =
-                        _vkPhysicalDeviceProperties2.properties.vendorID == IntelVendorId;
+                    // VK_KHR_win32_keyed_mutex specifies VkWin32KeyedMutexAcquireReleaseInfoKHR
+                    // only for the VkSubmitInfo (vkQueueSubmit) pNext chain, not VkSubmitInfo2.
+                    // Always use SubmitV1 so all drivers honor the keyed-mutex acquire/release.
                     ulong acquireKey = syncInfo.AcquireKey;
                     ulong releaseKey = syncInfo.ReleaseKey;
                     VkDeviceMemory acquireSyncMem = new(syncInfo.AcquireSyncHandle);
@@ -1438,9 +1435,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
                         pReleaseKeys = &releaseKey,
                         pReleaseSyncs = &releaseSyncMem,
                     };
-                    vkCmdBuffer.LastSubmitHandle = useLegacyKeyedMutexSubmit
-                        ? Immediate!.SubmitV1(vkCmdBuffer, &info)
-                        : Immediate!.Submit(vkCmdBuffer, &info);
+                    vkCmdBuffer.LastSubmitHandle = Immediate!.SubmitV1(vkCmdBuffer, &info);
                     break;
                 }
                 case KeyedMutexSyncType.ExternalSemaphore:

@@ -102,6 +102,20 @@ public partial class HelixViewport
     /// </summary>
     private volatile bool _bridgeRecreateRequested;
 
+    /// <summary>
+    /// Set when the underlying engine hits an unrecoverable failure (such as
+    /// <see cref="VkResult.ErrorDeviceLost"/> or a failed <c>WaitForIdle</c> during recovery).
+    /// Output recreation alone cannot recover a lost Vulkan device, so ticking pauses until a new
+    /// <see cref="Engine"/> is assigned.
+    /// </summary>
+    private bool _engineFaulted;
+
+    internal bool IsEngineFaulted => _engineFaulted;
+
+    internal bool IsSizeChanged => _sizeChanged;
+
+    internal bool IsBridgeRecreateRequested => _bridgeRecreateRequested;
+
     /// <summary>The top-level the control is attached to, used to request compositor animation frames.</summary>
     private TopLevel? _topLevel;
 
@@ -287,8 +301,9 @@ public partial class HelixViewport
             return;
         }
         // Requirement 8.1: only render when the engine/render-context are valid and a viewport
-        // client is present.
-        if (_disposed || _rendering || !(IsContextValid && ViewportClient is not null))
+        // client is present. Stop ticking once the engine device is faulted until a new Engine is
+        // assigned.
+        if (_disposed || _rendering || _engineFaulted || !(IsContextValid && ViewportClient is not null))
         {
             return;
         }
@@ -301,37 +316,7 @@ public partial class HelixViewport
             // imported images, and recreate the bridge on the next tick.
             if (_bridgeRecreateRequested)
             {
-                _bridgeRecreateRequested = false;
-                try
-                {
-                    Engine?.WaitForIdle();
-                }
-                catch (Exception ex)
-                {
-                    // A device-loss failure can also make the idle wait throw. Recreate the output
-                    // resources anyway; the engine may recover on the next tick.
-                    _logger.LogWarning(
-                        ex,
-                        "Engine did not become idle while recreating the shared output; recreating anyway."
-                    );
-                }
-                await DrainPendingPresentsAsync();
-                _presenter?.ReleaseImportedImage();
-                try
-                {
-                    Disposer.DisposeAndRemove(ref _bridge);
-                }
-                catch (Exception ex)
-                {
-                    // Disposal can touch a lost device as well. Drop the reference so the next tick
-                    // retries creation instead of repeatedly disposing the same broken bridge.
-                    _logger.LogWarning(
-                        ex,
-                        "Failed to dispose the shared output after a submit failure; dropping it."
-                    );
-                    _bridge = null;
-                }
-                _sizeChanged = true;
+                await HandleBridgeRecreationAsync(Engine is null ? null : Engine.WaitForIdle);
                 return;
             }
 
@@ -350,9 +335,20 @@ public partial class HelixViewport
                 return;
             }
 
-            if (_sizeChanged)
+            if (_sizeChanged && _bridge is not null)
             {
-                Engine?.WaitForIdle();
+                try
+                {
+                    Engine?.WaitForIdle();
+                }
+                catch (VkException ex) when (ex.Result == VkResult.ErrorDeviceLost)
+                {
+                    await HandleEngineFaultAsync(
+                        ex,
+                        "Vulkan device lost while waiting for idle before resize; halting rendering until a new Engine is assigned."
+                    );
+                    return;
+                }
                 await DrainPendingPresentsAsync();
             }
 
@@ -385,6 +381,7 @@ public partial class HelixViewport
             bool acquired = false;
             bool handedToCompositor = false;
             bool rendered = false;
+            VkException? deviceLostException = null;
             try
             {
                 if (requiresUiThreadHandoff)
@@ -414,49 +411,79 @@ public partial class HelixViewport
                 {
                     rendered = Render(width, height, _bridge.EngineTarget);
                 }
+                catch (VkException ex) when (ex.Result == VkResult.ErrorDeviceLost)
+                {
+                    deviceLostException = ex;
+                }
                 catch (VkException ex) when (!requiresUiThreadHandoff)
                 {
-                    // A GPU-side keyed-mutex submit failure (including device loss) can leave the
-                    // shared texture half-owned. Drop the bridge so the next tick recreates the
-                    // output resources instead of retrying a broken submission forever. User
-                    // scene callbacks are not submit failures; let their exceptions reach the
-                    // outer tick handler without recreating the output.
+                    // A transient GPU-side keyed-mutex submit failure (such as VkResult.Timeout)
+                    // can leave the shared texture half-owned. Drop the bridge so the next tick
+                    // recreates the output resources instead of retrying a broken submission
+                    // forever. User scene callbacks are not submit failures; let their exceptions
+                    // reach the outer tick handler without recreating the output.
                     _logger.LogError(
                         ex,
-                        "Vulkan keyed-mutex output submit failed; recreating the shared output resources."
+                        "Vulkan keyed-mutex output submit failed ({Result}); recreating the shared output resources.",
+                        ex.Result
                     );
                     _bridgeRecreateRequested = true;
                     return;
                 }
 
-                if (rendered && OperatingSystem.IsWindows() && requiresUiThreadHandoff)
+                if (
+                    deviceLostException is null
+                    && rendered
+                    && OperatingSystem.IsWindows()
+                    && requiresUiThreadHandoff
+                )
                 {
                     // The compositor must not read the texture until the Vulkan submission that
                     // writes it has completed. Wait only for this frame's submission instead of
                     // draining every in-flight frame.
-                    Engine?.WaitForLastSubmit();
-                    if (_bridge.ReleaseForCompositor())
+                    try
                     {
-                        handedToCompositor = true;
+                        Engine?.WaitForLastSubmit();
                     }
-                    else
+                    catch (VkException ex) when (ex.Result == VkResult.ErrorDeviceLost)
                     {
-                        // The compositor still owns the texture. Do not queue a present for it:
-                        // the compositor would wait forever for a key the engine never released.
-                        _logger.LogError(
-                            "Failed to hand the shared output to the compositor; skipping this frame and recreating the output resources."
-                        );
-                        _bridgeRecreateRequested = true;
-                        return;
+                        deviceLostException = ex;
+                    }
+
+                    if (deviceLostException is null)
+                    {
+                        if (_bridge.ReleaseForCompositor())
+                        {
+                            handedToCompositor = true;
+                        }
+                        else
+                        {
+                            // The compositor still owns the texture. Do not queue a present for it:
+                            // the compositor would wait forever for a key the engine never released.
+                            _logger.LogError(
+                                "Failed to hand the shared output to the compositor; skipping this frame and recreating the output resources."
+                            );
+                            _bridgeRecreateRequested = true;
+                            return;
+                        }
                     }
                 }
             }
             finally
             {
-                if (acquired && !handedToCompositor)
+                if (acquired && !handedToCompositor && deviceLostException is null)
                 {
                     _bridge.AbortFrame();
                 }
+            }
+
+            if (deviceLostException is not null)
+            {
+                await HandleEngineFaultAsync(
+                    deviceLostException,
+                    "Vulkan device lost during rendering; halting rendering until a new Engine is assigned."
+                );
+                return;
             }
             double renderMs = System
                 .Diagnostics.Stopwatch.GetElapsedTime(renderStart)
@@ -762,6 +789,78 @@ public partial class HelixViewport
         {
             _bridgeRecreateRequested = true;
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Tears down the current output bridge so the next tick creates a fresh one. If waiting for the
+    /// engine to become idle fails (for example after <see cref="VkResult.ErrorDeviceLost"/>), marks
+    /// the engine faulted instead of re-entering the normal resize/recreate path.
+    /// </summary>
+    internal async Task HandleBridgeRecreationAsync(Action? waitForIdle)
+    {
+        _bridgeRecreateRequested = false;
+        try
+        {
+            waitForIdle?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            await HandleEngineFaultAsync(
+                ex,
+                "Engine did not become idle while recreating the shared output; halting rendering until a new Engine is assigned."
+            );
+            return;
+        }
+
+        await DrainPendingPresentsAsync();
+        _presenter?.ReleaseImportedImage();
+        try
+        {
+            Disposer.DisposeAndRemove(ref _bridge);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Failed to dispose the shared output after a submit failure; dropping it."
+            );
+            _bridge = null;
+        }
+
+        // _bridge is now null, so EnsureSize() lazily recreates it on the next tick without
+        // re-entering the resize WaitForIdle path.
+        _sizeChanged = false;
+    }
+
+    /// <summary>
+    /// Handles an unrecoverable engine failure (such as <see cref="VkResult.ErrorDeviceLost"/> or a
+    /// failed idle wait during recovery): marks the current engine faulted, drains pending presents,
+    /// tears down the shared output bridge, and stops further ticks until a new <see cref="Engine"/>
+    /// is assigned.
+    /// </summary>
+    private async Task HandleEngineFaultAsync(Exception ex, string message)
+    {
+        _engineFaulted = true;
+        _bridgeRecreateRequested = false;
+        _sizeChanged = false;
+        _logger.LogError(ex, "{Message}", message);
+
+        await DrainPendingPresentsAsync();
+        _presenter?.ReleaseImportedImage();
+        try
+        {
+            Disposer.DisposeAndRemove(ref _bridge);
+        }
+        catch (Exception disposeEx)
+        {
+            // Disposal can touch a lost device as well. Drop the reference so teardown does not
+            // fail repeatedly.
+            _logger.LogWarning(
+                disposeEx,
+                "Failed to dispose the shared output after an engine failure; dropping it."
+            );
+            _bridge = null;
         }
     }
 
