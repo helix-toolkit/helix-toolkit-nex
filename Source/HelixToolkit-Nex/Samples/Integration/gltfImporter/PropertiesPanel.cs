@@ -338,6 +338,8 @@ internal class PropertiesPanel
                     sky.ShowEnvironmentMapAsSpace = envAsSpace;
                 }
                 Gui.EndDisabled();
+
+                DrawShadowSettings();
             }
             Gui.EndChild();
             if (Gui.BeginChild("Properties"))
@@ -354,6 +356,105 @@ internal class PropertiesPanel
             Gui.EndChild();
         }
         Gui.End();
+    }
+
+    private static readonly uint[] ShadowResolutions = [512, 1024, 2048, 4096];
+
+    /// <summary>
+    /// Draws the cascaded shadow map settings of the viewport (<see cref="RenderContext.ShadowMap"/>).
+    /// </summary>
+    private void DrawShadowSettings()
+    {
+        Gui.Spacing();
+        Gui.Separator();
+        Gui.Text("Shadows");
+        var shadows = _renderContext.ShadowMap;
+        var enabled = shadows.Enabled;
+        if (Gui.Checkbox("Enable Shadows", ref enabled))
+        {
+            shadows.Enabled = enabled;
+        }
+        var showGround = _app.ShowGround;
+        if (Gui.Checkbox("Show Ground", ref showGround))
+        {
+            _app.ShowGround = showGround;
+        }
+        if (!_renderContext.SkyAtmosphere.Enabled)
+        {
+            // Without the sky, the light follows the camera, so shadows fall straight behind objects.
+            Gui.TextDisabled("Enable the sky to move the sun.");
+        }
+
+        Gui.BeginDisabled(!shadows.Enabled);
+        var cascades = shadows.CascadeCount;
+        if (Gui.SliderInt("Cascades", ref cascades, 1, ShadowMapConfig.MaxCascades))
+        {
+            shadows.CascadeCount = cascades;
+        }
+        if (Gui.BeginCombo("Resolution", shadows.Resolution.ToString()))
+        {
+            foreach (var resolution in ShadowResolutions)
+            {
+                var isSelected = resolution == shadows.Resolution;
+                if (Gui.Selectable(resolution.ToString(), isSelected))
+                {
+                    shadows.Resolution = resolution;
+                }
+                if (isSelected)
+                {
+                    Gui.SetItemDefaultFocus();
+                }
+            }
+            Gui.EndCombo();
+        }
+        var autoDistance = _app.AutoShadowDistance;
+        if (Gui.Checkbox("Fit Distance To Model", ref autoDistance))
+        {
+            _app.AutoShadowDistance = autoDistance;
+        }
+        Gui.BeginDisabled(autoDistance);
+        var maxDistance = shadows.MaxDistance;
+        if (
+            Gui.SliderFloat(
+                "Shadow Distance",
+                ref maxDistance,
+                0.1f,
+                10000f,
+                "%.2f",
+                ImGuiSliderFlags.Logarithmic
+            )
+        )
+        {
+            shadows.MaxDistance = maxDistance;
+            shadows.CasterExtrusion = maxDistance;
+        }
+        Gui.EndDisabled();
+        var strength = shadows.Strength;
+        if (Gui.SliderFloat("Shadow Strength", ref strength, 0f, 1f))
+        {
+            shadows.Strength = strength;
+        }
+        var pcf = shadows.PcfRadius;
+        if (Gui.SliderInt("Softness (PCF)", ref pcf, 0, 3))
+        {
+            shadows.PcfRadius = pcf;
+        }
+        var depthBias = shadows.DepthBias;
+        if (Gui.SliderFloat("Depth Bias", ref depthBias, 0f, 10f))
+        {
+            shadows.DepthBias = depthBias;
+        }
+        var slopeBias = shadows.SlopeScaledDepthBias;
+        if (Gui.SliderFloat("Slope Bias", ref slopeBias, 0f, 10f))
+        {
+            shadows.SlopeScaledDepthBias = slopeBias;
+        }
+        var normalBias = shadows.NormalBias;
+        if (Gui.SliderFloat("Normal Bias", ref normalBias, 0f, 5f))
+        {
+            shadows.NormalBias = normalBias;
+        }
+        Gui.EndDisabled();
     }
 
     private void DrawEntityProperties()
@@ -401,6 +502,14 @@ internal class PropertiesPanel
                         PBRMaterialTypeRegistry.GetTypeName(mesh.MaterialProperties.MaterialTypeId)
                         ?? "Unknown";
                     Gui.Text($"Material: {materialName}");
+
+                    var castShadow = mesh.CastShadow;
+                    if (Gui.Checkbox("Cast Shadow", ref castShadow))
+                    {
+                        entity.Update<MeshDrawInfo>(
+                            (ref MeshDrawInfo comp) => comp.CastShadow = castShadow
+                        );
+                    }
                 }
             }
             if (mesh.Morphing is { } morphing && mesh.Geometry is not null)

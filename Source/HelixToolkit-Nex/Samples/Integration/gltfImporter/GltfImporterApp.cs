@@ -3,6 +3,7 @@ using System.Numerics;
 using Demo.Utils;
 using HelixToolkit.Nex.Engine.CameraControllers;
 using HelixToolkit.Nex.Engine.Cameras;
+using HelixToolkit.Nex.Geometries;
 using HelixToolkit.Nex.glTF;
 using HelixToolkit.Nex.Graphics;
 using HelixToolkit.Nex.Graphics.Vulkan;
@@ -122,6 +123,13 @@ internal class GltfImporterApp : ApplicationBase
     private DirectionalLightNode? _dirLight;
     private Size _viewportSize = new(1, 1);
 
+    // Shadow-catching ground plane and the bounds of the current model it is fitted to.
+    private MeshNode? _groundNode;
+    private bool _showGround = true;
+    private bool _hasModelBounds;
+    private Vector3 _modelCenter;
+    private float _modelRadius = 1f;
+
     // Import diagnostics state (consumed by error/warning windows in task 9.1)
     private IReadOnlyList<ImportDiagnostic> _importDiagnostics = [];
     private bool _showErrorWindow;
@@ -159,6 +167,26 @@ internal class GltfImporterApp : ApplicationBase
 
     public DirectionalLightNode DirectionalLight =>
         _dirLight ?? throw new InvalidOperationException("Light node is not initialized.");
+
+    /// <summary>
+    /// Gets or sets whether the ground plane under the model is shown. It catches the model's
+    /// shadows and is hidden while no model is loaded.
+    /// </summary>
+    public bool ShowGround
+    {
+        get => _showGround;
+        set
+        {
+            _showGround = value;
+            UpdateGroundVisibility();
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets whether the shadow distance follows the model size and camera distance.
+    /// When off, <see cref="ShadowMapConfig.MaxDistance"/> is set manually.
+    /// </summary>
+    public bool AutoShadowDistance { get; set; } = true;
 
     /// <summary>
     /// Sun elevation above the horizon in degrees. Drives the directional light while the sky
@@ -242,6 +270,7 @@ internal class GltfImporterApp : ApplicationBase
             .WithTransparent(Engine.TransparentMode.WBOIT)
             .WithFPS()
             .WithSSAO()
+            .WithShadowMap()
             .RenderToCustomTarget(GraphicsSettings.IntermediateTargetFormat)
             .WithPostEffects(effects =>
             {
@@ -304,6 +333,7 @@ internal class GltfImporterApp : ApplicationBase
         _viewportPanel = new ViewportPanel(_selectionManager, _cameraController);
 
         SetupLighting();
+        SetupGround();
     }
 
     /// <summary>
@@ -431,6 +461,75 @@ internal class GltfImporterApp : ApplicationBase
             Intensity = 0.8f,
         };
         _mainRoot?.AddChild(_dirLight);
+    }
+
+    /// <summary>
+    /// Creates a ground plane that catches the model's shadows. It is a unit plane (top face at
+    /// y = 0) that <see cref="FitGroundToModel"/> scales and moves under each loaded model. It receives
+    /// shadows but does not cast them, and is not pickable.
+    /// </summary>
+    private void SetupGround()
+    {
+        if (_engine is null || _worldDataProvider is null)
+            return;
+        var builder = new MeshBuilder(true, true, true);
+        builder.AddBox(new Vector3(0, -0.005f, 0), 1f, 0.01f, 1f);
+        var geometry = builder.ToMesh().ToGeometry();
+        _engine.ResourceManager.Geometries.Add(geometry);
+
+        var material = _engine.ResourceManager.PBRPropertyManager.Create(
+            Shaders.Frag.PBRShadingMode.PBR
+        );
+        material.Properties.Albedo = new Vector3(0.6f);
+        material.Properties.Roughness = 0.9f;
+        material.Properties.Metallic = 0f;
+        material.Properties.Ao = 1f;
+        material.Properties.Opacity = 1f;
+        material.NotifyUpdated();
+
+        var info = new MeshDrawInfo(geometry, material, hitable: false) { CastShadow = false };
+        // Hidden until a model is loaded and fitted.
+        _groundNode = new MeshNode(_worldDataProvider.World, "Ground", info) { Enabled = false };
+        _mainRoot?.AddChild(_groundNode);
+    }
+
+    /// <summary>
+    /// Places the ground plane under the model bounds, three model radii wide.
+    /// </summary>
+    private void FitGroundToModel(BoundingBox bound)
+    {
+        if (_groundNode is null)
+            return;
+        _groundNode.Transform = new Transform
+        {
+            Translation = new Vector3(_modelCenter.X, bound.Minimum.Y, _modelCenter.Z),
+            Scale = new Vector3(_modelRadius * 6f),
+        };
+        UpdateGroundVisibility();
+    }
+
+    private void UpdateGroundVisibility()
+    {
+        if (_groundNode is not null)
+        {
+            _groundNode.Enabled = _showGround && _hasModelBounds;
+        }
+    }
+
+    /// <summary>
+    /// Fits the shadow distance to the model: it covers the model and the ground around it from the
+    /// current camera distance, so shadows stay sharp for small models and still reach large ones.
+    /// </summary>
+    private void UpdateShadowDistance()
+    {
+        if (!AutoShadowDistance || !_hasModelBounds || _renderContext is null)
+            return;
+        var shadows = _renderContext.ShadowMap;
+        var cameraDistance = Vector3.Distance(_camera.Position, _modelCenter);
+        // The ground extends three radii from the center.
+        shadows.MaxDistance = MathF.Max(cameraDistance + _modelRadius * 3f, 0.1f);
+        // Capture casters up to the model's far side, whatever the light angle.
+        shadows.CasterExtrusion = MathF.Max(_modelRadius * 2f, 0.1f);
     }
 
     protected override void HandleResize(int width, int height)
@@ -624,6 +723,8 @@ internal class GltfImporterApp : ApplicationBase
             _dirLight!.Direction = Vector3.Normalize(_camera.LookDir);
         }
 
+        UpdateShadowDistance();
+
         // --- Update render context for the 3D viewport ---
         _renderContext.RenderParams.BackgroundColor = _background;
         _renderContext.Update(_viewportSize, _camera);
@@ -772,6 +873,10 @@ internal class GltfImporterApp : ApplicationBase
         // shared buffer while it changes. Trade-off: the viewport is empty while the next model loads.
         _selectionManager?.Deselect();
         DisposeCurrentModel();
+        // The ground is static geometry too: hide it while the shared static-index buffer is rebuilt
+        // for the new model (see above). It is fitted and shown again once the model is framed.
+        _hasModelBounds = false;
+        UpdateGroundVisibility();
 
         _pendingImportPath = filePath;
         // Off-thread phase: file read, glTF parse, buffer decode, geometry upload via the async
@@ -1014,6 +1119,14 @@ internal class GltfImporterApp : ApplicationBase
         // Set orbit distance to frame the model (use 2x radius for comfortable framing)
         float distance = Math.Max(radius * 2f, 1f);
         _cameraController!.FocusOn(center, distance);
+
+        if (float.IsFinite(radius) && radius > 0f)
+        {
+            _modelCenter = center;
+            _modelRadius = radius;
+            _hasModelBounds = true;
+            FitGroundToModel(bound);
+        }
         if (_camera is OrthographicCamera ortho)
         {
             // The orthographic view size does not depend on distance; match the perspective framing.
