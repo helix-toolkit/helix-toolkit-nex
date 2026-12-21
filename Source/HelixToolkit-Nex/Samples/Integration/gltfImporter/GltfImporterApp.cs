@@ -41,6 +41,9 @@ internal class GltfImporterApp : ApplicationBase
 
     // Camera
     private Camera _camera = new PerspectiveCamera();
+
+    // Perspective vertical field of view, kept across orthographic switches.
+    private float _perspectiveFov = MathF.PI / 4;
     private ICameraController? _cameraController;
 
     // UI panels
@@ -53,10 +56,53 @@ internal class GltfImporterApp : ApplicationBase
     private Node? _currentModelRoot;
     private ResourceManifest? _currentResourceManifest;
 
+    // Animation playback of the current model.
+    private IReadOnlyList<AnimationClip> _animations = [];
+    private readonly AnimationPlayer _animationPlayer = new();
+    private int _selectedAnimation;
+
     private SsaoPostEffect? _ssaoPostEffect;
 
     // Environment map (skybox) cubemap, owned by the resource manager's texture repository.
     private TextureRef _environmentMap = TextureRef.Null;
+
+    /// <summary>
+    /// Gets whether the current model has a skinned mesh whose skeleton can be displayed.
+    /// </summary>
+    public bool HasSkeleton { get; private set; }
+
+    /// <summary>
+    /// Gets the post effect drawing the bones of skinned meshes.
+    /// </summary>
+    public SkeletonPostEffect SkeletonEffect => _skeletonEffect;
+
+    /// <summary>
+    /// Gets or sets whether the bones of skinned meshes are drawn.
+    /// </summary>
+    public bool ShowSkeleton
+    {
+        set => _skeletonEffect.Enabled = value;
+        get => _skeletonEffect.Enabled;
+    }
+
+    /// <summary>
+    /// Gets whether the current model has a mesh with morph targets.
+    /// </summary>
+    public bool HasMorphTargets { get; private set; }
+
+    /// <summary>
+    /// Gets the post effect drawing the morph target displacements.
+    /// </summary>
+    public MorphPostEffect MorphEffect => _morphEffect;
+
+    /// <summary>
+    /// Gets or sets whether the morph target displacements are drawn.
+    /// </summary>
+    public bool ShowMorphDisplacement
+    {
+        set => _morphEffect.Enabled = value;
+        get => _morphEffect.Enabled;
+    }
 
     public bool EnableSSAO
     {
@@ -88,6 +134,10 @@ internal class GltfImporterApp : ApplicationBase
 
     // Post effects
     private readonly BorderHighlightPostEffect _borderHighlight = new();
+    private readonly SkeletonPostEffect _skeletonEffect = new();
+
+    // One line per vertex can be dense, so the morph displacement view starts hidden.
+    private readonly MorphPostEffect _morphEffect = new() { Enabled = false };
 
     // Layout constants
     private const float ScenePanelWidth = 250f;
@@ -102,7 +152,7 @@ internal class GltfImporterApp : ApplicationBase
     // Importer config
     public readonly ImporterConfig ImportConfig = new()
     {
-        DefaultShadingMode = Shaders.Frag.PBRShadingMode.CAD,
+        DefaultShadingMode = Shaders.Frag.PBRShadingMode.PBR,
     };
 
     public override string Name => "glTF Importer";
@@ -110,7 +160,33 @@ internal class GltfImporterApp : ApplicationBase
     public DirectionalLightNode DirectionalLight =>
         _dirLight ?? throw new InvalidOperationException("Light node is not initialized.");
 
-    public GltfImporterApp()
+    /// <summary>
+    /// Sun elevation above the horizon in degrees. Drives the directional light while the sky
+    /// atmosphere is enabled (otherwise the light follows the camera).
+    /// </summary>
+    public float SunElevationDeg { get; set; } = 20f;
+
+    /// <summary>Sun azimuth around the world Y axis in degrees.</summary>
+    public float SunAzimuthDeg { get; set; } = 135f;
+
+    /// <summary>
+    /// Gets or sets whether the viewport uses an orthographic camera instead of the perspective
+    /// one. Switching keeps the camera position, target and framing.
+    /// </summary>
+    public bool UseOrthographicCamera
+    {
+        get => _camera is OrthographicCamera;
+        set
+        {
+            if (value != UseOrthographicCamera)
+            {
+                SwitchCamera(value);
+            }
+        }
+    }
+
+    /// <param name="initialFile">Optional glTF/GLB file to load on startup.</param>
+    public GltfImporterApp(string? initialFile = null)
         : base(
             new ApplicationConfig()
             {
@@ -119,7 +195,9 @@ internal class GltfImporterApp : ApplicationBase
                 WindowHeight = 1080,
             }
         )
-    { }
+    {
+        _pendingOpenPath = initialFile;
+    }
 
     protected override void Initialize()
     {
@@ -159,6 +237,7 @@ internal class GltfImporterApp : ApplicationBase
             .WithDefaultNodes(false)
             .WithFXAA()
             .WithEnvironment()
+            .WithSkyAtmosphere()
             .WithToneMappingMode(Shaders.ToneMappingMode.Reinhard)
             .WithTransparent(Engine.TransparentMode.WBOIT)
             .WithFPS()
@@ -167,6 +246,8 @@ internal class GltfImporterApp : ApplicationBase
             .WithPostEffects(effects =>
             {
                 effects.AddEffect(_borderHighlight);
+                effects.AddEffect(_skeletonEffect);
+                effects.AddEffect(_morphEffect);
             })
             .Build();
 
@@ -176,8 +257,11 @@ internal class GltfImporterApp : ApplicationBase
         _renderContext = _engine.CreateRenderContext();
         _renderContext.Initialize();
 
-        // Load the environment cubemap and enable the environment-map background.
+        // Load the environment cubemap (disabled by default; it can be re-enabled from the
+        // properties panel) and start with the dynamic sky atmosphere, which also drives the
+        // image-based lighting.
         SetupEnvironmentMap();
+        _renderContext.SkyAtmosphere.Enabled = true;
 
         // Create the offscreen render target texture for the 3D viewport
         _renderContext.ResourceSet.AddTexture(
@@ -225,8 +309,9 @@ internal class GltfImporterApp : ApplicationBase
     /// <summary>
     /// Builds an environment cubemap from six individual face images in
     /// <c>Assets/EnvironmentMaps/water</c> and assigns it to the render context's environment-map
-    /// config so <c>EnvironmentMapNode</c> draws it as the scene background. The texture is owned
-    /// by the resource manager's texture repository.
+    /// config, disabled by default because the sample starts with the sky atmosphere. When
+    /// re-enabled, <c>EnvironmentMapNode</c> draws it as the scene background (once the sky
+    /// atmosphere is turned off). The texture is owned by the resource manager's texture repository.
     /// <para>
     /// The faces are supplied in the standard cubemap order expected by
     /// <c>GetOrCreateCubeFromFiles</c>: +X, -X, +Y, -Y, +Z, -Z, which for a skybox-named face set
@@ -265,11 +350,73 @@ internal class GltfImporterApp : ApplicationBase
                 "EnvironmentCubemap"
             );
             _renderContext.EnvironmentMap.Texture = _environmentMap;
-            _renderContext.EnvironmentMap.Enabled = true;
+            _renderContext.EnvironmentMap.Enabled = false;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to build environment cubemap from faces in: {Dir}", dir);
+        }
+    }
+
+    private float ViewportAspect =>
+        _viewportSize.Height > 0 ? (float)_viewportSize.Width / _viewportSize.Height : 1f;
+
+    // Width of an orthographic view that shows what a perspective camera with the given vertical
+    // field of view shows at the given distance, and the inverse.
+    private static float OrthoWidthForDistance(float distance, float fov, float aspect) =>
+        2f * distance * MathF.Tan(fov * 0.5f) * aspect;
+
+    private static float DistanceForOrthoWidth(float width, float fov, float aspect) =>
+        width / aspect / (2f * MathF.Tan(fov * 0.5f));
+
+    /// <summary>
+    /// Replaces the viewport camera with a perspective or orthographic one, copying the target, up
+    /// vector and clip planes, and rebuilds the orbit controller from it so the orbit continues from
+    /// the same view. The framing at the target is kept: switching to orthographic sets its width to
+    /// what the perspective camera showed there, and switching back moves the perspective camera to
+    /// the distance that shows the orthographic width (the orbit controller zooms orthographic
+    /// cameras by width, so the two can differ).
+    /// </summary>
+    private void SwitchCamera(bool orthographic)
+    {
+        var offset = _camera.Position - _camera.Target;
+        var distance = offset.Length();
+        var direction = distance > 1e-6f ? offset / distance : Vector3.UnitZ;
+
+        Camera next;
+        if (orthographic)
+        {
+            if (_camera is PerspectiveCamera perspective)
+            {
+                _perspectiveFov = perspective.Fov;
+            }
+            next = new OrthographicCamera
+            {
+                Width = OrthoWidthForDistance(distance, _perspectiveFov, ViewportAspect),
+                Position = _camera.Position,
+            };
+        }
+        else
+        {
+            var width = (_camera as OrthographicCamera)?.Width ?? 10f;
+            next = new PerspectiveCamera
+            {
+                Fov = _perspectiveFov,
+                Position =
+                    _camera.Target
+                    + direction * DistanceForOrthoWidth(width, _perspectiveFov, ViewportAspect),
+            };
+        }
+        next.Target = _camera.Target;
+        next.Up = _camera.Up;
+        next.NearPlane = _camera.NearPlane;
+        next.FarPlane = _camera.FarPlane;
+        _camera = next;
+
+        _cameraController = new OrbitCameraController(_camera);
+        if (_viewportPanel is not null)
+        {
+            _viewportPanel.CameraController = _cameraController;
         }
     }
 
@@ -447,14 +594,35 @@ internal class GltfImporterApp : ApplicationBase
             Gui.End();
         }
 
+        DrawAnimationWindow();
+
         // --- ImGui end frame ---
         _imGuiRenderer.EndFrame();
+
+        // --- Advance the model animation before the scene is rendered ---
+        _animationPlayer.Update(delta);
 
         // --- Update camera controller ---
         _cameraController.Update(delta);
 
-        // --- Update light direction to match camera (optional, for better default lighting) ---
-        _dirLight!.Direction = Vector3.Normalize(_camera.LookDir);
+        // --- Update light direction: the sun while the sky atmosphere is on, otherwise match
+        // the camera (optional, for better default lighting) ---
+        if (_renderContext.SkyAtmosphere.Enabled)
+        {
+            float elevation = SunElevationDeg * (MathF.PI / 180f);
+            float azimuth = SunAzimuthDeg * (MathF.PI / 180f);
+            var towardSun = new Vector3(
+                MathF.Cos(elevation) * MathF.Sin(azimuth),
+                MathF.Sin(elevation),
+                MathF.Cos(elevation) * MathF.Cos(azimuth)
+            );
+            // Directional lights store the direction the light travels.
+            _dirLight!.Direction = -towardSun;
+        }
+        else
+        {
+            _dirLight!.Direction = Vector3.Normalize(_camera.LookDir);
+        }
 
         // --- Update render context for the 3D viewport ---
         _renderContext.RenderParams.BackgroundColor = _background;
@@ -670,6 +838,17 @@ internal class GltfImporterApp : ApplicationBase
         // Compute bounding volume and frame the camera
         ComputeBoundsAndFrameCamera(_currentModelRoot!);
 
+        MarkDeformedMeshes();
+
+        // Play the first animation, if any.
+        _animations = result.Animations;
+        _selectedAnimation = 0;
+        if (_animations.Count > 0)
+        {
+            _animationPlayer.Clip = _animations[0];
+            _animationPlayer.Play();
+        }
+
         // Texture pixel data is already uploaded, but mipmap generation is deferred to the render
         // thread and runs on the next Engine.BeginFrame. Observe full GPU readiness without blocking
         // the render loop: WhenTexturesReadyAsync completes once those queued mipmaps are generated.
@@ -713,13 +892,104 @@ internal class GltfImporterApp : ApplicationBase
     }
 
     /// <summary>
+    /// Draws the playback controls of the current model's animations.
+    /// </summary>
+    private void DrawAnimationWindow()
+    {
+        if (_animations.Count == 0)
+            return;
+        Gui.SetNextWindowSize(new Vector2(360, 0), ImGuiCond.FirstUseEver);
+        if (Gui.Begin("Animation"))
+        {
+            var names = _animations.Select(a => a.Name).ToArray();
+            if (Gui.Combo("Clip", ref _selectedAnimation, names, names.Length))
+            {
+                _animationPlayer.Clip = _animations[_selectedAnimation];
+            }
+
+            if (Gui.Button(_animationPlayer.IsPlaying ? "Pause" : "Play"))
+            {
+                if (_animationPlayer.IsPlaying)
+                    _animationPlayer.Pause();
+                else
+                    _animationPlayer.Play();
+            }
+            Gui.SameLine();
+            if (Gui.Button("Stop"))
+            {
+                _animationPlayer.Stop();
+            }
+            Gui.SameLine();
+            var loop = _animationPlayer.Loop;
+            if (Gui.Checkbox("Loop", ref loop))
+            {
+                _animationPlayer.Loop = loop;
+            }
+
+            var speed = _animationPlayer.Speed;
+            if (Gui.SliderFloat("Speed", ref speed, -2f, 2f))
+            {
+                _animationPlayer.Speed = speed;
+            }
+
+            var clip = _animationPlayer.Clip!;
+            var time = _animationPlayer.Time;
+            if (Gui.SliderFloat("Time", ref time, clip.StartTime, clip.EndTime, "%.2f s"))
+            {
+                _animationPlayer.Time = time;
+            }
+            Gui.TextUnformatted($"{clip.Channels.Count} channels, {clip.Duration:0.00} s");
+        }
+        Gui.End();
+    }
+
+    /// <summary>
+    /// Adds a skeleton overlay to every skinned mesh so <see cref="SkeletonPostEffect"/> draws its
+    /// bones, and a morph overlay to every morphed mesh so <see cref="MorphPostEffect"/> draws its
+    /// displacements.
+    /// </summary>
+    private void MarkDeformedMeshes()
+    {
+        var world = _worldDataProvider!.World;
+        var skinned = new List<HelixToolkit.Nex.ECS.Entity>();
+        var morphed = new List<HelixToolkit.Nex.ECS.Entity>();
+        foreach (var entity in world.GetComponentEntities<MeshDrawInfo>())
+        {
+            ref var mesh = ref entity.Get<MeshDrawInfo>();
+            if (mesh.Skinning is not null)
+            {
+                skinned.Add(entity);
+            }
+            if (mesh.Morphing is not null)
+            {
+                morphed.Add(entity);
+            }
+        }
+        foreach (var entity in skinned)
+        {
+            entity.Set(SkeletonPostEffect.SkeletonOverlay.Default);
+        }
+        foreach (var entity in morphed)
+        {
+            entity.Set(MorphPostEffect.MorphOverlay.Default);
+        }
+        HasSkeleton = skinned.Count > 0;
+        HasMorphTargets = morphed.Count > 0;
+    }
+
+    /// <summary>
     /// Disposes the currently loaded model's root node and all its children,
     /// releasing ECS entities and GPU resources tracked by the import manifest.
     /// </summary>
     private void DisposeCurrentModel()
     {
+        HasSkeleton = false;
+        HasMorphTargets = false;
         if (_currentModelRoot is null)
             return;
+        _animationPlayer.Stop();
+        _animationPlayer.Clip = null;
+        _animations = [];
         _mainRoot?.RemoveChild(_currentModelRoot);
         _currentModelRoot.Dispose();
         _currentModelRoot = null;
@@ -744,6 +1014,11 @@ internal class GltfImporterApp : ApplicationBase
         // Set orbit distance to frame the model (use 2x radius for comfortable framing)
         float distance = Math.Max(radius * 2f, 1f);
         _cameraController!.FocusOn(center, distance);
+        if (_camera is OrthographicCamera ortho)
+        {
+            // The orthographic view size does not depend on distance; match the perspective framing.
+            ortho.Width = OrthoWidthForDistance(distance, _perspectiveFov, ViewportAspect);
+        }
     }
 
     public void UpdateShadingMode()

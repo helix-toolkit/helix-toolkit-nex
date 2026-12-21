@@ -1,8 +1,10 @@
 using System.Numerics;
+using HelixToolkit.Nex.Graphics;
 using HelixToolkit.Nex.Material;
 using HelixToolkit.Nex.Maths;
 using HelixToolkit.Nex.Rendering;
 using HelixToolkit.Nex.Rendering.Components;
+using HelixToolkit.Nex.Rendering.PostEffects;
 using HelixToolkit.Nex.Scene;
 using HelixToolkit.Nex.Shaders.Frag;
 using ImGuiNET;
@@ -70,6 +72,24 @@ internal class PropertiesPanel
                     }
                     Gui.EndCombo();
                 }
+                var winding = _app.ImportConfig.WindingOrder;
+                if (Gui.BeginCombo("Winding Order", winding.ToString()))
+                {
+                    foreach (var value in Enum.GetValues<WindingMode>())
+                    {
+                        var isSelected = value == winding;
+                        if (Gui.Selectable(value.ToString(), isSelected))
+                        {
+                            _app.ImportConfig.WindingOrder = value;
+                        }
+                        if (isSelected)
+                        {
+                            Gui.SetItemDefaultFocus();
+                        }
+                    }
+                    Gui.EndCombo();
+                }
+                Gui.TextDisabled("Applies to the next file loaded.");
                 Gui.Spacing();
                 var enableSSAO = _app.EnableSSAO;
                 if (Gui.Checkbox("Enable SSAO", ref enableSSAO))
@@ -90,9 +110,72 @@ internal class PropertiesPanel
                     light.Color = color.ToColor4(1);
                 }
                 Gui.Spacing();
+                var orthographic = _app.UseOrthographicCamera;
+                if (Gui.Checkbox("Orthographic Camera", ref orthographic))
+                {
+                    _app.UseOrthographicCamera = orthographic;
+                }
                 var wireframe = _renderContext.RenderParams.EnableGlobalWireframe;
                 Gui.Checkbox("Wireframe Mode", ref wireframe);
                 _renderContext.RenderParams.EnableGlobalWireframe = wireframe;
+                if (_app.HasSkeleton)
+                {
+                    var showSkeleton = _app.ShowSkeleton;
+                    if (Gui.Checkbox("Show Skeleton", ref showSkeleton))
+                    {
+                        _app.ShowSkeleton = showSkeleton;
+                    }
+                    var skeleton = _app.SkeletonEffect;
+                    Gui.BeginDisabled(!showSkeleton);
+                    if (Gui.BeginCombo("Bone Style", skeleton.Style.ToString()))
+                    {
+                        foreach (var value in Enum.GetValues<BoneStyle>())
+                        {
+                            var isSelected = value == skeleton.Style;
+                            if (Gui.Selectable(value.ToString(), isSelected))
+                            {
+                                skeleton.Style = value;
+                            }
+                            if (isSelected)
+                            {
+                                Gui.SetItemDefaultFocus();
+                            }
+                        }
+                        Gui.EndCombo();
+                    }
+                    var headSize = skeleton.HeadSize;
+                    if (Gui.SliderFloat("Bone Head Size", ref headSize, 0.05f, 0.5f))
+                    {
+                        skeleton.HeadSize = headSize;
+                    }
+                    var depthTest = skeleton.UseDepthTest;
+                    if (Gui.Checkbox("Bone Depth Test", ref depthTest))
+                    {
+                        skeleton.UseDepthTest = depthTest;
+                    }
+                    Gui.EndDisabled();
+                }
+                if (_app.HasMorphTargets)
+                {
+                    var showMorph = _app.ShowMorphDisplacement;
+                    if (Gui.Checkbox("Show Morph Displacement", ref showMorph))
+                    {
+                        _app.ShowMorphDisplacement = showMorph;
+                    }
+                    var morph = _app.MorphEffect;
+                    Gui.BeginDisabled(!showMorph);
+                    var lengthScale = morph.LengthScale;
+                    if (Gui.SliderFloat("Displacement Scale", ref lengthScale, 0.1f, 5f))
+                    {
+                        morph.LengthScale = lengthScale;
+                    }
+                    var morphDepthTest = morph.UseDepthTest;
+                    if (Gui.Checkbox("Displacement Depth Test", ref morphDepthTest))
+                    {
+                        morph.UseDepthTest = morphDepthTest;
+                    }
+                    Gui.EndDisabled();
+                }
 
                 Gui.Spacing();
                 Gui.Separator();
@@ -108,8 +191,7 @@ internal class PropertiesPanel
                     env.Enabled = envEnabled;
                 }
                 // Intensity/rotation/blur and the cubemap toggle also drive the PBR
-                // reflections, which are independent of the skybox background (Enabled),
-                // so gate them only on a valid cubemap being loaded.
+                // reflections; gate them on a valid cubemap being loaded.
                 Gui.BeginDisabled(!env.HasValidTexture);
                 var envIntensity = env.Intensity;
                 if (Gui.SliderFloat("Env Intensity", ref envIntensity, 0.0f, 5.0f))
@@ -130,6 +212,130 @@ internal class PropertiesPanel
                 if (Gui.Checkbox("PBR Cubemap Reflections", ref renderCubeMap))
                 {
                     env.RenderCubeMap = renderCubeMap;
+                }
+                Gui.EndDisabled();
+
+                Gui.Spacing();
+                Gui.Separator();
+                Gui.Text("Sky Atmosphere");
+                var sky = _renderContext.SkyAtmosphere;
+                var skyEnabled = sky.Enabled;
+                if (Gui.Checkbox("Enable Sky Atmosphere", ref skyEnabled))
+                {
+                    sky.Enabled = skyEnabled;
+                }
+                Gui.BeginDisabled(!sky.Enabled);
+                var sunElevation = _app.SunElevationDeg;
+                if (Gui.SliderFloat("Sun Elevation", ref sunElevation, -10f, 90f))
+                {
+                    _app.SunElevationDeg = sunElevation;
+                }
+                var sunAzimuth = _app.SunAzimuthDeg;
+                if (Gui.SliderFloat("Sun Azimuth", ref sunAzimuth, -180f, 180f))
+                {
+                    _app.SunAzimuthDeg = sunAzimuth;
+                }
+                var bindIntensity = sky.SunIntensityFromDirectionalLight;
+                if (Gui.Checkbox("Sun Follows Light Intensity", ref bindIntensity))
+                {
+                    sky.SunIntensityFromDirectionalLight = bindIntensity;
+                }
+                if (sky.SunIntensityFromDirectionalLight)
+                {
+                    var intensityScale = sky.DirectionalLightIntensityScale;
+                    if (Gui.SliderFloat("Light To Sun Scale", ref intensityScale, 1f, 100f))
+                    {
+                        sky.DirectionalLightIntensityScale = intensityScale;
+                    }
+                }
+                else
+                {
+                    var sunIntensity = sky.SunIntensity;
+                    if (Gui.SliderFloat("Sun Intensity", ref sunIntensity, 1f, 60f))
+                    {
+                        sky.SunIntensity = sunIntensity;
+                    }
+                }
+                var bindColor = sky.SunColorFromDirectionalLight;
+                if (Gui.Checkbox("Sun Follows Light Color", ref bindColor))
+                {
+                    sky.SunColorFromDirectionalLight = bindColor;
+                }
+                if (!sky.SunColorFromDirectionalLight)
+                {
+                    var sunColor = sky.SunColor;
+                    if (Gui.ColorEdit3("Sun Color", ref sunColor))
+                    {
+                        sky.SunColor = sunColor;
+                    }
+                }
+                var groundColor = sky.GroundColor;
+                if (Gui.ColorEdit3("Ground Color", ref groundColor))
+                {
+                    sky.GroundColor = groundColor;
+                }
+                var groundBlendDeg = sky.GroundBlendAngle * (180f / MathF.PI);
+                if (Gui.SliderFloat("Ground Blend", ref groundBlendDeg, 0f, 30f, "%.1f deg"))
+                {
+                    sky.GroundBlendAngle = groundBlendDeg * (MathF.PI / 180f);
+                }
+                var sunDiscSize = sky.SunDiscSize;
+                if (Gui.SliderFloat("Sun Disc Size", ref sunDiscSize, 0.1f, 5f))
+                {
+                    sky.SunDiscSize = sunDiscSize;
+                }
+                var hazeScale = sky.AerialPerspectiveScale;
+                if (
+                    Gui.SliderFloat(
+                        "Haze Scale",
+                        ref hazeScale,
+                        1f,
+                        1000f,
+                        "%.0f",
+                        ImGuiSliderFlags.Logarithmic
+                    )
+                )
+                {
+                    sky.AerialPerspectiveScale = hazeScale;
+                }
+                var mieG = sky.MieG;
+                if (Gui.SliderFloat("Mie G", ref mieG, 0f, 0.99f))
+                {
+                    sky.MieG = mieG;
+                }
+                var mieEnabled = sky.MieEnabled;
+                if (Gui.Checkbox("Mie Scattering", ref mieEnabled))
+                {
+                    sky.MieEnabled = mieEnabled;
+                }
+                var ozoneEnabled = sky.OzoneEnabled;
+                if (Gui.Checkbox("Ozone Absorption", ref ozoneEnabled))
+                {
+                    sky.OzoneEnabled = ozoneEnabled;
+                }
+                var skyIbl = sky.ImageBasedLighting;
+                if (Gui.Checkbox("Sky Image-Based Lighting", ref skyIbl))
+                {
+                    sky.ImageBasedLighting = skyIbl;
+                }
+                if (sky.ImageBasedLighting)
+                {
+                    var iblIntensity = sky.ImageBasedLightingIntensity;
+                    if (Gui.SliderFloat("Sky IBL Intensity", ref iblIntensity, 0f, 5f))
+                    {
+                        sky.ImageBasedLightingIntensity = iblIntensity;
+                    }
+                    // 0 = re-bake every frame.
+                    var iblIntervalMs = (float)sky.ImageBasedLightingUpdateInterval.TotalMilliseconds;
+                    if (Gui.SliderFloat("Sky IBL Interval", ref iblIntervalMs, 0f, 1000f, "%.0f ms"))
+                    {
+                        sky.ImageBasedLightingUpdateInterval = TimeSpan.FromMilliseconds(iblIntervalMs);
+                    }
+                }
+                var envAsSpace = sky.ShowEnvironmentMapAsSpace;
+                if (Gui.Checkbox("Env Map Behind Sky", ref envAsSpace))
+                {
+                    sky.ShowEnvironmentMapAsSpace = envAsSpace;
                 }
                 Gui.EndDisabled();
             }
@@ -197,6 +403,36 @@ internal class PropertiesPanel
                     Gui.Text($"Material: {materialName}");
                 }
             }
+            if (mesh.Morphing is { } morphing && mesh.Geometry is not null)
+            {
+                DrawMorphWeights(morphing, mesh.Geometry);
+            }
         }
+    }
+
+    /// <summary>
+    /// Draws a slider per morph target. Weights are shared by every primitive of the mesh, and a
+    /// playing weight animation overrides the sliders.
+    /// </summary>
+    private static void DrawMorphWeights(Morphing morphing, Geometries.Geometry geometry)
+    {
+        if (!Gui.CollapsingHeader("Morph Targets", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            return;
+        }
+        var weights = morphing.Weights;
+        for (var i = 0; i < weights.Count; i++)
+        {
+            var name =
+                i < geometry.MorphTargets.Count && geometry.MorphTargets[i].Name.Length > 0
+                    ? geometry.MorphTargets[i].Name
+                    : $"Target_{i}";
+            var weight = weights[i];
+            if (Gui.SliderFloat($"{name}##morph{i}", ref weight, 0f, 1f))
+            {
+                weights[i] = weight;
+            }
+        }
+        Gui.TextDisabled($"{morphing.ActiveWeightCount} active target(s)");
     }
 }

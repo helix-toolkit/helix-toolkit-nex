@@ -1,5 +1,6 @@
 #include "HxHeaders/HeaderVertex.glsl"
 #include "HxHeaders/VertStruct.glsl"
+#include "HxHeaders/Utils.glsl"
 #include "HxHeaders/ForwardPlusConstants.glsl"
 #include "HxHeaders/MeshDraw.glsl"
 #include "HxHeaders/MeshInfo.glsl"
@@ -19,6 +20,7 @@ layout(location = 2) out vec4 fragColor;
 layout(location = 3) out vec3 fragNormal;
 layout(location = 4) out vec4 fragTangent;
 layout(location = 5) out vec2 fragTexCoord;
+layout(location = 7) out vec2 fragTexCoord1;
 #endif
 #endif
 
@@ -120,19 +122,28 @@ InstanceTransform getInstancingMatrix(uint index) {
 
 GpuVertexProps emptyProps;
 
+// Skinned meshes read the vertices written by the skinning compute pass instead of the bind pose.
+uint64_t vertexBufferAddress = meshDraw.skinnedVertexBufferAddress != 0
+    ? meshDraw.skinnedVertexBufferAddress
+    : meshInfo.vertexBufferAddress;
+
+uint64_t vertexPropsBufferAddress = meshDraw.skinnedVertexPropsBufferAddress != 0
+    ? meshDraw.skinnedVertexPropsBufferAddress
+    : meshInfo.vertexPropsBufferAddress;
+
 vec4 getVertex() {
-    if (meshInfo.vertexBufferAddress == 0) {
+    if (vertexBufferAddress == 0) {
         return vec4(0.0);
     }
-    VertexBuffer vertexBuf = VertexBuffer(meshInfo.vertexBufferAddress);
+    VertexBuffer vertexBuf = VertexBuffer(vertexBufferAddress);
     return vec4(vertexBuf.value[gl_VertexIndex].xyz, 1);
 }
 
 GpuVertexProps getVertexProps() {
-    if (meshInfo.vertexPropsBufferAddress == 0) {
+    if (vertexPropsBufferAddress == 0) {
         return emptyProps;
     }
-    VertexPropsBuffer propsBuf = VertexPropsBuffer(meshInfo.vertexPropsBufferAddress);
+    VertexPropsBuffer propsBuf = VertexPropsBuffer(vertexPropsBufferAddress);
     return propsBuf.value[gl_VertexIndex];
 }
 
@@ -167,7 +178,7 @@ void calVertexOutput(in uint index, out vec4 pos, out vec3 wp, out vec3 normal, 
     wp = worldPos.xyz;
     pos = fpConst.viewProjection * worldPos;
 #ifndef EXCLUDE_MESH_PROPS
-    normal = mat3(nodeInfo.transform) * vertProps.normal;
+    normal = normalMatrix(mat3(nodeInfo.transform)) * vertProps.normal;
     normal = normalize(rotateQuaternion(normal, instance.quaternion));
     vec3 tangentXYZ = mat3(nodeInfo.transform) * vertProps.tangent.xyz;
     tangentXYZ = normalize(rotateQuaternion(tangentXYZ, instance.quaternion));
@@ -188,6 +199,11 @@ void main() {
 #endif
     uint idx = getInstancingIndex();
     calVertexOutput(idx, gl_Position, fragWorldPos, fragNormal, fragTangent, fragColor, fragTexCoord);
+#ifndef WIREFRAME_PASS
+#ifndef EXCLUDE_MESH_PROPS
+    fragTexCoord1 = getVertexProps().texCoord1;
+#endif
+#endif
 
 #ifdef OUTPUT_DRAW_ID
     fragEntityId = packObjectInfo(nodeInfo.worldId, nodeInfo.entityId, idx) * uint(isHitable(meshDraw.drawType));

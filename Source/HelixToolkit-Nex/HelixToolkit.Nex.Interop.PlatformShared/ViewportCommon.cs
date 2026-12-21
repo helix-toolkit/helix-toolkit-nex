@@ -214,8 +214,9 @@ public partial class HelixViewport
 #elif HxWinUI
         Engine!.Submit(cmdBuf, TextureHandle.Null, _vulkanSyncInfo);
 #elif HxAvalonia
-        // Keyed-mutex sync on Windows; default (SyncType.None) on Linux where the
-        // frame is serialized with Vulkan semaphores instead.
+        // On Windows _frameSyncInfo is D3D11SharedFence when the Vulkan queue owns the keyed-mutex
+        // handoff, or None when the D3D11 fallback brackets this submit with IDXGIKeyedMutex. On
+        // Linux it carries the external semaphores used to serialize with the compositor.
         Engine!.Submit(cmdBuf, TextureHandle.Null, _frameSyncInfo);
 #else
 #error Unknown framework

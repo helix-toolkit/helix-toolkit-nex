@@ -3,7 +3,10 @@ using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
 using HelixToolkit.Nex.Graphics;
+using HelixToolkit.Nex.Graphics.Vulkan;
+using HelixToolkit.Nex.Interop.DirectX;
 using Microsoft.Extensions.Logging;
+using Vortice.Vulkan;
 
 namespace HelixToolkit.Nex.Avalonia;
 
@@ -91,6 +94,27 @@ public partial class HelixViewport
     /// the output.
     /// </summary>
     private bool _sizeChanged = true;
+
+    /// <summary>
+    /// Set when a shared-output resource failed (abandoned keyed mutex, release failure, or a skipped
+    /// present). The next tick drains pending presents, disposes the bridge, and recreates it, so a
+    /// buffer is never reused while the compositor still owns it.
+    /// </summary>
+    private volatile bool _bridgeRecreateRequested;
+
+    /// <summary>
+    /// Set when the underlying engine hits an unrecoverable failure (such as
+    /// <see cref="VkResult.ErrorDeviceLost"/> or a failed <c>WaitForIdle</c> during recovery).
+    /// Output recreation alone cannot recover a lost Vulkan device, so ticking pauses until a new
+    /// <see cref="Engine"/> is assigned.
+    /// </summary>
+    private bool _engineFaulted;
+
+    internal bool IsEngineFaulted => _engineFaulted;
+
+    internal bool IsSizeChanged => _sizeChanged;
+
+    internal bool IsBridgeRecreateRequested => _bridgeRecreateRequested;
 
     /// <summary>The top-level the control is attached to, used to request compositor animation frames.</summary>
     private TopLevel? _topLevel;
@@ -277,8 +301,9 @@ public partial class HelixViewport
             return;
         }
         // Requirement 8.1: only render when the engine/render-context are valid and a viewport
-        // client is present.
-        if (_disposed || _rendering || !(IsContextValid && ViewportClient is not null))
+        // client is present. Stop ticking once the engine device is faulted until a new Engine is
+        // assigned.
+        if (_disposed || _rendering || _engineFaulted || !(IsContextValid && ViewportClient is not null))
         {
             return;
         }
@@ -286,17 +311,50 @@ public partial class HelixViewport
         _rendering = true;
         try
         {
+            // A failed present or keyed-mutex handoff can leave a buffer owned by the compositor. Do
+            // not render into it again: wait for the engine, drain the queued presents, drop the
+            // imported images, and recreate the bridge on the next tick.
+            if (_bridgeRecreateRequested)
+            {
+                await HandleBridgeRecreationAsync(Engine is null ? null : Engine.WaitForIdle);
+                return;
+            }
+
             // Before a resize recreates (and disposes) the output buffers, drain every in-flight
             // present so the compositor is not still reading a texture that is about to be destroyed.
-            if (_sizeChanged)
+            if (_presenter is null)
             {
-                Engine?.WaitForIdle();
+                return;
+            }
+
+            // Do not render into a shared output that cannot be presented: when the compositor has no
+            // GPU interop (or initialization failed), a presented buffer would stay at the compositor
+            // key forever and stall the next engine acquisition.
+            if (!await _presenter.EnsureReadyAsync())
+            {
+                return;
+            }
+
+            if (_sizeChanged && _bridge is not null)
+            {
+                try
+                {
+                    Engine?.WaitForIdle();
+                }
+                catch (VkException ex) when (ex.Result == VkResult.ErrorDeviceLost)
+                {
+                    await HandleEngineFaultAsync(
+                        ex,
+                        "Vulkan device lost while waiting for idle before resize; halting rendering until a new Engine is assigned."
+                    );
+                    return;
+                }
                 await DrainPendingPresentsAsync();
             }
 
             EnsureSize();
 
-            if (_bridge is null || _presenter is null)
+            if (_bridge is null)
             {
                 return;
             }
@@ -313,10 +371,120 @@ public partial class HelixViewport
             // Hand the current write buffer's sync to the shared submit path before rendering.
             _frameSyncInfo = _bridge.EngineSyncInfo;
 
+            // When the bridge owns synchronization, the submit acquires/releases the key (or signals
+            // the external semaphore). The UI thread must not perform the D3D11 handoff or wait for
+            // the submit to finish.
+            bool requiresUiThreadHandoff = _bridge.RequiresUiThreadHandoff;
             // Measure the engine render (CPU record + submit) separately from the present wait so the
             // two costs can be compared when diagnosing the frame rate.
             long renderStart = System.Diagnostics.Stopwatch.GetTimestamp();
-            bool rendered = Render(width, height, _bridge.EngineTarget);
+            bool acquired = false;
+            bool handedToCompositor = false;
+            bool rendered = false;
+            VkException? deviceLostException = null;
+            try
+            {
+                if (requiresUiThreadHandoff)
+                {
+                    // Fallback: bracket the engine write with explicit D3D11 keyed-mutex
+                    // acquire/release calls on the shared texture. The compositor acquires the
+                    // released key and releases the engine-acquire key back.
+                    EngineAcquireResult acquireResult = _bridge.AcquireForEngine();
+                    if (acquireResult == EngineAcquireResult.Timeout)
+                    {
+                        // The compositor still owns this buffer; skip the frame rather than blocking
+                        // the UI thread or rendering into a texture it is reading.
+                        return;
+                    }
+
+                    if (acquireResult == EngineAcquireResult.Abandoned)
+                    {
+                        _logger.LogError("The shared output keyed mutex was abandoned; recreating the output resources.");
+                        _bridgeRecreateRequested = true;
+                        return;
+                    }
+
+                    acquired = true;
+                }
+
+                try
+                {
+                    rendered = Render(width, height, _bridge.EngineTarget);
+                }
+                catch (VkException ex) when (ex.Result == VkResult.ErrorDeviceLost)
+                {
+                    deviceLostException = ex;
+                }
+                catch (VkException ex) when (!requiresUiThreadHandoff)
+                {
+                    // A transient GPU-side keyed-mutex submit failure (such as VkResult.Timeout)
+                    // can leave the shared texture half-owned. Drop the bridge so the next tick
+                    // recreates the output resources instead of retrying a broken submission
+                    // forever. User scene callbacks are not submit failures; let their exceptions
+                    // reach the outer tick handler without recreating the output.
+                    _logger.LogError(
+                        ex,
+                        "Vulkan keyed-mutex output submit failed ({Result}); recreating the shared output resources.",
+                        ex.Result
+                    );
+                    _bridgeRecreateRequested = true;
+                    return;
+                }
+
+                if (
+                    deviceLostException is null
+                    && rendered
+                    && OperatingSystem.IsWindows()
+                    && requiresUiThreadHandoff
+                )
+                {
+                    // The compositor must not read the texture until the Vulkan submission that
+                    // writes it has completed. Wait only for this frame's submission instead of
+                    // draining every in-flight frame.
+                    try
+                    {
+                        Engine?.WaitForLastSubmit();
+                    }
+                    catch (VkException ex) when (ex.Result == VkResult.ErrorDeviceLost)
+                    {
+                        deviceLostException = ex;
+                    }
+
+                    if (deviceLostException is null)
+                    {
+                        if (_bridge.ReleaseForCompositor())
+                        {
+                            handedToCompositor = true;
+                        }
+                        else
+                        {
+                            // The compositor still owns the texture. Do not queue a present for it:
+                            // the compositor would wait forever for a key the engine never released.
+                            _logger.LogError(
+                                "Failed to hand the shared output to the compositor; skipping this frame and recreating the output resources."
+                            );
+                            _bridgeRecreateRequested = true;
+                            return;
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                if (acquired && !handedToCompositor && deviceLostException is null)
+                {
+                    _bridge.AbortFrame();
+                }
+            }
+
+            if (deviceLostException is not null)
+            {
+                await HandleEngineFaultAsync(
+                    deviceLostException,
+                    "Vulkan device lost during rendering; halting rendering until a new Engine is assigned."
+                );
+                return;
+            }
             double renderMs = System
                 .Diagnostics.Stopwatch.GetElapsedTime(renderStart)
                 .TotalMilliseconds;
@@ -340,7 +508,7 @@ public partial class HelixViewport
             // the compositor's ~2-vsync present latency so throughput reaches the display refresh rather
             // than stalling at half of it. The multi-buffered bridge gives each in-flight present its own
             // output texture, and the engine's read-finished semaphore wait keeps buffer reuse correct.
-            Task present = _presenter.PresentAsync(description, surfaceSync);
+            Task present = PresentFrameAsync(description, surfaceSync);
             _pendingPresents.Enqueue(present);
 
             double presentMs = 0;
@@ -444,7 +612,17 @@ public partial class HelixViewport
         // nonzero size are both available, then seed the camera-controller viewport size.
         if (_bridge is null)
         {
-            _bridge = CreateBridge(_engine.Context, width, height);
+            // On Windows, both the Vulkan keyed-mutex path and the D3D11 UI-thread handoff require
+            // compositor D3D11 NT-handle keyed-mutex support. EnsureReadyAsync already gates on
+            // this, so skip bridge creation defensively if the capability is absent rather than
+            // falling back to an unusable D3D11 handoff.
+            if (OperatingSystem.IsWindows() && _presenter?.SupportsWindowsKeyedMutex != true)
+            {
+                return;
+            }
+
+            bool requestEngineSync = OperatingSystem.IsWindows() && UseVulkanKeyedMutex;
+            _bridge = CreateBridge(_engine.Context, width, height, requestEngineSync);
             UpdateViewportSize(width, height);
             _sizeChanged = false;
             return;
@@ -474,27 +652,95 @@ public partial class HelixViewport
     /// <param name="context">The engine's Vulkan context.</param>
     /// <param name="width">Nonzero output width in pixels.</param>
     /// <param name="height">Nonzero output height in pixels.</param>
+    /// <param name="useVulkanKeyedMutex">
+    /// Whether to use Vulkan keyed-mutex sync for the engine write when the device supports it.
+    /// </param>
     /// <returns>The platform-appropriate bridge.</returns>
-    private static IEngineOutputBridge CreateBridge(IContext context, uint width, uint height)
+    private static IEngineOutputBridge CreateBridge(
+        IContext context,
+        uint width,
+        uint height,
+        bool useVulkanKeyedMutex
+    )
     {
         // Multi-buffer the shared output (OutputBufferCount buffers) so the engine can render the next
         // frame into a free buffer while the compositor still reads the presented ones, decoupling the
         // two and avoiding the single-texture keyed-mutex/semaphore stall that otherwise halves the
         // frame rate.
         var buffers = new IEngineOutputBridge[OutputBufferCount];
-        for (int i = 0; i < buffers.Length; i++)
+        D3D11DeviceManager? d3d11Manager = null;
+        bool useEngineSync = false;
+        if (OperatingSystem.IsWindows())
         {
-            buffers[i] = CreateSingleBridge(context, width, height);
+            // Create one device for all buffers, on the same adapter as the engine's Vulkan
+            // physical device. The compositor imports the shared NT texture, so the engine and the
+            // D3D11 device must use the same LUID. Do not fall back to the max-memory adapter:
+            // that can silently select a different GPU than the compositor.
+            byte[]? luid = VulkanContextInterop.GetPhysicalDeviceLuid(context);
+            if (luid is null)
+            {
+                throw new InvalidOperationException(
+                    "The Vulkan context does not expose a valid physical-device LUID. Windows "
+                        + "shared-texture interop requires a Vulkan device with a matching DXGI adapter."
+                );
+            }
+
+            useEngineSync = useVulkanKeyedMutex && VulkanContextInterop.HasWin32KeyedMutex(context);
+            if (useVulkanKeyedMutex && !useEngineSync)
+            {
+                _logger.LogWarning(
+                    "Vulkan keyed-mutex output sync was requested but VK_KHR_win32_keyed_mutex is "
+                        + "not enabled on the engine device; using the D3D11 handoff."
+                );
+            }
+
+            d3d11Manager = new D3D11DeviceManager(luid);
         }
-        return new BufferedEngineOutputBridge(buffers);
+
+        try
+        {
+            for (int i = 0; i < buffers.Length; i++)
+            {
+                buffers[i] = CreateSingleBridge(context, width, height, d3d11Manager, useEngineSync);
+            }
+            return new BufferedEngineOutputBridge(buffers, d3d11Manager);
+        }
+        catch
+        {
+            foreach (IEngineOutputBridge? buffer in buffers)
+            {
+                buffer?.Dispose();
+            }
+            d3d11Manager?.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Creates one single-buffer platform bridge (Windows shared texture or Linux external memory).</summary>
-    private static IEngineOutputBridge CreateSingleBridge(IContext context, uint width, uint height)
+    private static IEngineOutputBridge CreateSingleBridge(
+        IContext context,
+        uint width,
+        uint height,
+        D3D11DeviceManager? d3d11Manager = null,
+        bool useEngineSync = false
+    )
     {
         if (OperatingSystem.IsWindows())
         {
-            return new WindowsSharedTextureBridge(context, width, height);
+            if (d3d11Manager is null)
+            {
+                throw new InvalidOperationException(
+                    "A D3D11 device is required for the Windows shared-texture bridge."
+                );
+            }
+
+            return new WindowsSharedTextureBridge(
+                context,
+                width,
+                height,
+                d3d11Manager,
+                useEngineSync
+            );
         }
         return new LinuxExternalMemoryBridge(context, width, height);
     }
@@ -521,6 +767,101 @@ public partial class HelixViewport
 
         Disposer.DisposeAndRemove(ref _bridge);
         _presenter?.ReleaseImportedImage();
+    }
+
+    /// <summary>
+    /// Presents one frame and schedules a bridge recreation when the presenter cannot consume it, so
+    /// the buffer that was released to the compositor key is not reused without a corresponding read.
+    /// </summary>
+    private async Task PresentFrameAsync(SharedImageDescription description, ISurfaceUpdateSync sync)
+    {
+        try
+        {
+            if (!await _presenter!.PresentAsync(description, sync))
+            {
+                _logger.LogWarning(
+                    "The compositor skipped the shared output frame; scheduling output resource recreation."
+                );
+                _bridgeRecreateRequested = true;
+            }
+        }
+        catch (Exception)
+        {
+            _bridgeRecreateRequested = true;
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Tears down the current output bridge so the next tick creates a fresh one. If waiting for the
+    /// engine to become idle fails (for example after <see cref="VkResult.ErrorDeviceLost"/>), marks
+    /// the engine faulted instead of re-entering the normal resize/recreate path.
+    /// </summary>
+    internal async Task HandleBridgeRecreationAsync(Action? waitForIdle)
+    {
+        _bridgeRecreateRequested = false;
+        try
+        {
+            waitForIdle?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            await HandleEngineFaultAsync(
+                ex,
+                "Engine did not become idle while recreating the shared output; halting rendering until a new Engine is assigned."
+            );
+            return;
+        }
+
+        await DrainPendingPresentsAsync();
+        _presenter?.ReleaseImportedImage();
+        try
+        {
+            Disposer.DisposeAndRemove(ref _bridge);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Failed to dispose the shared output after a submit failure; dropping it."
+            );
+            _bridge = null;
+        }
+
+        // _bridge is now null, so EnsureSize() lazily recreates it on the next tick without
+        // re-entering the resize WaitForIdle path.
+        _sizeChanged = false;
+    }
+
+    /// <summary>
+    /// Handles an unrecoverable engine failure (such as <see cref="VkResult.ErrorDeviceLost"/> or a
+    /// failed idle wait during recovery): marks the current engine faulted, drains pending presents,
+    /// tears down the shared output bridge, and stops further ticks until a new <see cref="Engine"/>
+    /// is assigned.
+    /// </summary>
+    private async Task HandleEngineFaultAsync(Exception ex, string message)
+    {
+        _engineFaulted = true;
+        _bridgeRecreateRequested = false;
+        _sizeChanged = false;
+        _logger.LogError(ex, "{Message}", message);
+
+        await DrainPendingPresentsAsync();
+        _presenter?.ReleaseImportedImage();
+        try
+        {
+            Disposer.DisposeAndRemove(ref _bridge);
+        }
+        catch (Exception disposeEx)
+        {
+            // Disposal can touch a lost device as well. Drop the reference so teardown does not
+            // fail repeatedly.
+            _logger.LogWarning(
+                disposeEx,
+                "Failed to dispose the shared output after an engine failure; dropping it."
+            );
+            _bridge = null;
+        }
     }
 
     /// <summary>

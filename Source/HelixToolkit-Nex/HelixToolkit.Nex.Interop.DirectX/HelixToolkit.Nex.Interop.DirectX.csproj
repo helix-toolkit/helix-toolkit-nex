@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
     <!--
         Plain net9.0 so this assembly restores and builds on any OS. The Vortice DirectX bindings are
         managed, cross-platform packages; their P/Invokes into d3d11/dxgi only resolve at runtime on
@@ -20,6 +20,7 @@
 
     <ItemGroup>
         <PackageReference Include="Vortice.Direct3D11" Version="3.6.2" />
+        <PackageReference Include="Vortice.Direct3D9" Version="3.6.2" />
         <PackageReference Include="Vortice.DXGI" Version="3.6.2" />
     </ItemGroup>
 

@@ -1,4 +1,3 @@
-```markdown
 # HelixToolkit.Nex.Geometries
 
 The `HelixToolkit.Nex.Geometries` package is a core component of the HelixToolkit-Nex 3D graphics engine, designed to handle geometric data structures and operations. It provides functionality for managing, processing, and rendering geometric data, including vertices, indices, and vertex properties. This package is essential for creating and manipulating 3D models within the HelixToolkit-Nex engine.
@@ -26,6 +25,33 @@ The `HelixToolkit.Nex.Geometries` package is responsible for:
 | `StaticMeshGeometryOctree` | Static octree implementation for mesh geometries, optimizing spatial queries and hit tests.         |
 | `GeometryJsonConverter`    | JSON converter for serializing and deserializing `Geometry` objects.                                |
 | `TangentGenerator`         | Static class for generating tangent vectors for geometries that lack them.                          |
+| `NormalGenerator`          | Static class for generating flat (per-face) normals; unwelds indexed triangle lists.                |
+| `MorphTarget`              | Morph target (blend shape) holding optional per-vertex position, normal and tangent deltas.         |
+
+`Geometry.JointInfluences` holds optional per-vertex bone influences (`GpuJointInfluence`: four joint
+indices and normalized weights) used for GPU skinning. Their GPU buffer is `JointInfluenceBuffer`
+(`GeometryBufferType.Skin`); `IsSkinned` reports whether any are present. Joint influences are not
+serialized by `GeometryJsonConverter` yet.
+
+`Geometry.MorphTargets` holds optional morph targets (blend shapes). Each `MorphTarget` has
+`PositionDeltas`, `NormalDeltas` and `TangentDeltas`, each either empty or one delta per vertex. All
+targets are packed target-major into `MorphDeltaBuffer` (`GeometryBufferType.Morph`, one
+`GpuMorphDelta` per target and vertex); `HasMorphTargets` reports whether any are present. The
+weights live outside the geometry (`MorphWeights` in the Scene package), so one geometry can be
+drawn with different weights. `NormalGenerator` expands the morph target deltas when it unwelds the
+vertices. Morph targets are not serialized by `GeometryJsonConverter` yet.
+
+`Geometry.HasFlatNormals` and `Geometry.HasGeneratedTangents` record whether the normals or tangents
+were generated from the vertex data rather than authored. `HasFlatNormals` is set by
+`NormalGenerator.ComputeFlatNormals`. When it is `true`, the deformation pass recomputes the normals
+from the morphed triangles, because morph targets carry no normal deltas for generated normals.
+`HasGeneratedTangents` tells the deformation pass to keep the tangents consistent with the morphed
+surface.
+
+`VertexProperties` carries two texture coordinate sets: `TexCoord` (glTF `TEXCOORD_0`) and
+`TexCoord1` (`TEXCOORD_1`, e.g. for baked occlusion maps). `TangentGenerator.ComputeTangents(geometry,
+useSecondUv)` derives the tangent frame from the set the normal map is sampled with, and
+`Geometry.GeneratedTangentsUseSecondUv` records that choice for the deformation pass.
 
 ## Usage Examples
 
@@ -44,6 +70,16 @@ var indices = new FastList<uint> { 0, 1, 2 };
 var geometry = new Geometry(vertices, indices, Topology.Triangle);
 geometry.UpdateNormals();
 TangentGenerator.ComputeTangents(geometry);
+```
+
+### Generating Flat Normals
+
+```csharp
+var geometry = new Geometry(vertices, indices, Topology.Triangle);
+
+// Unwelds indexed triangles: vertices, vertex properties, vertex colors and joint
+// influences are duplicated per triangle corner and the indices become sequential.
+NormalGenerator.ComputeFlatNormals(geometry);
 ```
 
 ### Performing a Hit Test
@@ -94,12 +130,21 @@ var deserializedGeometry = JsonSerializer.Deserialize<Geometry>(json, options);
   - Updated buffer management logic to use `HasAllFlags` for checking buffer types.
   - Buffer debug names have been updated for clarity.
   - Removed redundant event publishing logic from property change handlers.
+  - Added joint influence support: `JointInfluences`, `JointInfluenceBuffer`, `IsSkinned`, and `GeometryBufferType.Skin`.
 - **GeometryManager API**: 
   - Introduced `UploadMeshInfoDynamic` method for uploading mesh information to the GPU.
   - Added `LastIndex` property to track the last object index in the pool.
 - **TangentGenerator Class**: 
   - New static class for generating tangent vectors for geometries using the Lengyel algorithm.
+- **NormalGenerator Class**: 
+  - New static class with `ComputeFlatNormals` for generating per-face normals. Indexed geometry is unwelded first, so its vertex count may change.
 - **Serialization**: 
   - Updated `VertexPropsJsonConverter` to handle `Vector4` tangents.
 - **Platform Configurations**: Added new build configurations for `LinuxDebug` and `LinuxRelease` to support cross-platform development.
-```
+- **Morph Targets**: 
+  - Added `Geometry.MorphTargets`, `MorphDeltaBuffer`, `HasMorphTargets`, `GeometryBufferType.Morph`, and the `MorphTarget` class.
+- **Flat Normal and Tangent Flags**: 
+  - Added `Geometry.HasFlatNormals` and `Geometry.HasGeneratedTangents`.
+- **Second UV Set**:
+  - Added `VertexProperties.TexCoord1` (stored in former padding, the struct stays 48 bytes; serialized only when non-zero).
+  - `TangentGenerator.ComputeTangents` takes an optional `useSecondUv`, recorded in `Geometry.GeneratedTangentsUseSecondUv`.

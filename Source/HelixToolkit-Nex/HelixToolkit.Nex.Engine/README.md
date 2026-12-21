@@ -21,9 +21,9 @@ HelixToolkit.Nex.Engine is a core component of the HelixToolkit.Nex suite, respo
 | `WorldDataProvider`           | Provides scene data to the engine, managing ECS-to-GPU data pipelines.          |
 | `FirstPersonCameraController` | A camera controller for first-person navigation.                                |
 | `WalkaroundCameraController`  | A specialized first-person camera controller with inverted controls.            |
-| `OrbitCameraController`       | A camera controller for orbiting around a target point.                         |
+| `OrbitCameraController`       | A camera controller for orbiting around a target point. Zooms orthographic cameras by `Width`. |
 | `PanZoomCameraController`     | A camera controller for panning and zooming, suitable for orthographic views.   |
-| `TurntableCameraController`   | A camera controller for turntable-style rotation around a fixed axis.           |
+| `TurntableCameraController`   | A camera controller for turntable-style rotation around a fixed axis. Zooms orthographic cameras by `Width`. |
 | `Camera`                      | Base class for camera implementations, supporting view and projection matrices. |
 | `OrthographicCamera`          | A camera with an orthographic projection.                                       |
 | `PerspectiveCamera`           | A camera with a perspective projection.                                         |
@@ -45,6 +45,7 @@ HelixToolkit.Nex.Engine is a core component of the HelixToolkit.Nex suite, respo
 | `LineDrawStream`              | Manages line draw commands, supporting dynamic and static data handling.        |
 | `LineDrawStreamRegistry`      | Registry for managing line draw streams.                                        |
 | `PickingRegistry`             | Manages picking handlers for different geometry types.                         |
+| `SkinningData`                | Collects skinned and morphed meshes each frame, uploads joint matrices when world transforms change and morph weights when they change, and prepares the deformation dispatches. |
 
 ## Usage Examples
 
@@ -157,6 +158,15 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 
 ## Architecture Notes
 
+- **Bone skinning**: `EngineBuilder` adds `SkinningNode` to the default pipeline right after
+  `PrepareNode`. `WorldDataProvider` updates `SkinningData` after the scene transforms and before
+  the mesh draw streams, so joint matrices reflect the current frame and new skinned buffers are
+  referenced by the draw commands in the same frame. `MeshNode.Skinning` assigns skinning to a mesh.
+  CPU pick positions on skinned meshes are resolved against the skinned triangle.
+- **Morph targets**: `MeshNode.Morphing` assigns morph target weights to a mesh. `SkinningData`
+  dispatches morphed meshes through the same `SkinningNode` pass (morph targets, then skinning), and
+  CPU pick positions are resolved against the morphed triangle.
+
 - **Entity Component System (ECS):** The engine uses the custom `HelixToolkit.Nex.ECS` framework, allowing for flexible and efficient scene management.
 - **Render Graph:** The engine employs a Render Graph to manage the execution order of rendering nodes, ensuring optimal performance and resource management.
 - **Reverse-Z Projection:** The engine uses reverse-Z projection matrices to improve depth buffer precision, reducing artifacts in large scenes.
@@ -190,6 +200,7 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 - `BeginFrame()`: Prepares the engine for a new frame (frame pacing and picking readback). Must be called once per frame before rendering; `Submit` throws if it was not called.
 - `Submit(ICommandBuffer commandBuffer, in TextureHandle present)`: Submits a command buffer for execution on the GPU.
 - `Submit(ICommandBuffer commandBuffer, in TextureHandle present, KeyedMutexSyncInfo syncInfo)`: Submits a command buffer with synchronization information.
+- `WaitForLastSubmit()`: Waits for the current frame's submission without draining older in-flight frames.
 - `CreatePickingRequest(RenderContext context, Vector2 coord, Action<PickingResponse> responseCallback)`: Creates an asynchronous picking request.
 
 ### New Overloads for `RenderOffscreen`
@@ -204,6 +215,11 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 - New methods for enabling specific rendering features: `WithBillBoard()`, `WithTransparent(TransparentMode mode)`, `WithFXAA()`, `WithSMAA()`, `WithBloom()`, `WithFPS()`.
 - Added `WithSSAO(SsaoQuality quality = SsaoQuality.Medium)`: Registers a single `SsaoPostEffect` into the `PostEffectsNode`, unless an effect named `"SsaoPostEffect"` is already present.
 - Added `WithEnvironment()`: Enables the environment-map (skybox) background by registering an `EnvironmentMapNode` into the default pipeline.
+- Added `WithSkyAtmosphere()`: Registers a `SkyAtmosphereNode` that draws a dynamic sky atmosphere once `RenderContext.SkyAtmosphere.Enabled` is set, replacing the environment-map background while enabled, plus a `SkyAtmosphereIblNode` that bakes the sky into a cubemap for PBR image-based lighting.
+
+### `OrbitCameraController` and `TurntableCameraController` Enhancements
+
+- Orthographic zoom: with an `OrthographicCamera`, zooming now scales `OrthographicCamera.Width` (clamped to the new `MinOrthoWidth`/`MaxOrthoWidth` on both controllers) instead of the orbit radius, which had no visible effect on an orthographic view. Zoom toward the picked point shifts the target within the view plane only, so the camera keeps its depth and never passes the geometry being zoomed toward (this also applies to `PanZoomCameraController`, which previously moved the target by the full 3D offset). `Reset()` restores the initial width. This matches `PanZoomCameraController`.
 
 ### Buffer Management Updates
 
@@ -253,7 +269,12 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 
 ### Updates to `LineDrawStream`
 
-- Added `TextureId` and `SamplerId` properties to `LineDrawStream` and `LineNode` for bindless texture and sampler support.
+- Added `TextureId`, `SamplerId`, and `RenderSpace` properties to `LineDrawStream` and `LineNode` for bindless texture and sampler support, and to specify whether line thickness is interpreted in screen space or world space.
+- Added `Cap`, `Join`, and `MiterLimit` properties to `LineNode`; `LineDrawStream` copies them into the `LineCap`, `LineJoin`, and `MiterLimit` fields of the GPU `LineDraw` record. Consecutive segments whose shared vertex is identical are joined (miter by default).
+
+### Updates to `PointDrawStream`
+
+- Added `RenderSpace` property to `PointDrawStream` and `PointCloudNode` to specify whether point size is interpreted in screen space or world space.
 
 ### Codebase Updates
 

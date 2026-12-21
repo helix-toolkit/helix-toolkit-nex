@@ -62,7 +62,8 @@ public class LineNode : Node
     }
 
     /// <summary>
-    /// Gets or sets the screen-space line width in pixels. Clamped by the shader to [1, 64].
+    /// Gets or sets the line width/thickness, interpreted according to <see cref="RenderSpace"/>.
+    /// The resolved screen-space pixel width is clamped by the shader to [1, 64].
     /// </summary>
     public float LineThickness
     {
@@ -70,6 +71,56 @@ public class LineNode : Node
         set
         {
             Entity.Update<LineDrawInfo>((ref LineDrawInfo comp) => comp.LineThickness = value);
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets whether <see cref="LineThickness"/> is a fixed screen-space pixel width or a
+    /// world-space diameter projected to screen space.
+    /// </summary>
+    public RenderSpace RenderSpace
+    {
+        get => Entity.Get<LineDrawInfo>().RenderSpace;
+        set
+        {
+            Entity.Update<LineDrawInfo>((ref LineDrawInfo comp) => comp.RenderSpace = value);
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets the shape of segment ends that are not connected to another segment.
+    /// </summary>
+    public LineCap Cap
+    {
+        get => Entity.Get<LineDrawInfo>().Cap;
+        set
+        {
+            Entity.Update<LineDrawInfo>((ref LineDrawInfo comp) => comp.Cap = value);
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets how connected segments (end vertex of one equal to the start vertex of the
+    /// next) are joined.
+    /// </summary>
+    public LineJoin Join
+    {
+        get => Entity.Get<LineDrawInfo>().Join;
+        set
+        {
+            Entity.Update<LineDrawInfo>((ref LineDrawInfo comp) => comp.Join = value);
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets the miter length / line width ratio above which miter joins fall back to bevel.
+    /// </summary>
+    public float MiterLimit
+    {
+        get => Entity.Get<LineDrawInfo>().MiterLimit;
+        set
+        {
+            Entity.Update<LineDrawInfo>((ref LineDrawInfo comp) => comp.MiterLimit = value);
         }
     }
 

@@ -1,3 +1,4 @@
+using HelixToolkit.Nex.Interop.DirectX;
 using Vortice.Direct3D9;
 
 namespace HelixToolkit.Nex.Wpf;
@@ -23,9 +24,16 @@ public sealed class D3D9DeviceManager : IDisposable
     /// </summary>
     public IDirect3DDevice9Ex Device => _device;
 
+    /// <summary>
+    /// The 8-byte LUID of the adapter used by the D3D9Ex device. The D3D11 device that opens the
+    /// D3D9 shared texture must be created on this adapter.
+    /// </summary>
+    public byte[] AdapterLuid { get; }
+
     public D3D9DeviceManager()
     {
         D3D9.Direct3DCreate9Ex(out _context).CheckError();
+        AdapterLuid = LuidUtils.ToBytes(_context.GetAdapterLuid(0u));
 
         var presentParameters = new PresentParameters
         {

@@ -6,6 +6,7 @@
 #include "HxHeaders/MeshDraw.glsl"
 #include "HxHeaders/PBRProperties.glsl"
 #include "HxHeaders/HeaderPackEntity.glsl"
+#include "HxHeaders/Atmosphere.glsl"
 
 layout(location = 0) in vec3 fragWorldPos;
 layout(location = 1) in flat uint materialId;
@@ -16,6 +17,7 @@ layout(location = 2) in vec4 fragColor;
 layout(location = 3) in vec3 fragNormal;
 layout(location = 4) in vec4 fragTangent;
 layout(location = 5) in vec2 fragTexCoord;
+layout(location = 7) in vec2 fragTexCoord1;
 #endif
 #endif
 
@@ -172,6 +174,23 @@ vec4 mixWithPointerRing(in vec4 color) {
     }
     return color;
 }
+#ifndef WIREFRAME_PASS
+#ifndef EXCLUDE_MESH_PROPS
+// Texture slot bits for PBRProperties.texCoordSets (mirrors C# PBRTextureSlot).
+const uint UV_SLOT_ALBEDO = 1u;
+const uint UV_SLOT_NORMAL = 2u;
+const uint UV_SLOT_METALLIC_ROUGHNESS = 4u;
+const uint UV_SLOT_AO = 8u;
+const uint UV_SLOT_BUMP = 16u;
+const uint UV_SLOT_EMISSIVE = 32u;
+const uint UV_SLOT_THICKNESS = 64u;
+
+// Picks TEXCOORD_1 when the slot's bit is set in texCoordSets, otherwise TEXCOORD_0.
+vec2 selectTexCoord(uint texCoordSets, uint slot) {
+    return (texCoordSets & slot) != 0u ? fragTexCoord1 : fragTexCoord;
+}
+#endif
+#endif
 /*UTILITY_FUNCTIONS_END*/
 
 // Custom code injection point
@@ -180,26 +199,27 @@ vec4 mixWithPointerRing(in vec4 color) {
 // ============================================================================
 // Image-Based Lighting (environment cubemap)
 // ============================================================================
-// Rotate a world-space direction about the Y axis to match the skybox background
-// orientation (see psEnvironmentMap.glsl), so reflections line up with the drawn
-// environment.
+// Rotate a world-space direction about the Y axis to match the image-based lighting
+// source orientation (the environment cubemap's rotation, see psEnvironmentMap.glsl, or
+// none for the world-aligned baked sky), so reflections line up with the background.
 vec3 rotateEnvDir(in vec3 dir) {
-    float s = sin(fpConst.environmentMap.rotationY);
-    float c = cos(fpConst.environmentMap.rotationY);
+    float s = sin(fpConst.environmentMap.iblRotationY);
+    float c = cos(fpConst.environmentMap.iblRotationY);
     return vec3(c * dir.x + s * dir.z, dir.y, -s * dir.x + c * dir.z);
 }
 
-// Approximate image-based lighting from the scene environment cubemap. Adds a
+// Approximate image-based lighting from the IBL cubemap: the scene environment cubemap,
+// or the baked sky atmosphere while it is enabled (see SkyAtmosphereIblNode). Adds a
 // diffuse irradiance term (coarsest mip along the surface normal) and a specular
-// reflection term (roughness-selected mip along the reflection vector), matched to
-// the background's rotation and intensity. Gated on environmentMap.renderCubeMap
-// so it is a no-op when no environment is assigned or cubemap rendering is disabled.
+// reflection term (roughness-selected mip along the reflection vector). Gated on
+// environmentMap.renderCubeMap so it is a no-op when no source is available or
+// image-based lighting is disabled.
 vec3 environmentIBL(in PBRMaterial material, in vec3 viewDir) {
     if (fpConst.environmentMap.renderCubeMap == 0u) {
         return vec3(0.0);
     }
-    uint envTex = fpConst.environmentMap.envTexIndex;
-    uint envSampler = fpConst.environmentMap.samplerIndex;
+    uint envTex = fpConst.environmentMap.iblTexIndex;
+    uint envSampler = fpConst.environmentMap.iblSamplerIndex;
 
     vec3 N = normalize(material.normal);
     vec3 V = normalize(viewDir);
@@ -224,7 +244,62 @@ vec3 environmentIBL(in PBRMaterial material, in vec3 viewDir) {
     vec3 prefiltered = textureBindlessCubeLod(envTex, envSampler, rotateEnvDir(R), specLod).rgb;
     vec3 specular = prefiltered * F;
 
-    return (kD * diffuse + specular) * material.ao * fpConst.environmentMap.intensity;
+    return (kD * diffuse + specular) * material.ao * fpConst.environmentMap.iblIntensity;
+}
+
+// ============================================================================
+// Sky atmosphere (see HxHeaders/Atmosphere.glsl)
+// ============================================================================
+// Primary samples for the aerial-perspective march. Geometry distances are short compared
+// to background rays, so far fewer samples than the sky pass are needed.
+const int AERIAL_PERSPECTIVE_STEPS = 8;
+
+// Tints the sun directional light (index 0) by the sunlight transmittance at the fragment's
+// altitude, giving warm low-sun lighting. No-op unless the atmosphere is enabled and set to
+// follow directional light 0.
+void atmosphereTintSunLight(inout Light light, uint dirLightIndex) {
+    AtmosphereConstants atm = fpConst.atmosphere;
+    if (dirLightIndex != 0u || atm.enabled == 0u || atm.sunFromDirectionalLight == 0u) {
+        return;
+    }
+    vec3 sunDir = normalize(-light.direction);
+    light.color *= atmosphereSunTransmittance(atm, sunDir, atmosphereAltitude(atm, fragWorldPos));
+}
+
+// Aerial perspective: attenuates the surface colour by the atmosphere between the viewer and
+// the fragment and adds the in-scattered light along that segment. Call it on the final
+// colour of a material's output. No-op when the atmosphere is disabled.
+vec4 applyAtmosphere(in vec4 color) {
+    if (fpConst.atmosphere.enabled == 0u) {
+        return color;
+    }
+    AtmosphereConstants atm = atmosphereResolveSun(fpConst);
+    // March from the near-plane point on this fragment's own view ray rather than from the
+    // camera position: for orthographic cameras the rays are parallel and start at different
+    // points across the view plane (for perspective the two differ by the near distance only).
+    vec4 clip = fpConst.viewProjection * vec4(fragWorldPos, 1.0);
+    vec3 rayOrigin = atmosphereUnproject(fpConst.inverseViewProjection, clip.xy / clip.w, 1.0);
+    vec3 toFrag = fragWorldPos - rayOrigin;
+    float dist = length(toFrag);
+    if (dist < 1e-6) {
+        return color;
+    }
+    vec3 inscatter;
+    vec3 transmittance;
+    integrateAtmosphere(
+        atm,
+        toFrag / dist,
+        atm.sunDirection,
+        dist * atm.kmPerUnit * atm.aerialPerspectiveScale,
+        atmosphereAltitude(atm, rayOrigin),
+        AERIAL_PERSPECTIVE_STEPS,
+        0.5,
+        false,
+        inscatter,
+        transmittance
+    );
+    color.rgb = color.rgb * transmittance + inscatter;
+    return color;
 }
 
 vec4 forwardPlusLighting(in PBRMaterial material)
@@ -327,6 +402,7 @@ vec4 forwardPlusLighting(in PBRMaterial material)
         DirectionalLightBuffer dirLightBuf = DirectionalLightBuffer(fpConst.directionalLightsBufferAddress);
         for (uint i = 0; i < dirLightBuf.value.lightCount; ++i) {
             Light dirLight = DirectionLightToLight(dirLightBuf.value.lights[i]);
+            atmosphereTintSunLight(dirLight, i);
 #ifdef TRANSPARENT_PASS
             finalC += hasTransmission
                 ? calculatePBRLightingTransmissive(material, dirLight, fragWorldPos, viewDir, transmissionScale)
@@ -524,7 +600,7 @@ PBRMaterial createPBRMaterial()
 #ifndef EXCLUDE_MESH_PROPS
     if (props.albedoTexIndex > 0)
     {
-        vec4 albedo = textureBindless2D(props.albedoTexIndex, props.samplerIndex, fragTexCoord);
+        vec4 albedo = textureBindless2D(props.albedoTexIndex, props.samplerIndex, selectTexCoord(props.texCoordSets, UV_SLOT_ALBEDO));
         // Per glTF spec: final alpha = baseColorFactor.a * baseColorTexture.a
         // Apply texture alpha to material opacity for correct alpha masking/blending
         material.opacity = material.opacity * albedo.a;
@@ -538,7 +614,7 @@ PBRMaterial createPBRMaterial()
     }
     if (props.metallicRoughnessTexIndex > 0)
     {
-        vec2 omr = textureBindless2D(props.metallicRoughnessTexIndex, props.samplerIndex, fragTexCoord).gb;
+        vec2 omr = textureBindless2D(props.metallicRoughnessTexIndex, props.samplerIndex, selectTexCoord(props.texCoordSets, UV_SLOT_METALLIC_ROUGHNESS)).gb;
         // glTF channel packing: G = Roughness, B = Metallic
         material.roughness = omr.x;
         material.metallic  = omr.y;
@@ -546,22 +622,22 @@ PBRMaterial createPBRMaterial()
     if (props.aoTexIndex > 0)
     {
         // glTF channel packing: R = Ambient Occlusion
-        material.ao = material.ao * textureBindless2D(props.aoTexIndex, props.samplerIndex, fragTexCoord).r;
+        material.ao = material.ao * textureBindless2D(props.aoTexIndex, props.samplerIndex, selectTexCoord(props.texCoordSets, UV_SLOT_AO)).r;
     }
     if (props.emissiveTexIndex > 0)
     {
-        material.emissive = material.emissive * textureBindless2D(props.emissiveTexIndex, props.samplerIndex, fragTexCoord).rgb;
+        material.emissive = material.emissive * textureBindless2D(props.emissiveTexIndex, props.samplerIndex, selectTexCoord(props.texCoordSets, UV_SLOT_EMISSIVE)).rgb;
     }
     // Thickness: G channel * thicknessFactor (glTF spec: stored in G, multiplied with factor).
     // 0 = thin-walled (max transmission), >0 = volumetric. Kept in mesh/world-space units.
     material.thickness = (props.thicknessTexIndex > 0)
-        ? textureBindless2D(props.thicknessTexIndex, props.samplerIndex, fragTexCoord).g * props.thicknessFactor
+        ? textureBindless2D(props.thicknessTexIndex, props.samplerIndex, selectTexCoord(props.texCoordSets, UV_SLOT_THICKNESS)).g * props.thicknessFactor
         : props.thicknessFactor;
     vec3 baseNormal = normalize(fragNormal);
     vec3 finalNormal = baseNormal;
 
     if (props.normalTexIndex > 0) {
-        vec3 normalMap = textureBindless2D(props.normalTexIndex, props.samplerIndex, fragTexCoord).xyz * 2.0 - 1.0;
+        vec3 normalMap = textureBindless2D(props.normalTexIndex, props.samplerIndex, selectTexCoord(props.texCoordSets, UV_SLOT_NORMAL)).xyz * 2.0 - 1.0;
         vec3 N = normalize(fragNormal);
         vec3 T = normalize(fragTangent.xyz - dot(fragTangent.xyz, N) * N);
         vec3 B = cross(N, T) * fragTangent.w;
@@ -570,7 +646,7 @@ PBRMaterial createPBRMaterial()
     }
     if (props.bumpTexIndex > 0 )
     {
-        float h = textureBindless2D(props.bumpTexIndex, props.samplerIndex, fragTexCoord).r;
+        float h = textureBindless2D(props.bumpTexIndex, props.samplerIndex, selectTexCoord(props.texCoordSets, UV_SLOT_BUMP)).r;
         // 1. Get screen-space derivatives of world position and height
         vec3 dpdx = dFdx(fragWorldPos);
         vec3 dpdy = dFdy(fragWorldPos);
@@ -645,7 +721,7 @@ vec4 outputColor()
         PBRMaterial material = createPBRMaterial();
         vec4 color = forwardPlusLighting(material);
         color.rgb += material.emissive; // Add emissive after lighting
-        return color;
+        return applyAtmosphere(color);
     }
     {
         return vec4(1.0, 0.0, 1.0, 1.0); // Magenta for unsupported shading model

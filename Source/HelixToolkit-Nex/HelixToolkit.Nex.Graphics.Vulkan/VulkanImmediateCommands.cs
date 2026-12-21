@@ -310,6 +310,7 @@ internal sealed class VulkanImmediateCommands : IDisposable
         // Releases the SubmitLock entered by the matching Acquire (see SubmitLock). Wrapped in
         // try/finally so a submit-time failure (e.g. a device-lost thrown by CheckResult) still
         // releases the lock instead of deadlocking every subsequent Acquire.
+        bool submitted = false;
         try
         {
             HxDebug.Assert(cmdBuf.IsEncoding);
@@ -363,19 +364,30 @@ internal sealed class VulkanImmediateCommands : IDisposable
                     result = VK.vkQueueSubmit2(_queue, 1u, &si, cmdBuf.Fence);
                 }
 
+                // A successful submit has handed the command buffer to the queue. A device-loss
+                // result is also treated as submitted: the driver may have consumed the buffer even
+                // though the queue cannot make progress, so it must not be reset and reused.
+                if (result == VkResult.Success || result == VkResult.ErrorDeviceLost)
+                {
+                    submitted = true;
+                }
+
                 if (_hasExtDeviceFault && result == VkResult.ErrorDeviceLost)
                 {
                     ReportDeviceFault();
                 }
 
-                result.CheckResult();
+                ThrowIfSubmitFailed(result);
 
                 _lastSubmitSemaphore.semaphore = cmdBuf.Semaphore;
                 _lastSubmitHandle = cmdBuf.Handle;
-                _waitSemaphore.semaphore = VkSemaphore.Null;
-                _signalSemaphore.semaphore = VkSemaphore.Null;
-                _presentSignalSemaphore.semaphore = VkSemaphore.Null;
+                ClearOneShotSemaphores(
+                    ref _waitSemaphore,
+                    ref _signalSemaphore,
+                    ref _presentSignalSemaphore
+                );
 
+                cmdBuf.CommitImageLayouts();
                 _inFlightQueue.Enqueue(cmdBuf.Handle.BufferIndex);
 
                 _submitCounter++;
@@ -387,9 +399,248 @@ internal sealed class VulkanImmediateCommands : IDisposable
                 return _lastSubmitHandle;
             }
         }
+        catch
+        {
+            ClearOneShotSemaphores(
+                ref _waitSemaphore,
+                ref _signalSemaphore,
+                ref _presentSignalSemaphore
+            );
+            if (!submitted)
+            {
+                RecycleFailedSubmit(cmdBuf);
+            }
+            else
+            {
+                cmdBuf.CommitImageLayouts();
+            }
+            throw;
+        }
         finally
         {
             Monitor.Exit(SubmitLock);
+        }
+    }
+
+    /// <summary>
+    /// Submits a command buffer through the legacy <c>vkQueueSubmit</c> entry point.
+    /// <c>VK_KHR_win32_keyed_mutex</c> specifies <c>VkWin32KeyedMutexAcquireReleaseInfoKHR</c> only
+    /// for the <c>VkSubmitInfo</c> <c>pNext</c> chain (not <c>VkSubmitInfo2</c>), so keyed-mutex
+    /// submissions use this variant across all drivers.
+    /// </summary>
+    public unsafe SubmitHandle SubmitV1(CommandBuffer cmdBuf, void* submitInfoPNext = null)
+    {
+        bool submitted = false;
+        try
+        {
+            HxDebug.Assert(cmdBuf.IsEncoding);
+            cmdBuf.EndEncoding();
+
+            var waitSemaphores = stackalloc VkSemaphore[2];
+            uint numWaitSemaphores = 0;
+            if (_waitSemaphore.semaphore != VkSemaphore.Null)
+            {
+                waitSemaphores[numWaitSemaphores++] = _waitSemaphore.semaphore;
+            }
+            if (_lastSubmitSemaphore.semaphore != VkSemaphore.Null)
+            {
+                waitSemaphores[numWaitSemaphores++] = _lastSubmitSemaphore.semaphore;
+            }
+
+            var waitStages = stackalloc VkPipelineStageFlags[2];
+            for (uint i = 0; i < numWaitSemaphores; ++i)
+            {
+                waitStages[i] = VkPipelineStageFlags.AllCommands;
+            }
+
+            var signalSemaphores = stackalloc VkSemaphore[3];
+            uint numSignalSemaphores = 0;
+            signalSemaphores[numSignalSemaphores++] = cmdBuf.Semaphore;
+            if (_signalSemaphore.semaphore != VkSemaphore.Null)
+            {
+                signalSemaphores[numSignalSemaphores++] = _signalSemaphore.semaphore;
+            }
+            if (_presentSignalSemaphore.semaphore != VkSemaphore.Null)
+            {
+                signalSemaphores[numSignalSemaphores++] = _presentSignalSemaphore.semaphore;
+            }
+
+            // VkSubmitInfo has no per-semaphore value, so chain a timeline info struct when
+            // either of the optional semaphores is a timeline semaphore.
+            VkTimelineSemaphoreSubmitInfo timelineInfo = default;
+            ulong* waitValues = stackalloc ulong[2];
+            ulong* signalValues = stackalloc ulong[3];
+            bool hasTimelineSemaphore =
+                _waitSemaphore.value != 0 || _signalSemaphore.value != 0;
+            if (hasTimelineSemaphore)
+            {
+                uint waitValueIndex = 0;
+                if (_waitSemaphore.semaphore != VkSemaphore.Null)
+                {
+                    waitValues[waitValueIndex++] = _waitSemaphore.value;
+                }
+                if (_lastSubmitSemaphore.semaphore != VkSemaphore.Null)
+                {
+                    waitValues[waitValueIndex++] = 0;
+                }
+
+                uint signalValueIndex = 0;
+                signalValues[signalValueIndex++] = 0; // cmdBuf.Semaphore is binary.
+                if (_signalSemaphore.semaphore != VkSemaphore.Null)
+                {
+                    signalValues[signalValueIndex++] = _signalSemaphore.value;
+                }
+                if (_presentSignalSemaphore.semaphore != VkSemaphore.Null)
+                {
+                    signalValues[signalValueIndex++] = 0;
+                }
+
+                timelineInfo = new VkTimelineSemaphoreSubmitInfo()
+                {
+                    waitSemaphoreValueCount = numWaitSemaphores,
+                    pWaitSemaphoreValues = waitValues,
+                    signalSemaphoreValueCount = numSignalSemaphores,
+                    pSignalSemaphoreValues = signalValues,
+                    pNext = submitInfoPNext,
+                };
+            }
+
+            VkCommandBuffer commandBuffer = cmdBuf.CmdBuffer;
+            VkSubmitInfo si = new()
+            {
+                waitSemaphoreCount = numWaitSemaphores,
+                pWaitSemaphores = waitSemaphores,
+                pWaitDstStageMask = waitStages,
+                commandBufferCount = 1u,
+                pCommandBuffers = &commandBuffer,
+                signalSemaphoreCount = numSignalSemaphores,
+                pSignalSemaphores = signalSemaphores,
+                pNext = hasTimelineSemaphore ? (void*)&timelineInfo : submitInfoPNext,
+            };
+
+            VkResult result;
+            lock (_queueSubmitLock)
+            {
+                result = VK.vkQueueSubmit(_queue, 1u, &si, cmdBuf.Fence);
+            }
+
+            // A successful submit has handed the command buffer to the queue. A device-loss result
+            // is also treated as submitted for the same reason as Submit: the driver may have
+            // consumed the buffer and it must not be recycled.
+            if (result == VkResult.Success || result == VkResult.ErrorDeviceLost)
+            {
+                submitted = true;
+            }
+
+            if (_hasExtDeviceFault && result == VkResult.ErrorDeviceLost)
+            {
+                ReportDeviceFault();
+            }
+
+            ThrowIfSubmitFailed(result);
+
+            _lastSubmitSemaphore.semaphore = cmdBuf.Semaphore;
+            _lastSubmitHandle = cmdBuf.Handle;
+            ClearOneShotSemaphores(
+                ref _waitSemaphore,
+                ref _signalSemaphore,
+                ref _presentSignalSemaphore
+            );
+
+            cmdBuf.CommitImageLayouts();
+            _inFlightQueue.Enqueue(cmdBuf.Handle.BufferIndex);
+
+            _submitCounter++;
+            if (_submitCounter == 0)
+            {
+                _submitCounter++;
+            }
+
+            return _lastSubmitHandle;
+        }
+        catch
+        {
+            ClearOneShotSemaphores(
+                ref _waitSemaphore,
+                ref _signalSemaphore,
+                ref _presentSignalSemaphore
+            );
+            if (!submitted)
+            {
+                RecycleFailedSubmit(cmdBuf);
+            }
+            else
+            {
+                cmdBuf.CommitImageLayouts();
+            }
+            throw;
+        }
+        finally
+        {
+            Monitor.Exit(SubmitLock);
+        }
+    }
+
+    /// <summary>
+    /// Clears the one-shot wait/signal/present semaphores configured for a single submit while
+    /// preserving each slot's <c>stageMask</c> and leaving <c>_lastSubmitSemaphore</c> untouched.
+    /// </summary>
+    internal static void ClearOneShotSemaphores(
+        ref VkSemaphoreSubmitInfo waitSemaphore,
+        ref VkSemaphoreSubmitInfo signalSemaphore,
+        ref VkSemaphoreSubmitInfo presentSignalSemaphore
+    )
+    {
+        waitSemaphore.semaphore = VkSemaphore.Null;
+        waitSemaphore.value = 0;
+        signalSemaphore.semaphore = VkSemaphore.Null;
+        signalSemaphore.value = 0;
+        presentSignalSemaphore.semaphore = VkSemaphore.Null;
+        presentSignalSemaphore.value = 0;
+    }
+
+    /// <summary>
+    /// Ensures a queue-submit result is strictly <see cref="VkResult.Success"/>.
+    /// <para>
+    /// <c>CheckResult()</c> only throws on negative error codes, but a keyed-mutex acquire timeout
+    /// can return positive <see cref="VkResult.Timeout"/>. Throwing <see cref="VkException"/> for
+    /// every non-success result prevents recording an unexecuted command buffer as in-flight
+    /// (which would leave its fence and compositor keyed-mutex wait unsignaled) and lets failed
+    /// submissions recycle the command buffer and trigger output recovery.
+    /// </para>
+    /// </summary>
+    internal static void ThrowIfSubmitFailed(VkResult result)
+    {
+        if (result != VkResult.Success)
+        {
+            throw new VkException(result, $"Vulkan queue submit failed with {result}.");
+        }
+    }
+
+    /// <summary>
+    /// Returns a command buffer to the pool after a queue submit failed before it was enqueued,
+    /// rolling back any CPU-tracked image layout transitions recorded into it.
+    /// Without this the buffer stays neither free nor in flight, and subsequent frames emit
+    /// barriers against layouts that never executed on the GPU.
+    /// </summary>
+    private void RecycleFailedSubmit(CommandBuffer cmdBuf)
+    {
+        cmdBuf.RollbackImageLayouts();
+        try
+        {
+            if (!cmdBuf.IsEncoding && !cmdBuf.IsAvailable)
+            {
+                cmdBuf.Reset();
+                _freeStack.Push(cmdBuf.Handle.BufferIndex);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Failed to recycle command buffer {BufferIndex} after a failed queue submit.",
+                cmdBuf.Handle.BufferIndex
+            );
         }
     }
 

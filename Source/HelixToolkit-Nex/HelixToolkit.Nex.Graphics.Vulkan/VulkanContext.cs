@@ -53,7 +53,9 @@ public sealed class VulkanContextConfig()
 
     /// <summary>
     /// When true, enables VK_KHR_external_memory_win32 and VK_KHR_external_memory
-    /// device extensions during Vulkan device creation. Default false.
+    /// device extensions during Vulkan device creation. When the driver supports it,
+    /// VK_KHR_win32_keyed_mutex is enabled as well for D3D11 keyed-mutex synchronization.
+    /// Default false.
     /// </summary>
     public bool EnableExternalMemoryWin32 = false;
 
@@ -103,6 +105,7 @@ public sealed class VulkanContextConfig()
 internal sealed partial class VulkanContext
 {
     public const uint32_t KMaxYcbcrConversionData = 256; // maximum number of Ycbcr conversions that can be created in the context
+    internal const string Win32KeyedMutexExtension = "VK_KHR_win32_keyed_mutex";
     public const uint32_t KDescriptorSetInputAttachments = 1;
     private static readonly ILogger _logger = LogManager.Create<VulkanContext>();
     private static readonly ITracer _tracer = TracerFactory.GetTracer(nameof(VulkanContext));
@@ -192,6 +195,13 @@ internal sealed partial class VulkanContext
 
     public string DeviceName { get; private set; } = string.Empty;
 
+    /// <summary>
+    /// The 8-byte LUID reported by <c>VkPhysicalDeviceIDProperties</c> for the selected physical
+    /// device, or <c>null</c> when the driver does not expose a valid LUID. Used by the interop
+    /// layer to create its D3D11 device on the same adapter as Vulkan.
+    /// </summary>
+    public byte[]? PhysicalDeviceLuid { get; private set; }
+
     public ref readonly VkPhysicalDeviceProperties2 VkPhysicalDeviceProperties2 =>
         ref _vkPhysicalDeviceProperties2;
     public ref readonly VkPhysicalDeviceVulkan11Properties VkPhysicalDeviceVulkan11Properties =>
@@ -230,6 +240,14 @@ internal sealed partial class VulkanContext
 
     public DeviceQueues GraphicsQueue { get; } = new();
 
+    /// <summary>
+    /// Guards every call that uses the shared graphics <see cref="VkQueue"/> (<c>vkQueueSubmit2</c>
+    /// from the render and upload command instances, and <c>vkQueuePresentKHR</c>). Vulkan requires
+    /// external synchronization of a queue, and background import threads submit uploads while the
+    /// render thread presents. Held only around the queue call itself, never across a fence wait.
+    /// </summary>
+    internal object GraphicsQueueLock { get; } = new();
+
     public uint32_t CurrentMaxTextures { private set; get; } = 16;
     public uint32_t CurrentMaxSamplers { private set; get; } = 16;
 
@@ -256,6 +274,7 @@ internal sealed partial class VulkanContext
     public bool HasExtDeviceFault { private set; get; } = false;
     public bool HasDiagnosticCheckPoints { private set; get; } = false;
     public bool HasExtDebugUtils { private set; get; } = false;
+    public bool HasWin32KeyedMutex { private set; get; } = false;
 
     public bool HasKHRSwapchainMaintenance1 { private set; get; } = false;
 
@@ -1750,11 +1769,7 @@ internal sealed partial class VulkanContext
                         srcAlphaBlendFactor = VK.VK_BLEND_FACTOR_ONE,
                         dstAlphaBlendFactor = VK.VK_BLEND_FACTOR_ZERO,
                         alphaBlendOp = VK.VK_BLEND_OP_ADD,
-                        colorWriteMask =
-                            VK.VK_COLOR_COMPONENT_R_BIT
-                            | VK.VK_COLOR_COMPONENT_G_BIT
-                            | VK.VK_COLOR_COMPONENT_B_BIT
-                            | VK.VK_COLOR_COMPONENT_A_BIT,
+                        colorWriteMask = (VkColorComponentFlags)(uint)attachment.WriteMask,
                     };
                 }
                 else
@@ -1768,11 +1783,7 @@ internal sealed partial class VulkanContext
                         srcAlphaBlendFactor = attachment.SrcAlphaBlendFactor.ToVk(),
                         dstAlphaBlendFactor = attachment.DstAlphaBlendFactor.ToVk(),
                         alphaBlendOp = attachment.AlphaBlendOp.ToVk(),
-                        colorWriteMask =
-                            VK.VK_COLOR_COMPONENT_R_BIT
-                            | VK.VK_COLOR_COMPONENT_G_BIT
-                            | VK.VK_COLOR_COMPONENT_B_BIT
-                            | VK.VK_COLOR_COMPONENT_A_BIT,
+                        colorWriteMask = (VkColorComponentFlags)(uint)attachment.WriteMask,
                     };
                 }
             }

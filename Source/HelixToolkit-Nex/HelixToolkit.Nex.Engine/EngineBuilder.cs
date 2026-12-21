@@ -84,6 +84,7 @@ public sealed class EngineBuilder
     private bool _withBloom;
     private bool _withFPS;
     private bool _withEnvironment;
+    private bool _withSkyAtmosphere;
     private TransparentMode _transparentMode = TransparentMode.ForwardPlus;
     private ToneMappingMode _toneMappingMode = ToneMappingMode.ACESFilm;
     private bool _withBillboard;
@@ -345,6 +346,22 @@ public sealed class EngineBuilder
         return this;
     }
 
+    /// <summary>
+    /// Enables the dynamic sky atmosphere by registering a <see cref="SkyAtmosphereNode"/> into
+    /// the default pipeline. The node draws a raymarched sky behind the scene and is a no-op until
+    /// <see cref="SkyAtmosphereConfig.Enabled"/> is set on <see cref="RenderContext.SkyAtmosphere"/>.
+    /// While enabled it replaces the <see cref="EnvironmentMapNode"/> background; aerial
+    /// perspective and sun tinting in the PBR shaders follow the same config. A
+    /// <see cref="SkyAtmosphereIblNode"/> is registered as well, baking the sky into a cubemap
+    /// for PBR image-based lighting (see <see cref="SkyAtmosphereConfig.ImageBasedLighting"/>).
+    /// </summary>
+    /// <returns>This builder for method chaining.</returns>
+    public EngineBuilder WithSkyAtmosphere()
+    {
+        _withSkyAtmosphere = true;
+        return this;
+    }
+
     public EngineBuilder WithToneMappingMode(ToneMappingMode toneMappingMode)
     {
         _toneMappingMode = toneMappingMode;
@@ -439,6 +456,8 @@ public sealed class EngineBuilder
         engine.ResourceManager.LineMaterialManager.CreatePipelinesFromRegistry();
         _onResourceManagerReady?.Invoke(engine.ResourceManager);
         AddNode(new PrepareNode());
+        // Skins meshes on the GPU ahead of all geometry passes. No-op when nothing is skinned.
+        AddNode(new SkinningNode());
         AddNode(new DepthPassNode());
         AddNode(new FrustumCullNode());
         AddNode(new ForwardPlusLightCullingNode());
@@ -449,6 +468,13 @@ public sealed class EngineBuilder
             // Environment-map background. Draws after opaque/mask geometry and no-ops until a
             // cubemap is assigned to RenderContext.EnvironmentMap.
             AddNode(new EnvironmentMapNode());
+        }
+        if (_withSkyAtmosphere)
+        {
+            // Dynamic sky background and its image-based-lighting bake. Both no-op until
+            // RenderContext.SkyAtmosphere is enabled.
+            AddNode(new SkyAtmosphereIblNode());
+            AddNode(new SkyAtmosphereNode());
         }
         if (_withPointCloud)
         {

@@ -247,8 +247,16 @@ public sealed class WireframePostEffect : PostEffect
                 pc.InstancingBufferAddress = 0;
             }
 
-            pc.VertexBufferAddress = mesh.Geometry.VertexBuffer.GpuAddress;
-            pc.VertexPropsBufferAddress = mesh.Geometry.VertexPropsBuffer.GpuAddress;
+            if (mesh.DeformedVertexBuffer is { Valid: true } deformed)
+            {
+                pc.VertexBufferAddress = deformed.GpuAddress;
+                pc.VertexPropsBufferAddress = mesh.DeformedVertexPropsBuffer.GpuAddress;
+            }
+            else
+            {
+                pc.VertexBufferAddress = mesh.Geometry.VertexBuffer.GpuAddress;
+                pc.VertexPropsBufferAddress = mesh.Geometry.VertexPropsBuffer.GpuAddress;
+            }
 
             pc.Color = entry.Color;
             pc.NodeIndex = (uint)entry.NodeIndex;

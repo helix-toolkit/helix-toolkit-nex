@@ -1,3 +1,4 @@
+using HelixToolkit.Nex.Graphics;
 using HelixToolkit.Nex.Shaders.Frag;
 
 namespace HelixToolkit.Nex.glTF;
@@ -54,6 +55,24 @@ public sealed class ImporterConfig
     /// <c>EXT_mesh_gpu_instancing</c> extension. Defaults to <see langword="true"/>.
     /// </summary>
     public bool EnableMeshGpuInstancing { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets the winding order that defines front-facing triangles in the output geometry.
+    /// Defaults to <see cref="WindingMode.CCW"/>, which is the glTF convention, so no change is made.
+    /// </summary>
+    /// <remarks>
+    /// When set to <see cref="WindingMode.CW"/>, the indices of every triangle-list primitive are
+    /// reversed on import.
+    /// Triangle strips are left unchanged.
+    /// </remarks>
+    public WindingMode WindingOrder { get; set; } = WindingMode.CCW;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the importer converts glTF animations into
+    /// <see cref="Scene.AnimationClip"/>s exposed by <see cref="ImportResult.Animations"/>.
+    /// Defaults to <see langword="true"/>.
+    /// </summary>
+    public bool ImportAnimations { get; set; } = true;
 
     /// <summary>
     /// Gets a default configuration with standard settings.

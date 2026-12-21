@@ -1,4 +1,3 @@
-```markdown
 # HelixToolkit.Nex.Shaders
 
 The `HelixToolkit.Nex.Shaders` package is a comprehensive library for shader management and generation within the HelixToolkit-Nex 3D graphics engine. It provides tools and utilities for creating, compiling, and caching shaders, supporting advanced rendering techniques such as Forward Plus light culling, GPU-based frustum culling, and various post-processing effects.
@@ -31,7 +30,7 @@ This package is integral to the HelixToolkit-Nex engine, facilitating the creati
 | `BillboardDrawData`           | Struct for per-visible-billboard data written by the compute shader, now includes a `type` field for vertex type. |
 | `BillboardDrawIndirectArgs`   | Struct for indirect draw arguments for DrawIndirect.                        |
 | `BillboardExpandArgs`         | Struct for shared camera state for the billboard expansion compute shader, now includes additional padding for alignment. |
-| `BillboardInfo`               | Struct containing information for each billboard, now includes a `cullDistance` field for distance culling. |
+| `BillboardInfo`               | Struct containing information for each billboard, including `renderSpace` for size interpretation and `cullDistance` for distance culling. |
 | `BillboardExpandPC`           | Struct for push constants for the billboard expansion compute shader.       |
 | `BillboardRenderPC`           | Struct for push constants for the billboard render vertex/fragment shaders, now includes `billboardInfoAddress`. |
 | `GpuNodeInfo`                 | Struct containing transformation and state information for nodes, used in culling. |
@@ -39,7 +38,21 @@ This package is integral to the HelixToolkit-Nex engine, facilitating the creati
 | `WireframePushConstants`      | Struct for push constants specific to wireframe rendering, including color and buffer addresses. |
 | `SsaoPushConstants`           | Struct for push constants for the SSAO post-processing shader, newly added to support screen-space ambient occlusion. |
 | `EnvironmentMapPushConstants` | Struct for push constants for the environment map shader, newly added to support HDR environment cubemap rendering. |
-| `EnvironmentMapConstants`     | Struct containing parameters for environment map rendering, including cubemap index, intensity, blur, and rotation. |
+| `EnvironmentMapConstants`     | Struct containing parameters for environment map rendering, including cubemap index, intensity, blur, and rotation, plus a separate image-based-lighting source (`iblTexIndex`, `iblSamplerIndex`, `iblIntensity`, `iblRotationY`). |
+| `AtmosphereConstants`         | Struct containing sky atmosphere parameters (scattering coefficients, scale heights, sun, unit scale), nested in `FPConstants`. |
+| `SkyAtmospherePushConstants`  | Struct for push constants for the sky atmosphere background shader. |
+| `SkyAtmosphereBakePushConstants` | Struct for push constants for the sky atmosphere cube-face bake shader (`Frag/psSkyAtmosphereBake.glsl`). |
+| `GpuSkinning`                 | Generates the vertex deformation compute shaders (`Compute/SkinPalette.glsl`, `Compute/SkinVertices.glsl`: morph targets, then skinning). |
+| `GpuJointInfluence`           | Struct with four joint indices and blend weights per vertex.                |
+| `GpuMorphDelta` / `GpuMorphWeight` | Morph target displacement of a vertex (target-major), and an active (target, weight) pair. |
+| `SkinPalettePC` / `SkinVertexPC` | Push constants for the skinning palette and vertex deformation passes.   |
+| `GpuSkinning.FlagFlatNormals` / `GpuSkinning.FlagGeneratedTangents` | `SkinVertexPC.Flags` bits: flat normals with per-triangle consecutive vertices (face normals recomputed from the morphed triangles), and generated (not authored) tangents kept consistent with the morphed surface. |
+| `GpuSkinning.FlagGeneratedTangentsUv1` | `SkinVertexPC.Flags` bit (use with `GpuSkinning.FlagGeneratedTangents`): the generated tangents are derived from the second texture coordinate set (TEXCOORD_1). |
+| `BoneLine`                    | Struct describing a single bone for skeleton visualization in world space: `start`, `end`, and `color`. Generated from `Vert/vsBoneLine.glsl`. |
+| `BoneLinePushConstant`        | Struct for push constants for the bone visualization vertex shader, including `bonesAddress`, `fpConstAddress`, `style` (0 = line, 1 = arrow, 2 = octahedral), and `headSize`. Generated from `Vert/vsBoneLine.glsl`. |
+| `MorphLineMesh`               | Per-mesh data for the morph displacement visualization; each instance draws a line from a vertex's un-morphed position to its deformed position. Generated from `Vert/vsMorphLine.glsl`. |
+| `MorphLinePushConstant`       | Struct for push constants for the morph displacement visualization vertex shader, including `meshAddress` and `fpConstAddress`. Generated from `Vert/vsMorphLine.glsl`. |
+| `MeshDraw`                    | Mesh draw command; `skinnedVertexBufferAddress`/`skinnedVertexPropsBufferAddress` redirect vertex fetch to skinned output when non-zero. |
 
 ## Usage Examples
 
@@ -101,8 +114,8 @@ if (!cache.TryGet(cacheKey, out var entry))
 - **SMAA Enhancements**: The SMAA shader now includes support for color-based edge detection and diagonal pattern detection, improving anti-aliasing quality.
 - **SSAO Implementation**: A new SSAO (Screen-Space Ambient Occlusion) shader has been added, supporting multiple stages (occlusion, blur, composite) for enhanced ambient occlusion effects.
 - **Environment Mapping**: Added support for HDR environment cubemap rendering with rotation and mip-level selection, integrated with PBR shading for consistent reflections.
+- **Sky Atmosphere**: `HxHeaders/Atmosphere.glsl` provides a raymarched single-scattering atmosphere (Rayleigh, Mie, ozone; flat ground, km units) shared by `Frag/psSkyAtmosphere.glsl` (background) and the PBR template, which exposes `applyAtmosphere(vec4)` for aerial perspective and tints directional light 0 by the sunlight transmittance. `atmosphereSkyRadiance()` is shared by the background and `Frag/psSkyAtmosphereBake.glsl`, which bakes the sky into all six cube faces in one multiview draw (`gl_ViewIndex` selects the face) for image-based lighting. The PBR `environmentIBL()` samples `EnvironmentMapConstants.iblTexIndex` (environment cubemap or baked sky) with `iblIntensity` and `iblRotationY`.
 
 ## Compatibility
 
 - **Target Framework**: Updated to .NET 9.0 to leverage the latest language features and performance improvements.
-```

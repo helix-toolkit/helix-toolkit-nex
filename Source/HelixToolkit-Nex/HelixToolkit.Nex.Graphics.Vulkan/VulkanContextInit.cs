@@ -223,6 +223,25 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
             if (Config.EnableExternalMemoryWin32)
             {
                 _deviceExtensions.Add(VK.VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME);
+
+                // D3D11 keyed-mutex synchronization is submitted through
+                // VkWin32KeyedMutexAcquireReleaseInfoKHR; the structure is only valid when this
+                // extension is enabled. Enable it when the driver advertises it so WinUI and other
+                // NT-handle consumers can synchronize with the compositor.
+                if (_supportedExtensions.Contains(Win32KeyedMutexExtension))
+                {
+                    _deviceExtensions.Add(VK.VK_KHR_WIN32_KEYED_MUTEX_EXTENSION_NAME);
+                }
+            }
+
+            // The caller may also add the extension explicitly through Config.ExtensionsDevice.
+            foreach (var extension in _deviceExtensions)
+            {
+                if (extension.ToString() == Win32KeyedMutexExtension)
+                {
+                    HasWin32KeyedMutex = true;
+                    break;
+                }
             }
 
             // Conditionally enable external-memory-fd extensions for Linux (Avalonia/EGL) interop
@@ -287,6 +306,14 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
             _vkPhysicalDeviceVulkan12Properties = deviceProps1_2;
             _vkPhysicalDeviceVulkan13Properties = deviceProps1_3;
 
+            VkPhysicalDeviceIDProperties idProperties = new();
+            VkPhysicalDeviceProperties2 idProperties2 = new() { pNext = &idProperties };
+            VK.vkGetPhysicalDeviceProperties2(_vkPhysicalDevice, &idProperties2);
+            if (idProperties.deviceLUIDValid)
+            {
+                PhysicalDeviceLuid = new ReadOnlySpan<byte>(idProperties.deviceLUID, 8).ToArray();
+            }
+
             VerifyRequiredDeviceExtensions();
 
             using var deviceExtensionNames = new VkStringArray(_deviceExtensions);
@@ -344,18 +371,17 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
             }
 
             {
-                var graphicsQueueSubmitLock = new object();
                 _immediate = new VulkanImmediateCommands(
                     this,
                     DeviceQueues.GraphicsQueueFamilyIndex,
                     HasExtDeviceFault,
-                    graphicsQueueSubmitLock
+                    GraphicsQueueLock
                 );
                 _uploadImmediate = new VulkanImmediateCommands(
                     this,
                     DeviceQueues.GraphicsQueueFamilyIndex,
                     HasExtDeviceFault,
-                    graphicsQueueSubmitLock,
+                    GraphicsQueueLock,
                     VulkanImmediateCommands.KUploadCommandBuffers
                 );
             }

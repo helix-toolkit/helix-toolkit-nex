@@ -24,10 +24,6 @@
         <ProjectReference Include="..\..\..\HelixToolkit.Nex.Engine\HelixToolkit.Nex.Engine.csproj" />
         <ProjectReference Include="..\..\..\HelixToolkit.Nex.Graphics.Vulkan\HelixToolkit.Nex.Graphics.Vulkan.csproj" />
         <ProjectReference Include="..\..\SceneSamples\SceneSamples.csproj" />
-    </ItemGroup>
-
-    <!-- Windows path only: D3D11 shared NT-handle interop -->
-    <ItemGroup Condition="!$([MSBuild]::IsOSPlatform('Linux'))">
         <ProjectReference Include="..\..\..\HelixToolkit.Nex.Interop.DirectX\HelixToolkit.Nex.Interop.DirectX.csproj" />
     </ItemGroup>
 </Project>

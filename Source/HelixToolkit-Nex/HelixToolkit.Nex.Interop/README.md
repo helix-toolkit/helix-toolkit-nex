@@ -1,4 +1,3 @@
-```markdown
 # HelixToolkit.Nex.Interop
 
 ## Overview
@@ -57,6 +56,7 @@ The `VulkanExternalMemoryImporter` class provides functionality to import a shar
 #### Methods
 
 - `static ImportedVulkanTexture Import(IContext context, nint sharedHandle, VkExternalMemoryHandleTypeFlags handleType, VkFormat format, uint width, uint height)`: Imports a shared handle into Vulkan using `VK_KHR_external_memory_win32`. Creates a `VkImage` with `ExternalMemoryImageCreateInfo`, allocates memory with `ImportMemoryWin32HandleInfoKHR`, and wraps it as a `TextureHandle`.
+- `static bool IsHandleTypeSupported(IContext context, VkExternalMemoryHandleTypeFlags handleType, VkFormat format)`: Non-throwing capability probe that returns `true` if the Vulkan device can import the given handle type for the given format. Returns `false` if `context` is not a `VulkanContext` or the query does not succeed. Use it to choose between the KMT and NT interop paths.
 
 ## Usage Example
 
@@ -78,4 +78,3 @@ viewport.ViewportClient = new MyViewportClient();
 ```
 
 This example demonstrates how to implement the `IViewportClient` interface to provide custom per-frame updates and data to a `HelixViewport`.
-```

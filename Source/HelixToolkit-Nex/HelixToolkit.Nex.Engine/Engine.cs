@@ -557,6 +557,22 @@ public partial class Engine : Initializable
     }
 
     /// <summary>
+    /// Waits for the GPU work submitted during the current frame to complete without draining
+    /// older frames. Use this when the current frame's output must be consumed by another API
+    /// before the next submit, while preserving the other frames' in-flight work.
+    /// </summary>
+    public void WaitForLastSubmit()
+    {
+        var frameIndex = _frameIndex % GraphicsSettings.MaxFrameInFlight;
+        var handle = _submitHandles[frameIndex];
+        if (!handle.Empty)
+        {
+            Context.Wait(handle);
+            _submitHandles[frameIndex] = default;
+        }
+    }
+
+    /// <summary>
     /// Waits for all in-flight GPU work submitted by this engine to complete. This is primarily
     /// used for cleanup and ensuring that all GPU operations have finished before shutting down.
     /// </summary>

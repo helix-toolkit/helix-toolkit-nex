@@ -1,4 +1,3 @@
-```markdown
 # HelixToolkit.Nex.Graphics.Vulkan
 
 HelixToolkit.Nex.Graphics.Vulkan is a C# package that provides a robust and efficient interface for 3D graphics rendering using the Vulkan API. It is part of the HelixToolkit-Nex engine, designed to leverage Vulkan's capabilities for high-performance graphics applications.
@@ -26,6 +25,7 @@ Key features include:
 | `VulkanImmediateCommands`     | Handles immediate command buffer execution and synchronization.             |
 | `VulkanPipelineBuilder`       | Facilitates the creation of Vulkan graphics pipelines.                      |
 | `VulkanStagingDevice`         | Manages staging buffers for efficient data transfer to the GPU.             |
+| `VulkanContextInterop`        | Public helpers for interop layers; exposes the selected physical-device LUID. |
 | `BarrierPlanner`              | Provides GPU-free helpers for deciding what barriers to emit.               |
 | `Bindings` (enum)             | Defines descriptor set binding points for Vulkan pipelines.                 |
 | `DeviceQueues`                | Manages Vulkan device queues for graphics, compute, and transfer operations.|
@@ -41,13 +41,31 @@ var config = new VulkanContextConfig
     EnableVma = true,
     TerminateOnValidationError = false,
     PreferredPresentMode = VkPresentModeKHR.FifoRelaxed,
-    ForceIntegratedGPU = false,
+    ForceIntegratedGPU = false, // ignored when RequiredDeviceLuid is set
+    RequiredDeviceLuid = null,  // set to a DXGI/D3D9 adapter LUID for interop
     MaxStagingBufferSize = 128u * 1024u * 1024u,
     EnableExternalMemoryFd = true // Enable external memory FD for Linux interop
 };
 
 var context = VulkanBuilder.Create(config, windowHandle, displayHandle);
 ```
+
+### Selecting an adapter for external-memory interop
+
+When sharing textures with D3D11 (WPF, WinUI, or Avalonia on Windows), select the physical device whose LUID matches the DXGI adapter:
+
+```csharp
+byte[] adapterLuid = D3D9AdapterInfo.GetAdapterLuid();
+var config = new VulkanContextConfig
+{
+    EnableExternalMemoryWin32 = true,
+    RequiredDeviceLuid = adapterLuid,
+};
+```
+
+When `EnableExternalMemoryWin32` is true and the driver supports it, `VK_KHR_win32_keyed_mutex` is enabled as well for D3D11 keyed-mutex synchronization.
+
+`RequiredDeviceLuid` takes precedence over `ForceIntegratedGPU`. Use `VulkanContextInterop.GetPhysicalDeviceLuid(context)` to read the selected device's LUID when building the matching D3D11 device. When the required LUID is not found, context creation fails with an error listing the available device LUIDs.
 
 ### Recording Commands
 
@@ -61,6 +79,25 @@ commandBuffer.EndRendering();
 commandBuffer.EndEncoding();
 context.Submit(commandBuffer, presentTexture, syncInfo);
 ```
+
+`Submit` with a `KeyedMutexSyncType.D3D11SharedFence` sync type throws `NotSupportedException` when `VK_KHR_win32_keyed_mutex` is not enabled on the Vulkan device. Create the context with `EnableExternalMemoryWin32 = true` on a driver that supports this extension.
+
+### Checking Win32 Keyed-Mutex Support
+
+Use `VulkanContextInterop.HasWin32KeyedMutex` to check whether `VK_KHR_win32_keyed_mutex` is enabled on the context's Vulkan device before submitting a `D3D11SharedFence` sync:
+
+```csharp
+if (VulkanContextInterop.HasWin32KeyedMutex(context))
+{
+    context.Submit(commandBuffer, presentTexture, syncInfo);
+}
+else
+{
+    Console.WriteLine("VK_KHR_win32_keyed_mutex is not enabled on this device.");
+}
+```
+
+The check reflects the extension actually enabled on the device, including extensions forced through `VulkanContextConfig.ExtensionsDevice`, not only driver support.
 
 ### Creating a Texture
 
@@ -148,6 +185,22 @@ commandBuffer.Barrier(bufferHandle, PipelineStageFlags.FragmentShader, AccessFla
 commandBuffer.TransitionToShaderReadOnly(textureHandle, ShaderStage.Vertex);
 ```
 
+### Multiview Rendering into Array or Cube Layers
+
+Set `RenderPass.ViewMask` to broadcast each draw to the selected layers of a layered attachment
+(e.g. `0b111111` for all six faces of a cube); the shader reads the target layer from
+`gl_ViewIndex` (`#extension GL_EXT_multiview : require`). The attachment is bound as a 2D-array
+view over all of the image's layers, so leave `AttachmentDesc.Layer` at 0.
+
+```csharp
+pass.ViewMask = 0b11_1111;
+pass.Colors[0].Layer = 0;
+framebuffer.Colors[0].Texture = cubeTexture;
+commandBuffer.BeginRendering(pass, framebuffer, deps);
+commandBuffer.Draw(3); // drawn once per face
+commandBuffer.EndRendering();
+```
+
 ## Architecture Notes
 
 Dependencies:
@@ -159,4 +212,3 @@ Dependencies:
 ## Compatibility
 
 - Updated to target .NET 9.0 for improved performance and feature support.
-```

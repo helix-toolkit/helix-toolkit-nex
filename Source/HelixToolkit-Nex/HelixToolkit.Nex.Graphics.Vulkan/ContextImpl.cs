@@ -1372,6 +1372,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
                 return SubmitHandle.Null;
             }
 
+            vkCmdBuffer.RecordImageLayoutBeforeTransition(tex);
             tex.TransitionLayout(
                 vkCmdBuffer.CmdBuffer,
                 VK.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
@@ -1407,19 +1408,34 @@ internal sealed partial class VulkanContext : Initializable, IContext
             {
                 case KeyedMutexSyncType.D3D11SharedFence:
                 {
+                    if (!HasWin32KeyedMutex)
+                    {
+                        throw new NotSupportedException(
+                            "D3D11 shared-fence synchronization requires VK_KHR_win32_keyed_mutex, "
+                                + "which is not enabled on this Vulkan device."
+                        );
+                    }
+
+                    // VK_KHR_win32_keyed_mutex specifies VkWin32KeyedMutexAcquireReleaseInfoKHR
+                    // only for the VkSubmitInfo (vkQueueSubmit) pNext chain, not VkSubmitInfo2.
+                    // Always use SubmitV1 so all drivers honor the keyed-mutex acquire/release.
+                    ulong acquireKey = syncInfo.AcquireKey;
+                    ulong releaseKey = syncInfo.ReleaseKey;
                     VkDeviceMemory acquireSyncMem = new(syncInfo.AcquireSyncHandle);
                     VkDeviceMemory releaseSyncMem = new(syncInfo.ReleaseSyncHandle);
+                    // pAcquireTimeouts is uint32_t milliseconds in the Vulkan specification.
+                    uint acquireTimeoutMs = syncInfo.Timeout;
                     var info = new VkWin32KeyedMutexAcquireReleaseInfoKHR()
                     {
                         acquireCount = 1,
-                        pAcquireKeys = &syncInfo.AcquireKey,
+                        pAcquireKeys = &acquireKey,
                         pAcquireSyncs = &acquireSyncMem,
-                        pAcquireTimeouts = &syncInfo.Timeout,
+                        pAcquireTimeouts = &acquireTimeoutMs,
                         releaseCount = 1,
-                        pReleaseKeys = &syncInfo.ReleaseKey,
+                        pReleaseKeys = &releaseKey,
                         pReleaseSyncs = &releaseSyncMem,
                     };
-                    vkCmdBuffer.LastSubmitHandle = Immediate!.Submit(vkCmdBuffer, &info);
+                    vkCmdBuffer.LastSubmitHandle = Immediate!.SubmitV1(vkCmdBuffer, &info);
                     break;
                 }
                 case KeyedMutexSyncType.ExternalSemaphore:

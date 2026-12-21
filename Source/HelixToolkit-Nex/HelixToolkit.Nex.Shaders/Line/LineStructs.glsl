@@ -14,11 +14,16 @@ struct LineDraw {
     uint cullable; // Whether this mesh is cullable, used for frustum culling.
     uint nodeInfoIndex;
     uint entityId; // The entity id this mesh belongs to, used for GPU picking.
-    float lineWidth; // Screen-space line width in pixels; clamped to [1,64] by the vertex shader.
+    float lineWidth; // Line width: screen-space pixels or world-space diameter, per renderSpace; resolved pixel width is clamped to [1,64] by the vertex shader.
 
     uint drawType; // Draw type
     uint textureId;
     uint samplerId;
+    uint renderSpace; // 0 = Screen (fixed pixel width), 1 = World (world-space diameter, distance-scaled)
+
+    uint lineCap;     // Cap style of unconnected segment ends: 0 = Butt, 1 = Square, 2 = Round.
+    uint lineJoin;    // Join style between connected segments: 0 = None (independent quads), 1 = Miter, 2 = Bevel, 3 = Round.
+    float miterLimit; // Maximum miter length / line width ratio; sharper miter joins fall back to bevel.
     uint _padding0;
 };
 

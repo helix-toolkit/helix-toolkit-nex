@@ -58,6 +58,13 @@ internal sealed class CompositionSurfacePresenter : Control
     public bool GpuInteropAvailable => _interop is not null;
 
     /// <summary>
+    /// Whether the compositor can import a Windows D3D11 shared NT-handle texture and synchronize it
+    /// with a keyed mutex. False on non-Windows render sessions and when the compositor backend does
+    /// not expose the required capabilities.
+    /// </summary>
+    internal bool SupportsWindowsKeyedMutex { get; private set; }
+
+    /// <summary>
     /// Begins the composition handshake once the control is attached to the visual tree and the
     /// compositor is available.
     /// </summary>
@@ -73,6 +80,10 @@ internal sealed class CompositionSurfacePresenter : Control
     /// </summary>
     private async Task InitializeCompositionAsync()
     {
+        // Fail closed: a re-attach must not inherit the capability advertised by a previous
+        // composition session.
+        SupportsWindowsKeyedMutex = false;
+
         Compositor? compositor = ElementComposition.GetElementVisual(this)?.Compositor;
         if (compositor is null)
         {
@@ -94,8 +105,27 @@ internal sealed class CompositionSurfacePresenter : Control
         ElementComposition.SetElementChildVisual(this, _visual);
 
         // May return null when the current Avalonia render session has no GPU interop backend.
-        _interop = await compositor.TryGetCompositionGpuInterop();
-        if (_interop is null)
+        ICompositionGpuInterop? interop = await compositor.TryGetCompositionGpuInterop();
+        ApplyGpuInterop(interop, OperatingSystem.IsWindows());
+    }
+
+    /// <summary>
+    /// Validates and records the acquired GPU interop handle for the current platform.
+    /// <para>
+    /// On Windows, both the Vulkan keyed-mutex path and the D3D11 UI-thread handoff require
+    /// compositor support for <c>D3D11TextureNtHandle</c> with
+    /// <see cref="CompositionGpuImportedImageSynchronizationCapabilities.KeyedMutex"/>. When those
+    /// capabilities are absent or cannot be queried, GPU interop is marked unavailable for this
+    /// session so presentation is skipped instead of failing repeatedly and triggering output
+    /// recreation.
+    /// </para>
+    /// </summary>
+    internal void ApplyGpuInterop(ICompositionGpuInterop? interop, bool isWindows)
+    {
+        SupportsWindowsKeyedMutex = false;
+        _interop = null;
+
+        if (interop is null)
         {
             // GPU interop is unavailable in this render session. Log the condition and continue;
             // PresentAsync will skip frame presentation without throwing or terminating the app.
@@ -103,7 +133,96 @@ internal sealed class CompositionSurfacePresenter : Control
                 "Composition GPU interop is unavailable in the current Avalonia render session; "
                     + "engine frame presentation will be skipped."
             );
+            return;
         }
+
+        if (isWindows)
+        {
+            bool supportsKeyedMutex;
+            try
+            {
+                supportsKeyedMutex = SupportsKeyedMutex(interop);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Failed to query Avalonia compositor D3D11 NT-handle keyed-mutex capabilities; "
+                        + "engine frame presentation will be skipped."
+                );
+                return;
+            }
+
+            if (!supportsKeyedMutex)
+            {
+                _logger.LogWarning(
+                    "Avalonia compositor does not support D3D11 NT-handle keyed-mutex interop; "
+                        + "engine frame presentation will be skipped."
+                );
+                return;
+            }
+
+            SupportsWindowsKeyedMutex = true;
+            _logger.LogInformation(
+                "Avalonia compositor D3D11 NT-handle keyed-mutex support: {Supported}.",
+                SupportsWindowsKeyedMutex
+            );
+        }
+
+        _interop = interop;
+    }
+
+    private static bool SupportsKeyedMutex(ICompositionGpuInterop interop)
+    {
+        string handleType = WindowsSharedTextureBridge.D3D11TextureNtHandleType;
+        bool supportsHandleType = false;
+        foreach (string supportedType in interop.SupportedImageHandleTypes)
+        {
+            if (string.Equals(supportedType, handleType, StringComparison.Ordinal))
+            {
+                supportsHandleType = true;
+                break;
+            }
+        }
+
+        if (!supportsHandleType)
+        {
+            return false;
+        }
+
+        CompositionGpuImportedImageSynchronizationCapabilities capabilities =
+            interop.GetSynchronizationCapabilities(handleType);
+        return (capabilities & CompositionGpuImportedImageSynchronizationCapabilities.KeyedMutex) != 0;
+    }
+
+    /// <summary>
+    /// Ensures composition initialization has completed and GPU interop is available. Safe to call
+    /// repeatedly; a failed initialization is logged and reported as unavailable.
+    /// </summary>
+    /// <returns><see langword="true"/> when a frame can be presented; otherwise <see langword="false"/>.</returns>
+    public async Task<bool> EnsureReadyAsync()
+    {
+        Task? initializeTask = _initializeTask;
+        if (initializeTask is not null)
+        {
+            try
+            {
+                await initializeTask;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Composition initialization failed; presentation is unavailable.");
+            }
+            finally
+            {
+                if (ReferenceEquals(_initializeTask, initializeTask))
+                {
+                    _initializeTask = null;
+                }
+            }
+        }
+
+        return _interop is not null && _surface is not null;
     }
 
     /// <summary>
@@ -114,35 +233,26 @@ internal sealed class CompositionSurfacePresenter : Control
     /// </summary>
     /// <param name="image">The platform-neutral description of the shared engine output image.</param>
     /// <param name="sync">The synchronization step used to update the surface (keyed mutex on Windows, semaphore on Linux).</param>
-    public async Task PresentAsync(SharedImageDescription image, ISurfaceUpdateSync sync)
+    /// <returns><see langword="true"/> when the frame was presented; otherwise <see langword="false"/>.</returns>
+    public async Task<bool> PresentAsync(SharedImageDescription image, ISurfaceUpdateSync sync)
     {
         ArgumentNullException.ThrowIfNull(image);
         ArgumentNullException.ThrowIfNull(sync);
 
-        if (_initializeTask is not null)
+        if (!await EnsureReadyAsync())
         {
-            try
-            {
-                await _initializeTask;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Composition initialization failed; skipping presentation.");
-                _initializeTask = null;
-                return;
-            }
-            _initializeTask = null;
-        }
-
-        if (_interop is null || _surface is null)
-        {
-            // GPU interop unavailable in this render session; skip presentation.
-            return;
+            return false;
         }
 
         if (image.Width == 0 || image.Height == 0)
         {
-            return;
+            return false;
+        }
+
+        CompositionDrawingSurface? surface = _surface;
+        if (surface is null)
+        {
+            return false;
         }
 
         // Reuse the previously imported image while the shared texture is unchanged; only re-import on
@@ -154,7 +264,11 @@ internal sealed class CompositionSurfacePresenter : Control
 
         // Update the surface with the freshly written frame; the sync abstraction performs the
         // platform wait/signal (keyed-mutex acquire/release on Windows, semaphore wait/signal on Linux).
-        await sync.UpdateAsync(_surface, imported);
+        // Adapter mismatches are diagnosed when the image is imported; update failures can also be
+        // timeouts, cancellation, or device loss, so do not relabel every exception as a LUID issue.
+        await sync.UpdateAsync(surface, imported);
+
+        return true;
     }
 
     /// <summary>
@@ -236,7 +350,19 @@ internal sealed class CompositionSurfacePresenter : Control
         }
 
         var platformHandle = new PlatformHandle(key, image.ExternalHandleType);
-        return _interop!.ImportImage(platformHandle, properties);
+        try
+        {
+            return _interop!.ImportImage(platformHandle, properties);
+        }
+        catch (Exception ex) when (OperatingSystem.IsWindows())
+        {
+            throw new InvalidOperationException(
+                "Importing the D3D11 shared texture into the Avalonia compositor failed. The "
+                    + "compositor and the engine must use the same GPU adapter. Create the Vulkan "
+                    + "context with RequiredDeviceLuid = D3D9AdapterInfo.GetAdapterLuid().",
+                ex
+            );
+        }
     }
 
     /// <summary>Disposes and clears every cached imported image.</summary>
@@ -293,6 +419,7 @@ internal sealed class CompositionSurfacePresenter : Control
 
         _surface = null;
         _interop = null;
+        SupportsWindowsKeyedMutex = false;
     }
 
     /// <summary>Disposes an imported composition image, logging and swallowing any failure.</summary>

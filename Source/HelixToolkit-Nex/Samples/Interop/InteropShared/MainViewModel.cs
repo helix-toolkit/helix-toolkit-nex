@@ -93,8 +93,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public MainViewModel(EngineInteropTarget target)
     {
-        // 1. D3D11 device to get the adapter LUID
-        using var d3d11 = new D3D11DeviceManager();
+        // 1. D3D11 device to get the adapter LUID. WPF's D3DImage path uses the D3D9Ex
+        //    adapter, so the D3D11 device and the Vulkan context must use the same LUID.
+        using var d3d11 =
+            target == EngineInteropTarget.WPF
+                ? new D3D11DeviceManager(D3D9AdapterInfo.GetAdapterLuid())
+                : new D3D11DeviceManager();
 
         // 2. Headless VulkanContext with external memory
         _vulkanContext = VulkanBuilder.CreateHeadless(

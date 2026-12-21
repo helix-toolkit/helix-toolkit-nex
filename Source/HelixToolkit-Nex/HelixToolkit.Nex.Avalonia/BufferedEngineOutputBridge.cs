@@ -1,4 +1,6 @@
+using System.Runtime.ExceptionServices;
 using HelixToolkit.Nex.Graphics;
+using HelixToolkit.Nex.Interop.DirectX;
 
 namespace HelixToolkit.Nex.Avalonia;
 
@@ -25,12 +27,19 @@ namespace HelixToolkit.Nex.Avalonia;
 internal sealed class BufferedEngineOutputBridge : IEngineOutputBridge
 {
     private readonly IEngineOutputBridge[] _buffers;
+    private readonly D3D11DeviceManager? _ownedD3d11Manager;
     private int _writeIndex;
     private bool _disposed;
 
     /// <summary>Creates a buffered bridge over the supplied per-buffer bridges (at least one).</summary>
     /// <param name="buffers">The independent single-buffer bridges to rotate over.</param>
-    public BufferedEngineOutputBridge(IEngineOutputBridge[] buffers)
+    /// <param name="ownedD3d11Manager">
+    /// Optional D3D11 device shared by the buffers and disposed with this bridge.
+    /// </param>
+    public BufferedEngineOutputBridge(
+        IEngineOutputBridge[] buffers,
+        D3D11DeviceManager? ownedD3d11Manager = null
+    )
     {
         ArgumentNullException.ThrowIfNull(buffers);
         if (buffers.Length == 0)
@@ -38,6 +47,7 @@ internal sealed class BufferedEngineOutputBridge : IEngineOutputBridge
             throw new ArgumentException("At least one buffer is required.", nameof(buffers));
         }
         _buffers = buffers;
+        _ownedD3d11Manager = ownedD3d11Manager;
     }
 
     /// <summary>The number of rotating output buffers.</summary>
@@ -50,6 +60,9 @@ internal sealed class BufferedEngineOutputBridge : IEngineOutputBridge
     public KeyedMutexSyncInfo EngineSyncInfo => _buffers[_writeIndex].EngineSyncInfo;
 
     /// <inheritdoc />
+    public bool RequiresUiThreadHandoff => _buffers[_writeIndex].RequiresUiThreadHandoff;
+
+    /// <inheritdoc />
     public SharedImageDescription CreateImportDescription() =>
         _buffers[_writeIndex].CreateImportDescription();
 
@@ -58,6 +71,15 @@ internal sealed class BufferedEngineOutputBridge : IEngineOutputBridge
 
     /// <inheritdoc />
     public void AdvanceFrame() => _writeIndex = (_writeIndex + 1) % _buffers.Length;
+
+    /// <inheritdoc />
+    public EngineAcquireResult AcquireForEngine() => _buffers[_writeIndex].AcquireForEngine();
+
+    /// <inheritdoc />
+    public bool ReleaseForCompositor() => _buffers[_writeIndex].ReleaseForCompositor();
+
+    /// <inheritdoc />
+    public void AbortFrame() => _buffers[_writeIndex].AbortFrame();
 
     /// <inheritdoc />
     public void Resize(uint width, uint height)
@@ -80,9 +102,33 @@ internal sealed class BufferedEngineOutputBridge : IEngineOutputBridge
         }
         _disposed = true;
 
+        // Dispose every buffer even if one fails: a lost device or a broken shared handle must not
+        // prevent the remaining buffers and the shared D3D11 device from being released.
+        Exception? disposeError = null;
         foreach (IEngineOutputBridge buffer in _buffers)
         {
-            buffer.Dispose();
+            try
+            {
+                buffer.Dispose();
+            }
+            catch (Exception ex)
+            {
+                disposeError ??= ex;
+            }
+        }
+
+        try
+        {
+            _ownedD3d11Manager?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            disposeError ??= ex;
+        }
+
+        if (disposeError is not null)
+        {
+            ExceptionDispatchInfo.Capture(disposeError).Throw();
         }
     }
 }

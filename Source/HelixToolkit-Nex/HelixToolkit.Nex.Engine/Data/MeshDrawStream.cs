@@ -67,7 +67,7 @@ internal sealed class MeshDrawStream : DrawStreamBase<MeshDraw, MeshDrawInfo>
                 ? meshComp.Instancing.Buffer.GpuAddress(Context)
                 : 0,
             InstancingIndexBufferAddress =
-                meshComp.Cullable && meshComp.Instancing is not null
+                meshComp.IsCullable && meshComp.Instancing is not null
                     ? meshComp.Instancing.CulledIndicesBuffer.GpuAddress(Context)
                     : 0,
             FirstIndex = meshComp.Geometry!.IndexOffset,
@@ -75,8 +75,10 @@ internal sealed class MeshDrawStream : DrawStreamBase<MeshDraw, MeshDrawInfo>
             InstanceCount = meshComp.Instancing is not null
                 ? (uint)meshComp.Instancing.Transforms.Count
                 : 1u,
-            Cullable = meshComp.Cullable ? 1u : 0u,
+            Cullable = meshComp.IsCullable ? 1u : 0u,
             DrawType = (uint)meshComp.Variants,
+            SkinnedVertexBufferAddress = meshComp.DeformedVertexBuffer.GpuAddress,
+            SkinnedVertexPropsBufferAddress = meshComp.DeformedVertexPropsBuffer.GpuAddress,
         };
     }
 

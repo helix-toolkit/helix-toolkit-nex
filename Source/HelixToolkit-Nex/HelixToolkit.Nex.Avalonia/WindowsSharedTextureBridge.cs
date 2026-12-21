@@ -1,7 +1,9 @@
 using HelixToolkit.Nex.Graphics;
+using HelixToolkit.Nex.Graphics.Vulkan;
 using HelixToolkit.Nex.Interop;
 using HelixToolkit.Nex.Interop.DirectX;
 using Microsoft.Extensions.Logging;
+using Vortice.DXGI;
 using Vortice.Vulkan;
 using Format = HelixToolkit.Nex.Graphics.Format;
 
@@ -21,11 +23,8 @@ namespace HelixToolkit.Nex.Avalonia;
 /// D3D11 interop resolves at runtime on Windows alone, so callers must guard construction behind
 /// <see cref="OperatingSystem.IsWindows"/> (see <c>HelixViewport.Render.cs</c>).
 /// <para>
-/// Task 7.1 owns the D3D11 texture creation, the Vulkan import, <see cref="EngineTarget"/>, and
-/// <see cref="Resize"/>. The keyed-mutex synchronization wiring together with
-/// <see cref="CreateImportDescription"/> / <see cref="CreateSurfaceSync"/> are completed by task 7.2;
-/// the fields those members depend on (<see cref="_sharedTexture"/>, <see cref="_importedTexture"/>,
-/// <see cref="_engineSyncInfo"/>) are established here so that wiring can plug in cleanly.
+/// The D3D11 device is supplied by the control so all output buffers share one device, created on
+/// the engine's Vulkan adapter. This type does not own or dispose that device.
 /// </para>
 /// </remarks>
 internal sealed class WindowsSharedTextureBridge : IEngineOutputBridge
@@ -37,7 +36,7 @@ internal sealed class WindowsSharedTextureBridge : IEngineOutputBridge
     /// Matches <c>KnownPlatformGraphicsExternalImageHandleTypes.D3D11TextureNtHandle</c>; used as a
     /// literal to avoid depending on the (internal) Avalonia constant type.
     /// </summary>
-    private const string D3D11TextureNtHandleType = "D3D11TextureNtHandle";
+    internal const string D3D11TextureNtHandleType = "D3D11TextureNtHandle";
 
     // Keyed-mutex key convention (mirrors the WinUI host): the Vulkan write acquires 0 and releases
     // 1; the compositor read acquires 1 and releases 0 so the next Vulkan write can acquire again.
@@ -46,14 +45,28 @@ internal sealed class WindowsSharedTextureBridge : IEngineOutputBridge
     private const uint CompositionAcquireKey = 1;
     private const uint CompositionReleaseKey = 0;
 
-    /// <summary>Keyed-mutex acquire timeout (ms) used for the engine write.</summary>
-    private const uint KeyedMutexTimeoutMs = 1000;
+    /// <summary>Keyed-mutex acquire timeout (ms) used for the fallback UI-thread engine write.</summary>
+    // Acquisition runs on the UI thread. A zero timeout makes this a try-acquire: if the
+    // compositor still owns the buffer, skip the frame instead of blocking input and layout.
+    private const uint KeyedMutexTimeoutMs = 0;
+
+    /// <summary>Keyed-mutex acquire timeout (ms) passed to Vulkan for the engine-sync path.</summary>
+    // Must be non-zero: some NVIDIA drivers block indefinitely (or return VK_TIMEOUT immediately)
+    // when the timeout is zero, and Vulkan does not define the timeout result for queue submits.
+    // See KhronosGroup/Vulkan-Docs#1554.
+    private const uint EngineSyncTimeoutMs = 1000;
 
     /// <summary>The engine Vulkan context the shared texture is imported into.</summary>
     private readonly IContext _context;
 
-    /// <summary>Owns the D3D11 device used to create the shared render-target texture.</summary>
-    private D3D11DeviceManager? _d3d11Manager;
+    /// <summary>The shared D3D11 device used to create the render-target texture.</summary>
+    private readonly D3D11DeviceManager _d3d11Manager;
+
+    /// <summary>
+    /// Whether the GPU queue performs the keyed-mutex acquire/release through
+    /// <c>VkWin32KeyedMutexAcquireReleaseInfoKHR</c> instead of the CPU handoff.
+    /// </summary>
+    private readonly bool _useEngineSync;
 
     /// <summary>The shared D3D11 render-target texture (NT handle + keyed mutex).</summary>
     private SharedTextureResult? _sharedTexture;
@@ -62,10 +75,11 @@ internal sealed class WindowsSharedTextureBridge : IEngineOutputBridge
     private ImportedVulkanTexture? _importedTexture;
 
     /// <summary>
-    /// Synchronization info passed to <c>Engine.Submit</c> for the engine write. Populated by the
-    /// keyed-mutex wiring (task 7.2); left <c>default</c> until then.
+    /// The D3D11 keyed mutex of the shared texture, used by the fallback UI-thread handoff. When
+    /// <see cref="_useEngineSync"/> is enabled, Vulkan acquires key 0 and releases key 1 on the GPU
+    /// queue instead, so this object is left unused by the engine path.
     /// </summary>
-    private KeyedMutexSyncInfo _engineSyncInfo;
+    private IDXGIKeyedMutex? _keyedMutex;
 
     private uint _width;
     private uint _height;
@@ -77,22 +91,95 @@ internal sealed class WindowsSharedTextureBridge : IEngineOutputBridge
     /// <param name="context">The engine's Vulkan context (must have external-memory-win32 enabled).</param>
     /// <param name="width">Initial output width in pixels; must be greater than zero.</param>
     /// <param name="height">Initial output height in pixels; must be greater than zero.</param>
-    public WindowsSharedTextureBridge(IContext context, uint width, uint height)
+    /// <param name="d3d11Manager">
+    /// The D3D11 device shared by all output buffers. It must be created on the engine's Vulkan
+    /// adapter so the shared NT texture can be imported by the compositor.
+    /// </param>
+    /// <param name="useEngineSync">
+    /// Whether the Vulkan queue should acquire/release the keyed mutex. The caller must verify that
+    /// <c>VK_KHR_win32_keyed_mutex</c> is enabled; otherwise the bridge uses the D3D11 handoff.
+    /// </param>
+    public WindowsSharedTextureBridge(
+        IContext context,
+        uint width,
+        uint height,
+        D3D11DeviceManager d3d11Manager,
+        bool useEngineSync = false
+    )
     {
         ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(d3d11Manager);
+
+        byte[]? engineLuid = VulkanContextInterop.GetPhysicalDeviceLuid(context);
+        if (engineLuid is null)
+        {
+            throw new InvalidOperationException(
+                "The Vulkan context does not expose a valid physical-device LUID. The D3D11 "
+                    + "shared texture cannot be matched to the compositor adapter."
+            );
+        }
+
+        if (!LuidUtils.Matches(engineLuid, d3d11Manager.AdapterLuid))
+        {
+            throw new ArgumentException(
+                $"The D3D11 adapter LUID '{Convert.ToHexString(d3d11Manager.AdapterLuid)}' does not "
+                    + $"match the Vulkan device LUID '{Convert.ToHexString(engineLuid)}'. "
+                    + "Create the D3D11 device on the engine's Vulkan adapter.",
+                nameof(d3d11Manager)
+            );
+        }
+
         _context = context;
+        _d3d11Manager = d3d11Manager;
+        _useEngineSync = useEngineSync;
 
-        // The D3D11 device is created once and reused across resizes.
-        _d3d11Manager = new D3D11DeviceManager();
-
-        CreateResources(width, height);
+        try
+        {
+            CreateResources(width, height);
+        }
+        catch
+        {
+            ReleaseResources();
+            throw;
+        }
     }
 
     /// <inheritdoc />
     public TextureHandle EngineTarget => _importedTexture?.Handle ?? TextureHandle.Null;
 
     /// <inheritdoc />
-    public KeyedMutexSyncInfo EngineSyncInfo => _engineSyncInfo;
+    public bool RequiresUiThreadHandoff => !_useEngineSync;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// When the control's <c>UseVulkanKeyedMutex</c> option is enabled and the device has
+    /// <c>VK_KHR_win32_keyed_mutex</c>, this returns a <see cref="KeyedMutexSyncType.D3D11SharedFence"/>
+    /// structure so the Vulkan queue acquires key 0 and releases key 1 after the engine writes
+    /// complete. Otherwise the Windows path synchronizes with the D3D11 keyed mutex directly around
+    /// the engine submit (see <see cref="AcquireForEngine"/> / <see cref="ReleaseForCompositor"/>),
+    /// because the extension may be unavailable.
+    /// </remarks>
+    public KeyedMutexSyncInfo EngineSyncInfo
+    {
+        get
+        {
+            if (!_useEngineSync || _importedTexture is null)
+            {
+                return default;
+            }
+
+            ulong memory = _importedTexture.Memory.Handle;
+            return new KeyedMutexSyncInfo
+            {
+                SyncType = KeyedMutexSyncType.D3D11SharedFence,
+                AcquireKey = VulkanAcquireKey,
+                AcquireSyncHandle = memory,
+                ReleaseKey = VulkanReleaseKey,
+                ReleaseSyncHandle = memory,
+                Timeout = EngineSyncTimeoutMs,
+            };
+        }
+    }
 
     /// <inheritdoc />
     /// <remarks>
@@ -129,6 +216,87 @@ internal sealed class WindowsSharedTextureBridge : IEngineOutputBridge
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         return new KeyedMutexSurfaceUpdateSync(CompositionAcquireKey, CompositionReleaseKey);
+    }
+
+    /// <inheritdoc />
+    public EngineAcquireResult AcquireForEngine()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (_useEngineSync || _keyedMutex is null)
+        {
+            return EngineAcquireResult.Acquired;
+        }
+
+        int result = KeyedMutexInterop.AcquireSync(
+            _keyedMutex,
+            VulkanAcquireKey,
+            (int)KeyedMutexTimeoutMs
+        );
+        if (result == 0)
+        {
+            return EngineAcquireResult.Acquired;
+        }
+
+        if (result == KeyedMutexInterop.WaitTimeoutHResult)
+        {
+            _logger.LogDebug(
+                "The shared output buffer is still owned by the compositor; skipping the frame."
+            );
+            return EngineAcquireResult.Timeout;
+        }
+
+        if (result == KeyedMutexInterop.WaitAbandonedHResult)
+        {
+            _logger.LogError("The shared output keyed mutex was abandoned; recreating the output resources.");
+            return EngineAcquireResult.Abandoned;
+        }
+
+        KeyedMutexInterop.ThrowIfNotOk(result);
+        return EngineAcquireResult.Acquired;
+    }
+
+    /// <inheritdoc />
+    public bool ReleaseForCompositor()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (_useEngineSync || _keyedMutex is null)
+        {
+            return true;
+        }
+
+        int result = KeyedMutexInterop.ReleaseSync(_keyedMutex, VulkanReleaseKey);
+        if (result == 0)
+        {
+            return true;
+        }
+
+        _logger.LogError(
+            "Failed to release the shared output keyed mutex to the compositor: HRESULT 0x{Result:X8}.",
+            result
+        );
+        return false;
+    }
+
+    /// <inheritdoc />
+    public void AbortFrame()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (_useEngineSync || _keyedMutex is null)
+        {
+            return;
+        }
+
+        int result = KeyedMutexInterop.ReleaseSync(_keyedMutex, VulkanAcquireKey);
+        if (result != 0)
+        {
+            _logger.LogError(
+                "Failed to release the abandoned shared output frame: HRESULT 0x{Result:X8}.",
+                result
+            );
+        }
     }
 
     /// <inheritdoc />
@@ -175,8 +343,14 @@ internal sealed class WindowsSharedTextureBridge : IEngineOutputBridge
             height
         );
 
-        // 1. Shared D3D11 render target (NT handle + keyed mutex), same as the WinUI host.
-        _sharedTexture = SharedTextureFactory.CreateForWinUI(_d3d11Manager!, width, height);
+        // 1. Shared D3D11 render target (NT handle + keyed mutex), same as the WinUI host. The
+        //    keyed-mutex object is only needed by the fallback UI-thread handoff; in engine-sync
+        //    mode Vulkan owns the keys and the compositor uses its own imported keyed mutex.
+        _sharedTexture = SharedTextureFactory.CreateForWinUI(_d3d11Manager, width, height);
+        if (!_useEngineSync)
+        {
+            _keyedMutex = _sharedTexture.Texture.QueryInterface<IDXGIKeyedMutex>();
+        }
 
         // 2. Import the shared handle into Vulkan as R8G8B8A8Unorm; the returned handle is the
         //    engine render target.
@@ -189,19 +363,10 @@ internal sealed class WindowsSharedTextureBridge : IEngineOutputBridge
             height
         );
 
-        // 3. Keyed-mutex sync for the engine write, matching the WinUI host: Vulkan acquires 0 and
-        //    releases 1, handing the shared texture off to the compositor read. The shared-fence KMT
-        //    handle is the imported memory handle.
-        _engineSyncInfo = new KeyedMutexSyncInfo
-        {
-            SyncType = KeyedMutexSyncType.D3D11SharedFence,
-            AcquireKey = VulkanAcquireKey,
-            ReleaseKey = VulkanReleaseKey,
-            AcquireSyncHandle = _importedTexture.Memory.Handle,
-            ReleaseSyncHandle = _importedTexture.Memory.Handle,
-            Timeout = KeyedMutexTimeoutMs,
-        };
-
+        // 3. In the fallback path the D3D11 keyed mutex is acquired before the engine submit and
+        //    released after Engine.WaitForLastSubmit(). In engine-sync mode Vulkan performs the
+        //    acquire/release on the GPU queue. The compositor acquires key 1 and releases key 0
+        //    (see CreateSurfaceSync).
         _width = width;
         _height = height;
     }
@@ -212,9 +377,9 @@ internal sealed class WindowsSharedTextureBridge : IEngineOutputBridge
         // Wait for the GPU to finish reading/writing before tearing down shared resources.
         _context.Wait(default);
 
+        Disposer.DisposeAndRemove(ref _keyedMutex);
         Disposer.DisposeAndRemove(ref _importedTexture);
         Disposer.DisposeAndRemove(ref _sharedTexture);
-        _engineSyncInfo = default;
         _width = 0;
         _height = 0;
     }
@@ -229,8 +394,6 @@ internal sealed class WindowsSharedTextureBridge : IEngineOutputBridge
         _disposed = true;
 
         ReleaseResources();
-        Disposer.DisposeAndRemove(ref _d3d11Manager);
-
         GC.SuppressFinalize(this);
     }
 }

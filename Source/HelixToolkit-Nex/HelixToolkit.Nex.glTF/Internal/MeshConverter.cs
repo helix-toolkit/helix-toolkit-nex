@@ -146,6 +146,18 @@ internal sealed class MeshConverter
             }
         }
 
+        // Read second texture coordinate set (optional)
+        if (primitive.Attributes.TryGetValue("TEXCOORD_1", out int texCoord1AccessorIndex))
+        {
+            _accessorReader.ReadTexCoords(
+                texCoord1AccessorIndex,
+                geometry.VertexProps,
+                merge: hasVertexProps,
+                secondSet: true
+            );
+            hasVertexProps = true;
+        }
+
         // Read tangents (optional)
         if (primitive.Attributes.TryGetValue("TANGENT", out int tangentAccessorIndex))
         {
@@ -174,16 +186,35 @@ internal sealed class MeshConverter
             _accessorReader.ReadColors(colorAccessorIndex, geometry.VertexColors);
         }
 
+        // Read skinning attributes (optional)
+        ReadSkinAttributes(primitive, geometry, meshIndex, primIndex);
+
+        // Read morph targets (optional). Must happen before flat normals unweld the vertices.
+        ReadMorphTargets(primitive, geometry, meshIndex, primIndex);
+
         // Read indices (optional)
         if (primitive.Indices.HasValue)
         {
             _accessorReader.ReadIndices(primitive.Indices.Value, geometry.Indices);
         }
 
+        // glTF requires flat normals when the primitive has no NORMAL attribute. Computed before
+        // the winding order is applied so they follow the glTF counter-clockwise front faces.
+        if (!primitive.Attributes.ContainsKey("NORMAL"))
+        {
+            NormalGenerator.ComputeFlatNormals(geometry);
+        }
+
+        EnsureIndices(geometry);
+        ApplyWindingOrder(geometry);
+
         // Generate tangents when the glTF asset does not supply them
         if (!primitive.Attributes.ContainsKey("TANGENT"))
         {
-            TangentGenerator.ComputeTangents(geometry);
+            TangentGenerator.ComputeTangents(
+                geometry,
+                NormalMapUsesSecondUv(model, primitive, primitive.Attributes.ContainsKey("TEXCOORD_1"))
+            );
         }
 
         // Compute bounding volumes from vertex positions
@@ -309,6 +340,18 @@ internal sealed class MeshConverter
             }
         }
 
+        // Read second texture coordinate set (optional)
+        if (primitive.Attributes.TryGetValue("TEXCOORD_1", out int texCoord1AccessorIndex))
+        {
+            _accessorReader.ReadTexCoords(
+                texCoord1AccessorIndex,
+                geometry.VertexProps,
+                merge: hasVertexProps,
+                secondSet: true
+            );
+            hasVertexProps = true;
+        }
+
         // Read tangents (optional)
         if (primitive.Attributes.TryGetValue("TANGENT", out int tangentAccessorIndex))
         {
@@ -337,16 +380,35 @@ internal sealed class MeshConverter
             _accessorReader.ReadColors(colorAccessorIndex, geometry.VertexColors);
         }
 
+        // Read skinning attributes (optional)
+        ReadSkinAttributes(primitive, geometry, meshIndex, primIndex);
+
+        // Read morph targets (optional). Must happen before flat normals unweld the vertices.
+        ReadMorphTargets(primitive, geometry, meshIndex, primIndex);
+
         // Read indices (optional)
         if (primitive.Indices.HasValue)
         {
             _accessorReader.ReadIndices(primitive.Indices.Value, geometry.Indices);
         }
 
+        // glTF requires flat normals when the primitive has no NORMAL attribute. Computed before
+        // the winding order is applied so they follow the glTF counter-clockwise front faces.
+        if (!primitive.Attributes.ContainsKey("NORMAL"))
+        {
+            NormalGenerator.ComputeFlatNormals(geometry);
+        }
+
+        EnsureIndices(geometry);
+        ApplyWindingOrder(geometry);
+
         // Generate tangents when the glTF asset does not supply them
         if (!primitive.Attributes.ContainsKey("TANGENT"))
         {
-            TangentGenerator.ComputeTangents(geometry);
+            TangentGenerator.ComputeTangents(
+                geometry,
+                NormalMapUsesSecondUv(model, primitive, primitive.Attributes.ContainsKey("TEXCOORD_1"))
+            );
         }
 
         // Compute bounding volumes from vertex positions
@@ -832,6 +894,27 @@ internal sealed class MeshConverter
     /// against the model's accessor table. Returns <see langword="false"/> when the index is
     /// negative or out of range so callers can skip the comparison rather than throw.
     /// </summary>
+    private static bool NormalMapUsesSecondUv(
+        Gltf model,
+        MeshPrimitive primitive,
+        bool hasTexCoord1
+    )
+    {
+        // Generated tangents must follow the UV set the normal map is sampled with. Mirrors
+        // MaterialConverter: only TEXCOORD_1 is supported besides TEXCOORD_0.
+        if (
+            !hasTexCoord1
+            || primitive.Material is not int materialIndex
+            || model.Materials is null
+            || materialIndex < 0
+            || materialIndex >= model.Materials.Length
+        )
+        {
+            return false;
+        }
+        return model.Materials[materialIndex].NormalTexture?.TexCoord == 1;
+    }
+
     private bool TryGetAccessorCount(Gltf model, int accessorIndex, out int count)
     {
         count = 0;
@@ -847,6 +930,7 @@ internal sealed class MeshConverter
     // Engine attribute semantic names consumed by the Geometry (besides POSITION).
     private const string NormalSemantic = "NORMAL";
     private const string TexCoordSemantic = "TEXCOORD_0";
+    private const string TexCoord1Semantic = "TEXCOORD_1";
     private const string TangentSemantic = "TANGENT";
     private const string ColorSemantic = "COLOR_0";
     private const string PositionSemantic = "POSITION";
@@ -930,6 +1014,7 @@ internal sealed class MeshConverter
             {
                 NormalSemantic,
                 TexCoordSemantic,
+                TexCoord1Semantic,
                 TangentSemantic,
                 ColorSemantic,
             }
@@ -982,6 +1067,10 @@ internal sealed class MeshConverter
             TexCoordSemantic,
             out var texCoordDecodedAttribute
         );
+        bool texCoord1Decoded = decoded.Attributes.TryGetValue(
+            TexCoord1Semantic,
+            out var texCoord1DecodedAttribute
+        );
         bool tangentDecoded = decoded.Attributes.TryGetValue(
             TangentSemantic,
             out var tangentDecodedAttribute
@@ -999,6 +1088,12 @@ internal sealed class MeshConverter
             TexCoordSemantic,
             out int texCoordAccessorIndex
         );
+        bool texCoord1Accessor = TryGetAccessorFallback(
+            primitive,
+            data,
+            TexCoord1Semantic,
+            out int texCoord1AccessorIndex
+        );
         bool tangentAccessor = TryGetAccessorFallback(
             primitive,
             data,
@@ -1007,7 +1102,8 @@ internal sealed class MeshConverter
         );
 
         bool hasNormal = normalDecoded || normalAccessor;
-        bool hasTexCoord = texCoordDecoded || texCoordAccessor;
+        bool hasTexCoord =
+            texCoordDecoded || texCoordAccessor || texCoord1Decoded || texCoord1Accessor;
         bool hasTangent = tangentDecoded || tangentAccessor;
 
         // Only populate VertexProps when at least one vertex-property semantic is present, mirroring
@@ -1033,7 +1129,11 @@ internal sealed class MeshConverter
             // TEXCOORD_0 (Requirement 3.2 / 5.6).
             if (texCoordDecoded)
             {
-                WriteDecodedTexCoords(texCoordDecodedAttribute, geometry.VertexProps);
+                WriteDecodedTexCoords(
+                    texCoordDecodedAttribute,
+                    geometry.VertexProps,
+                    GetDecodedTexCoordScale(model, primitive, TexCoordSemantic)
+                );
             }
             else if (texCoordAccessor)
             {
@@ -1041,6 +1141,26 @@ internal sealed class MeshConverter
                     texCoordAccessorIndex,
                     geometry.VertexProps,
                     merge: true
+                );
+            }
+
+            // TEXCOORD_1 (second UV set).
+            if (texCoord1Decoded)
+            {
+                WriteDecodedTexCoords(
+                    texCoord1DecodedAttribute,
+                    geometry.VertexProps,
+                    GetDecodedTexCoordScale(model, primitive, TexCoord1Semantic),
+                    secondSet: true
+                );
+            }
+            else if (texCoord1Accessor)
+            {
+                _accessorReader.ReadTexCoords(
+                    texCoord1AccessorIndex,
+                    geometry.VertexProps,
+                    merge: true,
+                    secondSet: true
                 );
             }
 
@@ -1069,6 +1189,29 @@ internal sealed class MeshConverter
             _accessorReader.ReadColors(colorAccessorIndex, geometry.VertexColors);
         }
 
+        // Skinning attributes are only read through accessors; Draco-compressed ones are not supported.
+        if (
+            decoded.Attributes.ContainsKey(JointsSemantic)
+            || decoded.Attributes.ContainsKey(WeightsSemantic)
+        )
+        {
+            _diagnostics.Add(
+                new ImportDiagnostic(
+                    DiagnosticSeverity.Warning,
+                    $"Mesh {meshIndex} primitive {primIndex} has Draco-compressed skinning attributes, which are not supported. The mesh will not be skinned.",
+                    "Mesh",
+                    meshIndex
+                )
+            );
+        }
+        else
+        {
+            ReadSkinAttributes(primitive, geometry, meshIndex, primIndex);
+        }
+
+        // Morph targets are never Draco-compressed; read them from their accessors.
+        ReadMorphTargets(primitive, geometry, meshIndex, primIndex);
+
         // Requirements 3.4, 3.5: populate indices when present, otherwise build non-indexed.
         if (decoded.Indices is { } indices)
         {
@@ -1078,10 +1221,22 @@ internal sealed class MeshConverter
             }
         }
 
+        // glTF requires flat normals when no NORMAL attribute is available from either source.
+        if (!hasNormal)
+        {
+            NormalGenerator.ComputeFlatNormals(geometry);
+        }
+
+        EnsureIndices(geometry);
+        ApplyWindingOrder(geometry);
+
         // Requirement 3.6: generate tangents when no TANGENT attribute is available from either source.
         if (!hasTangent)
         {
-            TangentGenerator.ComputeTangents(geometry);
+            TangentGenerator.ComputeTangents(
+                geometry,
+                NormalMapUsesSecondUv(model, primitive, texCoord1Decoded || texCoord1Accessor)
+            );
         }
 
         // Requirement 3.7: compute bounding volumes and register with the geometry manager.
@@ -1145,11 +1300,44 @@ internal sealed class MeshConverter
     }
 
     /// <summary>
-    /// Writes decoded TEXCOORD_0 values (VEC2) into the supplied vertex-property list by index.
+    /// Gets the factor that maps decoded texture coordinates to [0, 1]. The Draco decoder returns
+    /// integer attributes as their raw values, so a normalized UNSIGNED_BYTE/UNSIGNED_SHORT source
+    /// accessor (the only integer types glTF permits for TEXCOORD_n) must be scaled here.
+    /// </summary>
+    private static float GetDecodedTexCoordScale(Gltf model, MeshPrimitive primitive, string semantic)
+    {
+        if (
+            primitive.Attributes is null
+            || !primitive.Attributes.TryGetValue(semantic, out int accessorIndex)
+            || model.Accessors is null
+            || accessorIndex < 0
+            || accessorIndex >= model.Accessors.Length
+        )
+        {
+            return 1f;
+        }
+        var accessor = model.Accessors[accessorIndex];
+        if (!accessor.Normalized)
+        {
+            return 1f;
+        }
+        return accessor.ComponentType switch
+        {
+            Accessor.ComponentTypeEnum.UNSIGNED_BYTE => 1f / byte.MaxValue,
+            Accessor.ComponentTypeEnum.UNSIGNED_SHORT => 1f / ushort.MaxValue,
+            _ => 1f,
+        };
+    }
+
+    /// <summary>
+    /// Writes decoded TEXCOORD_0 (or TEXCOORD_1) values (VEC2) into the supplied vertex-property
+    /// list by index, multiplied by <paramref name="scale"/> (see <see cref="GetDecodedTexCoordScale"/>).
     /// </summary>
     private static void WriteDecodedTexCoords(
         DecodedAttribute attribute,
-        FastList<VertexProperties> output
+        FastList<VertexProperties> output,
+        float scale,
+        bool secondSet = false
     )
     {
         int components = attribute.Components;
@@ -1159,7 +1347,15 @@ internal sealed class MeshConverter
         {
             int baseIndex = i * components;
             var existing = output[i];
-            existing.TexCoord = new Vector2(values[baseIndex], values[baseIndex + 1]);
+            var uv = new Vector2(values[baseIndex], values[baseIndex + 1]) * scale;
+            if (secondSet)
+            {
+                existing.TexCoord1 = uv;
+            }
+            else
+            {
+                existing.TexCoord = uv;
+            }
             output[i] = existing;
         }
     }
@@ -1207,6 +1403,177 @@ internal sealed class MeshConverter
             output.Add(
                 new Vector4(values[baseIndex], values[baseIndex + 1], values[baseIndex + 2], a)
             );
+        }
+    }
+
+    /// <summary>
+    /// Reads MAT4 FLOAT matrices (e.g. skin inverse bind matrices) from an accessor.
+    /// </summary>
+    /// <returns><see langword="true"/> if the matrices were read; otherwise <see langword="false"/>.</returns>
+    public bool ReadMatrices(int accessorIndex, FastList<Matrix4x4> output)
+    {
+        return _accessorReader.ReadMatrices(accessorIndex, output);
+    }
+
+    private const string JointsSemantic = "JOINTS_0";
+    private const string WeightsSemantic = "WEIGHTS_0";
+
+    /// <summary>
+    /// Reads <c>JOINTS_0</c>/<c>WEIGHTS_0</c> into the geometry's joint influences when both are present.
+    /// Influences whose count does not match the vertex count are dropped with a warning.
+    /// </summary>
+    /// <summary>
+    /// Reads the morph targets of a primitive (<c>POSITION</c>, <c>NORMAL</c> and <c>TANGENT</c>
+    /// displacements) into <see cref="Geometry.MorphTargets"/>. When any target cannot be read, the
+    /// primitive keeps no morph targets, since the target order must match the mesh weights.
+    /// </summary>
+    private void ReadMorphTargets(
+        MeshPrimitive primitive,
+        Geometry geometry,
+        int meshIndex,
+        int primIndex
+    )
+    {
+        if (primitive.Targets is not { Length: > 0 } targets)
+        {
+            return;
+        }
+        var vertexCount = geometry.Vertices.Count;
+        var morphTargets = new FastList<MorphTarget>(targets.Length);
+        for (int t = 0; t < targets.Length; t++)
+        {
+            var target = new MorphTarget($"Target_{t}");
+            var attributes = targets[t];
+            string? error = null;
+            if (
+                attributes is null
+                || !TryReadMorphDeltas(attributes, PositionSemantic, target.PositionDeltas, vertexCount, out error)
+                || !TryReadMorphDeltas(attributes, NormalSemantic, target.NormalDeltas, vertexCount, out error)
+                || !TryReadMorphDeltas(attributes, TangentSemantic, target.TangentDeltas, vertexCount, out error)
+            )
+            {
+                _diagnostics.Add(
+                    new ImportDiagnostic(
+                        DiagnosticSeverity.Warning,
+                        $"Mesh {meshIndex} primitive {primIndex} morph target {t} cannot be read: {error ?? "missing attributes"}. The primitive is not morphed.",
+                        "Mesh",
+                        meshIndex
+                    )
+                );
+                return;
+            }
+            morphTargets.Add(target);
+        }
+        geometry.MorphTargets = morphTargets;
+    }
+
+    private bool TryReadMorphDeltas(
+        Dictionary<string, int> attributes,
+        string semantic,
+        FastList<Vector3> output,
+        int vertexCount,
+        out string? error
+    )
+    {
+        error = null;
+        if (!attributes.TryGetValue(semantic, out int accessorIndex))
+        {
+            return true;
+        }
+        if (!_accessorReader.ReadVector3s(accessorIndex, output, out error))
+        {
+            return false;
+        }
+        if (output.Count != vertexCount)
+        {
+            error = $"{semantic} has {output.Count} deltas but the primitive has {vertexCount} vertices";
+            output.Clear();
+            return false;
+        }
+        return true;
+    }
+
+    private void ReadSkinAttributes(
+        MeshPrimitive primitive,
+        Geometry geometry,
+        int meshIndex,
+        int primIndex
+    )
+    {
+        if (
+            primitive.Attributes is null
+            || !primitive.Attributes.TryGetValue(JointsSemantic, out int jointsAccessorIndex)
+            || !primitive.Attributes.TryGetValue(WeightsSemantic, out int weightsAccessorIndex)
+        )
+        {
+            return;
+        }
+        if (
+            !_accessorReader.ReadJointInfluences(
+                jointsAccessorIndex,
+                weightsAccessorIndex,
+                geometry.JointInfluences,
+                out var error
+            )
+        )
+        {
+            _diagnostics.Add(
+                new ImportDiagnostic(
+                    DiagnosticSeverity.Warning,
+                    $"Mesh {meshIndex} primitive {primIndex} skinning attributes ignored: {error}",
+                    "Mesh",
+                    meshIndex
+                )
+            );
+            geometry.JointInfluences.Clear();
+            return;
+        }
+        if (geometry.JointInfluences.Count != geometry.Vertices.Count)
+        {
+            _diagnostics.Add(
+                new ImportDiagnostic(
+                    DiagnosticSeverity.Warning,
+                    $"Mesh {meshIndex} primitive {primIndex} skinning attributes ignored: influence count {geometry.JointInfluences.Count} does not match vertex count {geometry.Vertices.Count}.",
+                    "Mesh",
+                    meshIndex
+                )
+            );
+            geometry.JointInfluences.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Gives non-indexed triangle and line lists sequential indices. Meshes are drawn with indexed
+    /// indirect draws, so a geometry without indices is never rendered.
+    /// </summary>
+    private static void EnsureIndices(Geometry geometry)
+    {
+        if (geometry.Topology is not (Topology.Triangle or Topology.Line) || geometry.Indices.Count > 0)
+        {
+            return;
+        }
+        var indices = geometry.Indices;
+        for (uint i = 0; i < geometry.Vertices.Count; i++)
+        {
+            indices.Add(i);
+        }
+    }
+
+    /// <summary>
+    /// Reverses triangle winding when <see cref="ImporterConfig.WindingOrder"/> is not the glTF
+    /// default (CCW). Only triangle lists are affected.
+    /// </summary>
+    private void ApplyWindingOrder(Geometry geometry)
+    {
+        if (_config.WindingOrder == WindingMode.CCW || geometry.Topology != Topology.Triangle)
+        {
+            return;
+        }
+
+        var indices = geometry.Indices;
+        for (int i = 0; i + 2 < indices.Count; i += 3)
+        {
+            (indices[i + 1], indices[i + 2]) = (indices[i + 2], indices[i + 1]);
         }
     }
 

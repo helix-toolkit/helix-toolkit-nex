@@ -54,6 +54,13 @@ public partial class HelixViewport : DependencyObject
     {
         base.OnPropertyChanged(change);
 
+        // Switching between the Vulkan engine-sync and D3D11 fallback paths requires a new bridge;
+        // the next tick tears down the current output and recreates it with the new mode.
+        if (change.Property == UseVulkanKeyedMutexProperty && _bridge is not null)
+        {
+            _bridgeRecreateRequested = true;
+        }
+
         if (DependencyPropertyRegistry.TryGet(change.Property, out DependencyProperty dp)
             && dp.Changed is not null)
         {

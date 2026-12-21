@@ -14,9 +14,6 @@ using HelixToolkit.Nex.Rendering.PostEffects;
 using HelixToolkit.Nex.Rendering.RenderNodes;
 using HelixToolkit.Nex.Scene;
 using SceneSamples;
-#if WINDOWS
-using HelixToolkit.Nex.Interop.DirectX;
-#endif
 using Format = HelixToolkit.Nex.Graphics.Format;
 
 namespace AvaloniaInterop;
@@ -77,8 +74,9 @@ internal sealed class DelegateViewportClient : IViewportClient
 /// </summary>
 /// <remarks>
 /// This mirrors the <c>InteropShared</c> <c>MainViewModel</c> but is a local, cross-platform copy:
-/// the platform-specific engine configuration is guarded by the <c>WINDOWS</c> compilation symbol
-/// (defined only for the <c>net9.0-windows</c> target), so the Linux build never touches DirectX.
+/// the platform-specific engine configuration is selected at runtime with
+/// <see cref="OperatingSystem.IsWindows"/>. The DirectX interop assembly is referenced on every host
+/// so a binary built on Linux or macOS can still use the Windows shared-texture path at runtime.
 /// </remarks>
 public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 {
@@ -131,15 +129,19 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     {
         if (OperatingSystem.IsWindows())
         {
-            // Windows path: create a D3D11 device to obtain the adapter LUID, then build a headless
-            // Vulkan context with Win32 external memory bound to that same adapter so the engine's Vulkan
-            // output can be shared into a D3D11 NT-handle texture.
-            using var d3d11 = new D3D11DeviceManager();
+            // Windows path: build a headless Vulkan context with Win32 external memory. The D3D11
+            // shared texture used by the Avalonia bridge follows the Vulkan physical device LUID.
+            // Avalonia's compositor normally lives on the display adapter, and an NT-handle texture
+            // can only be imported by a compositor on the same adapter, so use the display adapter
+            // (D3D9 adapter 0) instead of the adapter with the most dedicated memory. On a hybrid
+            // laptop without a MUX switch that is normally the integrated GPU; after a MUX switch
+            // it is the discrete GPU. The DirectX interop assembly is referenced on every host, so
+            // the runtime Windows branch also works for binaries built on Linux or macOS.
             _vulkanContext = VulkanBuilder.CreateHeadless(
                 new VulkanContextConfig
                 {
                     EnableExternalMemoryWin32 = true,
-                    RequiredDeviceLuid = d3d11.AdapterLuid,
+                    RequiredDeviceLuid = D3D9AdapterInfo.GetAdapterLuid(),
                     EnableValidation = true,
                 }
             );
