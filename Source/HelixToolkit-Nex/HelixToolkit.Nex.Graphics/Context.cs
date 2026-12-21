@@ -444,6 +444,12 @@ public interface IContext : IInitializable
     /// <returns>The maximum range in bytes.</returns>
     uint32_t GetMaxStorageBufferRange();
 
+    /// <summary>
+    /// Gets the maximum width and height of a 2D texture supported by the device.
+    /// </summary>
+    /// <returns>The maximum dimension in texels.</returns>
+    uint32_t GetMaxImageDimension2D();
+
     // `data` contains mip-levels and layers as in https://registry.khronos.org/KTX/specs/1.0/ktxspec.v1.html
     /// <summary>
     /// Uploads data to a texture.

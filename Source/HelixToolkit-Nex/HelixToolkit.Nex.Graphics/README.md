@@ -155,6 +155,13 @@ context.MarkDirty(buffer.Handle);
 context.MarkHostWrite(buffer.Handle, offset: 0, size: 256);
 ```
 
+### Querying Device Limits
+
+```csharp
+var maxTexture2D = context.GetMaxImageDimension2D();    // max 2D texture width/height in texels
+var maxStorageRange = context.GetMaxStorageBufferRange(); // max storage buffer range in bytes
+```
+
 ### Waiting for Command Buffer Completion
 
 ```csharp

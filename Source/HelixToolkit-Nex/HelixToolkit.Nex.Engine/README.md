@@ -216,6 +216,16 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 - Added `WithSSAO(SsaoQuality quality = SsaoQuality.Medium)`: Registers a single `SsaoPostEffect` into the `PostEffectsNode`, unless an effect named `"SsaoPostEffect"` is already present.
 - Added `WithEnvironment()`: Enables the environment-map (skybox) background by registering an `EnvironmentMapNode` into the default pipeline.
 - Added `WithSkyAtmosphere()`: Registers a `SkyAtmosphereNode` that draws a dynamic sky atmosphere once `RenderContext.SkyAtmosphere.Enabled` is set, replacing the environment-map background while enabled, plus a `SkyAtmosphereIblNode` that bakes the sky into a cubemap for PBR image-based lighting.
+- Added `WithShadowMap()`: Registers a `ShadowMapNode` that renders cascaded shadow maps for one directional light. Configure per viewport via `RenderContext.ShadowMap` (enabled by default once the node is present). Opaque meshes cast shadows unless `MeshNode.CastShadow` / `MeshDrawInfo.CastShadow` is `false`.
+
+```csharp
+using var engine = EngineBuilder.Create(context)
+    .WithDefaultNodes()
+    .WithShadowMap()
+    .Build();
+viewport.ShadowMap.MaxDistance = 50f;
+groundNode.CastShadow = false; // receives shadows only
+```
 
 ### `OrbitCameraController` and `TurntableCameraController` Enhancements
 
@@ -229,6 +239,7 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 ### Light Data Management
 
 - Updated `DirectionalLightData` and `RangeLightData` to use `RingFixSizeBuffer` and `RingElementBuffer` respectively, improving resource management and update efficiency.
+- `DirectionalLightData` implements `IDirectionalLightData` and keeps a CPU copy of the uploaded lights (`Lights`), used to fit the shadow cascades. `WorldDataProvider.DirectionalLights` now returns `IDirectionalLightData`.
 
 ### New `PointDrawStream` and `PointDrawStreamRegistry`
 

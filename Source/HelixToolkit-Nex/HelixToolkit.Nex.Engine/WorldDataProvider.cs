@@ -27,7 +27,7 @@ public sealed class WorldDataProvider : IRenderDataProvider, IDisposable
 
     public IRenderData Lights => _lightData;
 
-    public IRenderData DirectionalLights => _directionalLightData;
+    public IDirectionalLightData DirectionalLights => _directionalLightData;
 
     public IDrawStreamRegistry<MeshDraw> MeshDrawStreams => _meshDrawStreamRegistry;
 

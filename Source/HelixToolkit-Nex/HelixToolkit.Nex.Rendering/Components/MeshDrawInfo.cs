@@ -95,6 +95,28 @@ public struct MeshDrawInfo
     /// </summary>
     public bool Hitable { set; get; } = true;
 
+    // Stored inverted so that the zero value (default(MeshDrawInfo), or an object initializer, which
+    // skips field initializers on this struct) casts shadows.
+    private bool _noShadowCast;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether this mesh casts shadows. Defaults to <see langword="true"/>.
+    /// Unlike <see cref="Hitable"/>, this is not a stream variant: changing it only updates the draw
+    /// command (see <see cref="DrawTypeFlags.NoShadowCast"/>).
+    /// </summary>
+    public bool CastShadow
+    {
+        readonly get => !_noShadowCast;
+        set => _noShadowCast = !value;
+    }
+
+    /// <summary>
+    /// Gets the draw type bits written to <see cref="MeshDraw.DrawType"/>: the stream
+    /// <see cref="Variants"/> plus per-draw flags such as <see cref="DrawTypeFlags.NoShadowCast"/>.
+    /// </summary>
+    public readonly uint DrawTypeBits =>
+        (uint)Variants | (CastShadow ? 0u : DrawTypeFlags.NoShadowCast);
+
     /// <summary>
     /// Gets the draw stream variants for this mesh based on its properties.
     /// </summary>
@@ -167,7 +189,7 @@ public struct MeshDrawInfo
     public override readonly string ToString()
     {
         return $"GeometryId: {Geometry?.Id}; MaterialType: {MaterialProperties?.MaterialTypeId}; MaterialIndex: {MaterialProperties?.Index}; "
-            + $"Category: {Variants}; Cullable: {IsCullable}; Skinned: {IsSkinned}; Morphed: {IsMorphed};";
+            + $"Category: {Variants}; Cullable: {IsCullable}; CastShadow: {CastShadow}; Skinned: {IsSkinned}; Morphed: {IsMorphed};";
     }
 }
 

@@ -12,6 +12,23 @@ public class PrepareNode : RenderNode
     // Linear + clamp with mipmapping so the environment blur (mip LOD) control works.
     private SamplerRef _defaultEnvSampler = SamplerRef.Null;
 
+    // Depth-comparison sampler for the shadow atlas. Linear filtering gives hardware 2x2 PCF.
+    // Reverse-Z: the receiver is lit when its depth is >= the stored occluder depth.
+    private static readonly SamplerStateDesc ShadowCompareSampler = new()
+    {
+        MinFilter = SamplerFilter.Linear,
+        MagFilter = SamplerFilter.Linear,
+        MipMap = SamplerMip.Disabled,
+        WrapU = SamplerWrap.Clamp,
+        WrapV = SamplerWrap.Clamp,
+        WrapW = SamplerWrap.Clamp,
+        DepthCompareEnabled = true,
+        DepthCompareOp = CompareOp.GreaterEqual,
+        DebugName = "HxShadowCompare",
+    };
+
+    private SamplerRef _shadowSampler = SamplerRef.Null;
+
     protected override bool OnSetup()
     {
         if (Context is null || Renderer is null || ResourceManager is null)
@@ -26,6 +43,10 @@ public class PrepareNode : RenderNode
         _defaultEnvSampler = ResourceManager.SamplerRepository.GetOrCreate(
             SamplerStateDesc.LinearClamp.DebugName,
             SamplerStateDesc.LinearClamp
+        );
+        _shadowSampler = ResourceManager.SamplerRepository.GetOrCreate(
+            ShadowCompareSampler.DebugName,
+            ShadowCompareSampler
         );
         return true;
     }
@@ -100,6 +121,7 @@ public class PrepareNode : RenderNode
             WireframeColor = context.RenderParams.GlobalWireframeColor,
             EnvironmentMap = BuildEnvironmentMapConstants(context, res.Textures),
             Atmosphere = context.SkyAtmosphere.ToConstants(),
+            Shadow = BuildShadowConstants(context, res.Textures),
         };
 
         _constantsBuffer!.AdvanceAndUpdate(ref fpData);
@@ -187,6 +209,82 @@ public class PrepareNode : RenderNode
         }
 
         return constants;
+    }
+
+    /// <summary>
+    /// Fits this frame's shadow cascades (stored on <see cref="RenderContext.ShadowMap"/> for
+    /// <see cref="ShadowMapNode"/>) and packs them for the PBR shaders.
+    /// <para>
+    /// Shadows stay disabled (<c>enabled = 0</c>) unless an enabled <see cref="ShadowMapNode"/> will
+    /// write the atlas this frame: otherwise the shaders would sample a stale or uninitialized atlas.
+    /// </para>
+    /// </summary>
+    private ShadowConstants BuildShadowConstants(
+        RenderContext context,
+        Dictionary<string, TextureHandle> textures
+    )
+    {
+        var config = context.ShadowMap;
+        config.ClearCascades();
+        var constants = new ShadowConstants();
+        if (
+            !config.Enabled
+            || !config.IsAtlasCurrent
+            || !IsShadowMapNodeActive()
+            || !textures.TryGetValue(SystemBufferNames.TextureShadowMap, out var shadowMap)
+            || !shadowMap.Valid
+            || context.Data is null
+            || config.LightIndex >= context.Data.DirectionalLights.Count
+            || config.LightIndex >= DirectionalLights.MaxLightsCount
+        )
+        {
+            return constants;
+        }
+        var light = context.Data.DirectionalLights.Lights.GetLights((int)config.LightIndex);
+        var count = config.UpdateCascades(context.CameraParams, light.Direction);
+        if (count == 0)
+        {
+            return constants;
+        }
+
+        var cascades = config.Cascades;
+        Span<float> splits = stackalloc float[ShadowMapConfig.MaxCascades];
+        Span<float> texelSizes = stackalloc float[ShadowMapConfig.MaxCascades];
+        for (var i = 0; i < ShadowMapConfig.MaxCascades; ++i)
+        {
+            // Unused slots repeat the last cascade so the shader never selects past cascadeCount.
+            var cascade = cascades[Math.Min(i, count - 1)];
+            constants.SetLightViewProjection(i, cascade.ViewProjection);
+            splits[i] = cascade.SplitFar;
+            texelSizes[i] = cascade.TexelWorldSize;
+        }
+        var maxDistance = cascades[count - 1].SplitFar;
+        constants.CascadeSplits = new Vector4(splits[0], splits[1], splits[2], splits[3]);
+        constants.CascadeTexelSizes = new Vector4(
+            texelSizes[0],
+            texelSizes[1],
+            texelSizes[2],
+            texelSizes[3]
+        );
+        constants.Enabled = 1u;
+        constants.CascadeCount = (uint)count;
+        constants.ShadowMapTexIndex = shadowMap.Index;
+        constants.ShadowSamplerIndex = _shadowSampler.GetHandle().Index;
+        constants.LightIndex = config.LightIndex;
+        constants.DepthBias = 0f;
+        constants.NormalBias = MathF.Max(config.NormalBias, 0f);
+        constants.PcfRadius = Math.Clamp(config.PcfRadius, 0, 3);
+        constants.MaxDistance = maxDistance;
+        constants.FadeStart = maxDistance * (1f - Math.Clamp(config.FadeFraction, 0f, 1f));
+        constants.Strength = Math.Clamp(config.Strength, 0f, 1f);
+        return constants;
+    }
+
+    private bool IsShadowMapNodeActive()
+    {
+        return Renderer is not null
+            && Renderer.TryGetRenderNode(nameof(ShadowMapNode), out var node)
+            && node is { Enabled: true, IsAttached: true };
     }
 
     protected override bool BeginRender(in RenderResources res)

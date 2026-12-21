@@ -160,6 +160,7 @@ context.MarkHostWrite(buffer.Handle, offset: 0, size: 512);
 
 ## Recent Changes
 
+- **GetMaxImageDimension2D**: Implements the new `IContext.GetMaxImageDimension2D()`, returning the settable `MaxImageDimension2D` property (default 16384).
 - **Project Configuration**: Updated target framework to `net9.0` to support the latest .NET features.
 - **New Methods and Properties**: Added `DrawCallCount`, `DispatchCallCount`, `SetCheckpointMarker`, `BindRenderPipeline` with color writes, `ClearDepthStencilImage`, `SetColorWriteEnabled`, `CopyTextureToBuffer`, `SetCullMode`, `TransitionToShaderReadOnly`, and updated `CreateSecondaryCommandBuffer` method signature to enhance testing capabilities.
 - **SupportsSubpass**: Added `SupportsSubpass` property to `MockContext` to indicate subpass support.

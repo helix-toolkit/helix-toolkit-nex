@@ -30,6 +30,21 @@ public static class SystemBufferNames
     public const string BufferSkinnedVertices = "BufSkinnedVertices";
 
     /// <summary>
+    /// Depth atlas (<see cref="Format.Z_F32"/>) written by <see cref="RenderNodes.ShadowMapNode"/>:
+    /// the directional shadow cascades side by side horizontally, each
+    /// <see cref="ShadowMapConfig.TileResolution"/> texels square (at most
+    /// <see cref="ShadowMapConfig.MaxAtlasWidth"/> wide in total).
+    /// </summary>
+    public const string TextureShadowMap = "TexShadowMap";
+
+    /// <summary>
+    /// Logical placeholder that orders <see cref="ComputeNodes.FrustumCullNode"/> after
+    /// <see cref="RenderNodes.ShadowMapNode"/>. Both write visibility into the mesh draw buffers,
+    /// and the camera cull must be the last writer.
+    /// </summary>
+    public const string BufferShadowCullPlaceholder = "BufShadowCull";
+
+    /// <summary>
     /// R16F revealage texture for Weighted Blended Order-Independent Transparency (WBOIT).
     /// Initialized to 1 and multiplicatively reduced by each transparent fragment's <c>(1 - alpha)</c>.
     /// </summary>
