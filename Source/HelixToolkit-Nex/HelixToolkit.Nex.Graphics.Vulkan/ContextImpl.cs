@@ -1262,6 +1262,11 @@ internal sealed partial class VulkanContext : Initializable, IContext
         return _vkPhysicalDeviceProperties2.properties.limits.maxStorageBufferRange;
     }
 
+    public uint GetMaxImageDimension2D()
+    {
+        return _vkPhysicalDeviceProperties2.properties.limits.maxImageDimension2D;
+    }
+
     public uint GetNumSwapchainImages()
     {
         return HasSwapchain ? Swapchain!.NumSwapchainImages : 0;

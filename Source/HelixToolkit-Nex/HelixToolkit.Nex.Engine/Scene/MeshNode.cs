@@ -112,6 +112,19 @@ public class MeshNode : Node
     }
 
     /// <summary>
+    /// Gets or sets whether this mesh casts shadows when a <see cref="ShadowMapNode"/> is in the
+    /// pipeline. Defaults to <see langword="true"/>. The mesh still receives shadows either way.
+    /// </summary>
+    public bool CastShadow
+    {
+        get => Entity.Get<MeshDrawInfo>().CastShadow;
+        set
+        {
+            Entity.Update<MeshDrawInfo>((ref MeshDrawInfo comp) => comp.CastShadow = value);
+        }
+    }
+
+    /// <summary>
     /// Gets whether the underlying <see cref="MeshDrawInfo"/> is valid
     /// (has both geometry and material assigned).
     /// </summary>

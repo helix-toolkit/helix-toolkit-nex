@@ -21,6 +21,13 @@ HelixToolkit.Nex.Rendering is responsible for managing the rendering pipeline of
 | `LineDrawInfo`                   | Describes line geometry attached to an entity.                              |
 | `ForwardPlusLightCullingNode`    | Performs tiled Forward+ light culling.                                      |
 | `FrustumCullNode`                | Executes GPU-based frustum culling, including line and point culling.       |
+| `GpuCuller`                      | GPU frustum culling of mesh/line/point draw streams against a `CullView`; shared by `FrustumCullNode` and `ShadowMapNode`. |
+| `CullView`                       | A view (camera or light) that `GpuCuller` culls against: matrices, frustum, distance/screen-size limits, shadow-caster filtering. |
+| `ShadowMapNode`                  | Renders the cascaded shadow map of one directional light (GPU-culled per cascade) in `RenderStage.Prepare`. |
+| `ShadowMapConfig`                | Per-`RenderContext` cascaded shadow settings (`RenderContext.ShadowMap`) and the cascades fitted each frame. |
+| `CascadedShadowMaps`             | Fits stabilized orthographic, reverse-Z cascades (`ShadowCascade`) to a camera and light direction. |
+| `IDirectionalLightData`          | Directional light data with a CPU copy of the uploaded lights (`IRenderDataProvider.DirectionalLights`). |
+| `DrawTypeFlags`                  | Per-draw flags in the upper bits of `MeshDraw.DrawType` (e.g. `NoShadowCast`); not stream variants. |
 | `BillboardCullNode`              | Performs culling operations on billboards based on screen size and distance.|
 | `RenderContext`                  | Manages rendering state and resources for a frame.                          |
 | `RenderGraph`                    | Organizes and executes rendering nodes in a defined order.                  |
@@ -64,6 +71,9 @@ HelixToolkit.Nex.Rendering is responsible for managing the rendering pipeline of
 
 ### New Features
 
+- **Cascaded shadow maps**: `ShadowMapNode` (`EngineBuilder.WithShadowMap()`) renders shadows of one directional light (`ShadowMapConfig.LightIndex`, default 0) into a `Z_F32` atlas (`SystemBufferNames.TextureShadowMap`): up to 4 cascades side by side, each `TileResolution` texels square (`Resolution`, reduced so the atlas stays within `MaxAtlasWidth` = 16384 and the device's `IContext.GetMaxImageDimension2D()`). The node runs in `RenderStage.Prepare` after `PrepareNode` and `SkinningNode` and before `FrustumCullNode`; for each cascade it GPU-culls the opaque mesh streams against the light frustum (keeping only shadow casters) and draws them depth-only. `PrepareNode` fits the cascades (bounding spheres of the camera frustum slices, snapped to whole texels so edges do not shimmer) and packs them into `FPConstants.shadow` (`ShadowConstants`); the PBR shaders attenuate that light by `computeDirectionalShadow()` (`HxHeaders/ShadowSampling.glsl`) with a depth-comparison sampler, normal-offset bias, PCF and a fade toward `MaxDistance`. Configure per viewport via `RenderContext.ShadowMap`; `MeshDrawInfo.CastShadow` opts meshes out of casting. Alpha-masked, transparent, line and point geometry does not cast shadows yet.
+- **GpuCuller / CullView**: Frustum culling was extracted from `FrustumCullNode` into `GpuCuller` so several views can be culled per frame. Culling writes visibility in place into the draw buffers, so a view must be culled and drawn before the next view is culled; each `SetView` uses its own constant-buffer slot. `CullingConstants` gained `shadowCastersOnly`.
+- **IDirectionalLightData**: `IRenderDataProvider.DirectionalLights` now returns `IDirectionalLightData`, which adds `Lights` (the CPU copy of the uploaded `DirectionalLights`).
 - **Sky atmosphere**: `SkyAtmosphereConfig` (`RenderContext.SkyAtmosphere`) and `SkyAtmosphereNode` add a dynamic, raymarched sky: Rayleigh, Mie and ozone single scattering over a flat ground with world +Y as up, lengths in kilometers and world units converted via `KmPerUnit` (default 0.001, one unit = one meter). While enabled, the node draws the background in place of `EnvironmentMapNode` (which skips itself), the PBR, Flat and Unlit shading models apply aerial perspective (distance haze) through `applyAtmosphere()`, and directional light 0 is used as the sun and tinted by the sunlight transmittance (`SunFromDirectionalLight`); its intensity also drives the sky's sun intensity, scaled by `DirectionalLightIntensityScale` (`SunIntensityFromDirectionalLight`), and its colour tints the sky and haze (`SunColorFromDirectionalLight`; otherwise `SunColor`). `ShowEnvironmentMapAsSpace` draws the environment cubemap behind the atmosphere (e.g. a star field). Below the horizon the background fades from the horizon sky into `GroundColor` (lit by the horizon radiance) over `GroundBlendAngle`. With `ImageBasedLighting` (default on), `SkyAtmosphereIblNode` bakes the sky (without the sun disc, seen from the fixed ground altitude) into `SystemBufferNames.TextureSkyAtmosphereCube` (64² per face, full mip chain) in a single multiview pass, and the PBR image-based lighting samples it instead of the environment cubemap, scaled by `ImageBasedLightingIntensity`. It re-bakes every frame by default; `ImageBasedLightingUpdateInterval` limits the rate per render context (a bake is still forced on the first frame and on any config change, while directional-light changes wait for the next interval, so keep the default in render-on-demand apps). The CAD and debug shading models, and point/line/billboard materials, are not hazed.
 - **Line caps and joins**: `LineDrawInfo` gained `Cap` (`LineCap`, default `Butt`), `Join` (`LineJoin`, default `Miter`) and `MiterLimit` (default 4, SVG `stroke-miterlimit` semantics). Line geometry stays a list of disjoint 2-vertex segments; the line shader treats consecutive segments as connected when the end vertex of one equals the start vertex of the next (and the last segment with the first, for closed loops). Connected segments are split along the joint's angle bisector, so translucent lines no longer overlap or leave gaps at corners. Edge anti-aliasing and the cap/join shape are applied in the line fragment template's `main()` for every line material, so custom `OutputColorImplementation` code no longer needs to feather the edge. Set `Join = LineJoin.None` to render every segment independently.
 - **LineDrawInfo defaults**: Added an explicit parameterless constructor so `new LineDrawInfo { ... }` applies the documented property defaults (`LineColor = White`, `LineThickness = 1`, `Join = Miter`, …) instead of zero-initializing the struct.
@@ -115,6 +125,7 @@ HelixToolkit.Nex.Rendering is responsible for managing the rendering pipeline of
 ### MeshDrawInfo
 
 - **Variants Property**: Renamed from `Category` to `Variants` to determine the draw stream category based on instancing, hitability, and dynamic state.
+- **CastShadow**: New (default `true`, also for `default(MeshDrawInfo)`). Not a stream variant: it sets `DrawTypeFlags.NoShadowCast` in `DrawTypeBits`, which the mesh draw stream writes to `MeshDraw.DrawType`.
 
 ### Draw Stream Enhancements
 
@@ -336,11 +347,34 @@ sky.ShowEnvironmentMapAsSpace = true;
 Custom PBR material types can haze their output by returning `applyAtmosphere(color)` from
 their `OutputColorImplementation`.
 
+### Configuring Shadows
+
+Requires `ShadowMapNode` in the pipeline (`EngineBuilder.WithShadowMap()`). Shadows are enabled by
+default once the node is present and directional light `LightIndex` exists.
+
+```csharp
+var shadows = renderContext.ShadowMap;
+shadows.LightIndex = 0;        // directional light casting the shadow
+shadows.CascadeCount = 3;      // 1..4; changing it (or Resolution) reallocates the atlas
+shadows.Resolution = 2048;     // texels per cascade (64..8192); TileResolution is what is used,
+                               // reduced so all cascades fit side by side in MaxAtlasWidth (16384)
+                               // and the device's 2D image limit
+shadows.MaxDistance = 100f;    // view distance covered by the cascades (clamped to the far plane)
+shadows.CasterExtrusion = 0f;  // 0 = MaxDistance: how far toward the light casters are captured
+shadows.DepthBias = 1f;        // caster constant bias (depth-buffer units)
+shadows.SlopeScaledDepthBias = 2f;
+shadows.NormalBias = 1.5f;     // receiver offset in texels of its cascade
+shadows.PcfRadius = 1;         // 3x3 taps
+
+meshNode.CastShadow = false;   // still receives shadows
+```
+
 ## Architecture Notes
 
 - **Entity Component System (ECS)**: The rendering engine uses an ECS architecture to manage entities and their components, allowing for flexible and efficient scene management.
 - **Render Graph**: The render graph organizes rendering tasks into nodes, ensuring that resources are used efficiently and that tasks are executed in the correct order.
 - **Reverse-Z**: The engine uses a reverse-Z depth buffer to improve precision in depth testing.
+- **Shared visibility**: GPU culling writes visibility in place into each draw stream's buffer, so the streams hold one view's visibility at a time. Passes that cull for another view (`ShadowMapNode`) must cull and draw that view before `FrustumCullNode` culls for the camera, which is enforced by the `BufferShadowCullPlaceholder` graph edge. If the camera cull is disabled, `ShadowMapNode` restores pass-through visibility.
 - **Post-Processing**: Post-processing effects are modular and can be added or removed easily, allowing for customizable rendering pipelines.
 
 HelixToolkit.Nex.Rendering is designed to be both powerful and flexible, providing developers with the tools they need to create high-performance 3D applications.

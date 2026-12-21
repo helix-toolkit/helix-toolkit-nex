@@ -76,7 +76,7 @@ internal sealed class MeshDrawStream : DrawStreamBase<MeshDraw, MeshDrawInfo>
                 ? (uint)meshComp.Instancing.Transforms.Count
                 : 1u,
             Cullable = meshComp.IsCullable ? 1u : 0u,
-            DrawType = (uint)meshComp.Variants,
+            DrawType = meshComp.DrawTypeBits,
             SkinnedVertexBufferAddress = meshComp.DeformedVertexBuffer.GpuAddress,
             SkinnedVertexPropsBufferAddress = meshComp.DeformedVertexPropsBuffer.GpuAddress,
         };

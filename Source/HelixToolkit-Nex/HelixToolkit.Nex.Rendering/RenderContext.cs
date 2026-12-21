@@ -229,6 +229,13 @@ public sealed class RenderContext(IServiceProvider services) : Initializable
     /// </summary>
     public SkyAtmosphereConfig SkyAtmosphere { get; } = new();
 
+    /// <summary>
+    /// Cascaded shadow map configuration of this viewport. Shadows render while a
+    /// <see cref="RenderNodes.ShadowMapNode"/> is in the pipeline, <see cref="ShadowMapConfig.Enabled"/>
+    /// is set and the directional light <see cref="ShadowMapConfig.LightIndex"/> exists.
+    /// </summary>
+    public ShadowMapConfig ShadowMap { get; } = new();
+
     private Size _windowSize = DefaultWindowSize;
 
     public Size WindowSize

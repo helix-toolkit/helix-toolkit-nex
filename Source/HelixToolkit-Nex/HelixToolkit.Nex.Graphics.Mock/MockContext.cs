@@ -77,6 +77,11 @@ public class MockContext : IContext
     public uint MaxStorageBufferRange { get; set; } = 128 * 1024 * 1024; // 128MB
 
     /// <summary>
+    /// Gets or sets the maximum 2D texture dimension reported by <see cref="GetMaxImageDimension2D"/>.
+    /// </summary>
+    public uint MaxImageDimension2D { get; set; } = 16384;
+
+    /// <summary>
     /// Gets or sets the framebuffer MSAA bit mask.
     /// </summary>
     public uint FramebufferMSAABitMask { get; set; } = 0x7F; // All sample counts
@@ -457,6 +462,11 @@ public class MockContext : IContext
     public uint GetMaxStorageBufferRange()
     {
         return MaxStorageBufferRange;
+    }
+
+    public uint GetMaxImageDimension2D()
+    {
+        return MaxImageDimension2D;
     }
 
     public ResultCode Upload(

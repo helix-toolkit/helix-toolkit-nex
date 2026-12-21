@@ -85,6 +85,7 @@ public sealed class EngineBuilder
     private bool _withFPS;
     private bool _withEnvironment;
     private bool _withSkyAtmosphere;
+    private bool _withShadowMap;
     private TransparentMode _transparentMode = TransparentMode.ForwardPlus;
     private ToneMappingMode _toneMappingMode = ToneMappingMode.ACESFilm;
     private bool _withBillboard;
@@ -362,6 +363,19 @@ public sealed class EngineBuilder
         return this;
     }
 
+    /// <summary>
+    /// Enables cascaded shadow maps for one directional light by registering a
+    /// <see cref="ShadowMapNode"/> into the default pipeline. Shadows are configured per viewport
+    /// through <see cref="RenderContext.ShadowMap"/> (enabled by default once the node is present) and
+    /// cast by opaque meshes whose <see cref="MeshDrawInfo.CastShadow"/> is set.
+    /// </summary>
+    /// <returns>This builder for method chaining.</returns>
+    public EngineBuilder WithShadowMap()
+    {
+        _withShadowMap = true;
+        return this;
+    }
+
     public EngineBuilder WithToneMappingMode(ToneMappingMode toneMappingMode)
     {
         _toneMappingMode = toneMappingMode;
@@ -458,6 +472,12 @@ public sealed class EngineBuilder
         AddNode(new PrepareNode());
         // Skins meshes on the GPU ahead of all geometry passes. No-op when nothing is skinned.
         AddNode(new SkinningNode());
+        if (_withShadowMap)
+        {
+            // Culls and draws the shadow cascades after skinning and before the camera cull, which
+            // then overwrites the shared draw-buffer visibility for the camera.
+            AddNode(new ShadowMapNode());
+        }
         AddNode(new DepthPassNode());
         AddNode(new FrustumCullNode());
         AddNode(new ForwardPlusLightCullingNode());
