@@ -51,6 +51,8 @@ public class ShadowMapRenderingTests
         public required MeshNode Cube { get; init; }
         public required PerspectiveCamera Camera { get; init; }
         public required TextureResource Target { get; init; }
+        public required int Width { get; init; }
+        public required int Height { get; init; }
 
         public void Dispose()
         {
@@ -62,7 +64,7 @@ public class ShadowMapRenderingTests
         }
     }
 
-    private static Scene CreateScene(bool withShadowMapNode)
+    private static Scene CreateScene(bool withShadowMapNode, int width = ImageSize, int height = ImageSize)
     {
         var ctx = _context!;
         var builder = EngineBuilder
@@ -131,7 +133,7 @@ public class ShadowMapRenderingTests
             Target = Vector3.Zero,
             FarPlane = 200,
         };
-        var target = ctx.CreateRenderTarget2D(Format.RGBA_UN8, ImageSize, ImageSize, debugName: "ShadowTestTarget");
+        var target = ctx.CreateRenderTarget2D(Format.RGBA_UN8, (uint)width, (uint)height, debugName: "ShadowTestTarget");
         return new Scene
         {
             Engine = engine,
@@ -140,6 +142,8 @@ public class ShadowMapRenderingTests
             Cube = cube,
             Camera = camera,
             Target = target,
+            Width = width,
+            Height = height,
         };
     }
 
@@ -147,20 +151,20 @@ public class ShadowMapRenderingTests
     {
         for (var i = 0; i < frames; ++i)
         {
-            scene.RenderContext.Update(new Size(ImageSize, ImageSize), scene.Camera);
+            scene.RenderContext.Update(new Size(scene.Width, scene.Height), scene.Camera);
             scene.Engine.BeginFrame();
             var cmd = scene.Engine.RenderOffscreen(scene.RenderContext, scene.World, scene.Target);
             scene.Engine.Submit(cmd, TextureHandle.Null);
         }
         _context!.WaitAll();
 
-        var pixels = new byte[ImageSize * ImageSize * 4];
+        var pixels = new byte[scene.Width * scene.Height * 4];
         var handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
         try
         {
             var result = _context.Download(
                 scene.Target,
-                new TextureRangeDesc { Dimensions = new Dimensions(ImageSize, ImageSize, 1) },
+                new TextureRangeDesc { Dimensions = new Dimensions((uint)scene.Width, (uint)scene.Height, 1) },
                 handle.AddrOfPinnedObject(),
                 (uint)pixels.Length
             );
@@ -182,16 +186,16 @@ public class ShadowMapRenderingTests
         var clip = Vector4.Transform(new Vector4(worldPoint, 1), camera.ViewProjection);
         var ndc = new Vector2(clip.X, clip.Y) / clip.W;
         // The viewport flips Y: NDC +Y maps to row 0.
-        var x = (int)((ndc.X * 0.5f + 0.5f) * ImageSize);
-        var y = (int)((0.5f - ndc.Y * 0.5f) * ImageSize);
-        Assert.IsTrue(x is > 1 and < ImageSize - 2 && y is > 1 and < ImageSize - 2, $"{worldPoint} projects off screen ({x}, {y}).");
+        var x = (int)((ndc.X * 0.5f + 0.5f) * scene.Width);
+        var y = (int)((0.5f - ndc.Y * 0.5f) * scene.Height);
+        Assert.IsTrue(x > 1 && x < scene.Width - 2 && y > 1 && y < scene.Height - 2, $"{worldPoint} projects off screen ({x}, {y}).");
 
         var sum = 0f;
         for (var dy = -1; dy <= 1; ++dy)
         {
             for (var dx = -1; dx <= 1; ++dx)
             {
-                var i = ((y + dy) * ImageSize + (x + dx)) * 4;
+                var i = ((y + dy) * scene.Width + (x + dx)) * 4;
                 sum += 0.2126f * pixels[i] + 0.7152f * pixels[i + 1] + 0.0722f * pixels[i + 2];
             }
         }
@@ -296,5 +300,159 @@ public class ShadowMapRenderingTests
         // front of the camera must stay unshadowed and bright.
         var front = Luminance(scene, pixels, new Vector3(0, 0, -6));
         Assert.IsTrue(front > 20f, $"Ground in front of the camera should be lit (luminance {front}).");
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void NonCullableInstancedCaster_IsDrawnAndCastsShadow(bool cameraCulling)
+    {
+        // Non-cullable instancing has no visible-index buffer: every cull (shadow cascades, the
+        // pass-through restore and the camera cull) must restore its full instance count after the
+        // reset to 0, or the mesh vanishes from both the shadow map and the main view.
+        using var scene = CreateScene(withShadowMapNode: true);
+        var cullNode = scene.Engine.GetRenderNode<Rendering.ComputeNodes.FrustumCullNode>();
+        Assert.IsNotNull(cullNode, "The default pipeline should contain a FrustumCullNode.");
+        cullNode.Enabled = cameraCulling;
+
+        var red = scene.Engine.ResourceManager.PBRPropertyManager.Create(PBRShadingMode.PBR);
+        red.Properties.Albedo = new Vector3(0.9f, 0.05f, 0.05f);
+        red.Properties.Roughness = 1f;
+        red.Properties.Metallic = 0f;
+        red.Properties.Ao = 1f;
+        red.Properties.Opacity = 1f;
+        red.NotifyUpdated();
+        scene.Cube.MaterialProperties = red;
+        scene.Cube.Instancing = scene.Engine.ResourceManager.InstancingManager.Create(
+            isDynamic: false,
+            "NonCullableCube",
+            [Instancing.Identity]
+        );
+        scene.Cube.Cullable = false;
+
+        var pixels = Render(scene);
+
+        // The cube is drawn: its top face is red.
+        var top = CubeCenter + new Vector3(0, 1, 0);
+        var (r, g) = RedGreen(scene, pixels, top);
+        Assert.IsTrue(r > 2f * g && r > 20f, $"The instanced cube should be drawn (red {r}, green {g}).");
+
+        // The cube is in the shadow map: the ground under it is dark.
+        var lit = Luminance(scene, pixels, LitGroundPoint);
+        var shadowed = Luminance(scene, pixels, ShadowGroundPoint());
+        Assert.IsTrue(
+            shadowed < lit * 0.5f,
+            $"The instanced cube should cast a shadow: shadowed {shadowed}, lit {lit}."
+        );
+    }
+
+    private static (float Red, float Green) RedGreen(Scene scene, byte[] pixels, Vector3 worldPoint)
+    {
+        var clip = Vector4.Transform(new Vector4(worldPoint, 1), scene.RenderContext.CameraParams.ViewProjection);
+        var ndc = new Vector2(clip.X, clip.Y) / clip.W;
+        var x = (int)((ndc.X * 0.5f + 0.5f) * scene.Width);
+        var y = (int)((0.5f - ndc.Y * 0.5f) * scene.Height);
+        var i = (y * scene.Width + x) * 4;
+        return (pixels[i], pixels[i + 1]);
+    }
+
+    [TestMethod]
+    public void Softness_WidensPenumbra_WithoutSelfShadowing()
+    {
+        // The cube's shadow spans x in [-0.6, 1.8] on the ground (its bottom face at y = 2 is shifted
+        // by 0.4 along the light). This point is 0.25 inside the -x edge: fully shadowed when hard,
+        // partly lit when the edge is blurred over a 0.6 radius.
+        var nearEdge = new Vector3(-0.35f, 0f, 0.3f);
+        using var scene = CreateScene(withShadowMapNode: true, width: 256, height: 256);
+        var shadows = scene.RenderContext.ShadowMap;
+
+        shadows.Softness = 0f;
+        var hardPixels = Render(scene);
+        var lit = Luminance(scene, hardPixels, LitGroundPoint);
+        var hardEdge = Luminance(scene, hardPixels, nearEdge);
+
+        shadows.Softness = 0.6f;
+        shadows.FilterSamples = 32;
+        var softPixels = Render(scene);
+        var softEdge = Luminance(scene, softPixels, nearEdge);
+        var softCenter = Luminance(scene, softPixels, ShadowGroundPoint());
+        var softLit = Luminance(scene, softPixels, LitGroundPoint);
+
+        Assert.IsTrue(hardEdge < lit * 0.5f, $"Hard shadow should cover the point: {hardEdge}, lit {lit}.");
+        Assert.IsTrue(
+            softEdge > hardEdge + lit * 0.08f,
+            $"Soft shadow should partly light the point near the edge: soft {softEdge}, hard {hardEdge}, lit {lit}."
+        );
+        Assert.IsTrue(softCenter < lit * 0.5f, $"The shadow center should stay dark: {softCenter}, lit {lit}.");
+        Assert.AreEqual(lit, softLit, lit * 0.05f, $"Wide filter must not self-shadow lit ground: {softLit} vs {lit}.");
+    }
+
+    /// <summary>
+    /// Measures the GPU time of a 1920x1080 frame whose ground fills the view, for each shadow filter
+    /// setting. Prints the median frame time; asserts only that timestamps were read.
+    /// </summary>
+    [TestMethod]
+    [TestCategory("Benchmark")]
+    public void Benchmark_ShadowFilterCost_1080p()
+    {
+        using var scene = CreateScene(withShadowMapNode: true, width: 1920, height: 1080);
+        scene.Camera.Position = new Vector3(0, 6, 7);
+        scene.Camera.Target = new Vector3(0, 0, 0);
+        var shadows = scene.RenderContext.ShadowMap;
+        var ctx = _context!;
+        Assert.AreEqual(ResultCode.Ok, ctx.CreateQueryPool(2, out var pool, "ShadowBenchmark"));
+        using var _ = pool;
+        var periodMs = ctx.GetTimestampPeriodToMs();
+
+        (string Name, Action Apply)[] configs =
+        [
+            ("Shadows off", () => shadows.Enabled = false),
+            ("Hard (1 tap)", () => { shadows.Enabled = true; shadows.Softness = 0f; }),
+            ("16 taps r0.02", () => { shadows.Softness = 0.02f; shadows.FilterSamples = 16; }),
+            ("16 taps r0.05", () => shadows.Softness = 0.05f),
+            ("16 taps r0.1", () => shadows.Softness = 0.1f),
+            ("8 taps r0.3", () => { shadows.Softness = 0.3f; shadows.FilterSamples = 8; }),
+            ("16 taps r0.3", () => shadows.FilterSamples = 16),
+            ("32 taps r0.3", () => shadows.FilterSamples = 32),
+            ("64 taps r0.3", () => shadows.FilterSamples = 64),
+        ];
+
+        var report = new System.Text.StringBuilder();
+        report.AppendLine($"GPU frame time at {scene.Width}x{scene.Height} (median of 40 frames):");
+        var stamps = new ulong[2];
+        foreach (var (name, apply) in configs)
+        {
+            apply();
+            Render(scene, frames: 5); // warm up: pipelines, resources, caches
+            var times = new List<double>();
+            for (var i = 0; i < 40; ++i)
+            {
+                scene.RenderContext.Update(new Size(scene.Width, scene.Height), scene.Camera);
+                scene.Engine.BeginFrame();
+                var cmd = ctx.AcquireCommandBuffer();
+                cmd.ResetQueryPool(pool, 0, 2);
+                cmd.WriteTimestamp(pool, 0);
+                cmd = scene.Engine.RenderOffscreen(scene.RenderContext, scene.World, scene.Target, cmd);
+                cmd.WriteTimestamp(pool, 1);
+                scene.Engine.Submit(cmd, TextureHandle.Null);
+                ctx.WaitAll();
+                var handle = GCHandle.Alloc(stamps, GCHandleType.Pinned);
+                try
+                {
+                    if (ctx.GetQueryPoolResults(pool, 0, 2, sizeof(ulong) * 2, handle.AddrOfPinnedObject(), sizeof(ulong)))
+                    {
+                        times.Add((stamps[1] - stamps[0]) * periodMs);
+                    }
+                }
+                finally
+                {
+                    handle.Free();
+                }
+            }
+            Assert.IsTrue(times.Count > 0, $"No timestamps were read for '{name}'.");
+            times.Sort();
+            report.AppendLine($"  {name,-14} {times[times.Count / 2]:F3} ms");
+        }
+        Console.WriteLine(report);
     }
 }

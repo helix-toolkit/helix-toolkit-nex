@@ -40,7 +40,7 @@ This package is integral to the HelixToolkit-Nex engine, facilitating the creati
 | `EnvironmentMapPushConstants` | Struct for push constants for the environment map shader, newly added to support HDR environment cubemap rendering. |
 | `EnvironmentMapConstants`     | Struct containing parameters for environment map rendering, including cubemap index, intensity, blur, and rotation, plus a separate image-based-lighting source (`iblTexIndex`, `iblSamplerIndex`, `iblIntensity`, `iblRotationY`). |
 | `AtmosphereConstants`         | Struct containing sky atmosphere parameters (scattering coefficients, scale heights, sun, unit scale), nested in `FPConstants`. |
-| `ShadowConstants`             | Cascaded shadow map of one directional light (per-cascade light view-projections, splits, texel sizes, atlas/sampler indices, biases, PCF radius, fade), nested in `FPConstants` as `shadow`. Sampled by `computeDirectionalShadow()` in `HxHeaders/ShadowSampling.glsl`. |
+| `ShadowConstants`             | Cascaded shadow map of one directional light (per-cascade light view-projections, splits, texel sizes, atlas/sampler indices, biases, soft-shadow filter radius and sample count, fade), nested in `FPConstants` as `shadow`. Sampled by `computeDirectionalShadow()` in `HxHeaders/ShadowSampling.glsl`. |
 | `CullingConstants`            | Frustum culling view constants (`HxHeaders/FrustumCullingCommon.glsl`). `shadowCastersOnly` makes shadow views cull draws flagged `DRAW_TYPE_NO_SHADOW_CAST` (`HxHeaders/DrawTypeCheck.glsl`). |
 | `SkyAtmospherePushConstants`  | Struct for push constants for the sky atmosphere background shader. |
 | `SkyAtmosphereBakePushConstants` | Struct for push constants for the sky atmosphere cube-face bake shader (`Frag/psSkyAtmosphereBake.glsl`). |

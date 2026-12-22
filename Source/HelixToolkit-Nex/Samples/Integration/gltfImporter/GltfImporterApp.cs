@@ -189,6 +189,11 @@ internal class GltfImporterApp : ApplicationBase
     public bool AutoShadowDistance { get; set; } = true;
 
     /// <summary>
+    /// Gets the bounding radius of the current model (1 while no model is loaded).
+    /// </summary>
+    public float ModelRadius => _modelRadius;
+
+    /// <summary>
     /// Sun elevation above the horizon in degrees. Drives the directional light while the sky
     /// atmosphere is enabled (otherwise the light follows the camera).
     /// </summary>
@@ -1126,6 +1131,11 @@ internal class GltfImporterApp : ApplicationBase
             _modelRadius = radius;
             _hasModelBounds = true;
             FitGroundToModel(bound);
+            // Soft-shadow radius is in world units: start with a penumbra proportional to the model.
+            if (_renderContext is not null)
+            {
+                _renderContext.ShadowMap.Softness = radius * 0.02f;
+            }
         }
         if (_camera is OrthographicCamera ortho)
         {

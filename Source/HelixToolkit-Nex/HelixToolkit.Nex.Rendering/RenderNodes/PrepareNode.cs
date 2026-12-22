@@ -273,7 +273,8 @@ public class PrepareNode : RenderNode
         constants.LightIndex = config.LightIndex;
         constants.DepthBias = 0f;
         constants.NormalBias = MathF.Max(config.NormalBias, 0f);
-        constants.PcfRadius = Math.Clamp(config.PcfRadius, 0, 3);
+        constants.FilterRadius = MathF.Max(config.Softness, 0f);
+        constants.FilterSamples = (uint)config.FilterSamples;
         constants.MaxDistance = maxDistance;
         constants.FadeStart = maxDistance * (1f - Math.Clamp(config.FadeFraction, 0f, 1f));
         constants.Strength = Math.Clamp(config.Strength, 0f, 1f);

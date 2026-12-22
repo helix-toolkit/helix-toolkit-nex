@@ -434,11 +434,20 @@ internal class PropertiesPanel
         {
             shadows.Strength = strength;
         }
-        var pcf = shadows.PcfRadius;
-        if (Gui.SliderInt("Softness (PCF)", ref pcf, 0, 3))
+        // Softness is in world units; scale the slider range to the model.
+        var softness = shadows.Softness;
+        var maxSoftness = MathF.Max(_app.ModelRadius * 0.2f, 0.01f);
+        if (Gui.SliderFloat("Softness", ref softness, 0f, maxSoftness, "%.4f"))
         {
-            shadows.PcfRadius = pcf;
+            shadows.Softness = softness;
         }
+        Gui.BeginDisabled(shadows.Softness <= 0f);
+        var samples = shadows.FilterSamples;
+        if (Gui.SliderInt("Filter Samples", ref samples, 1, ShadowMapConfig.MaxFilterSamples))
+        {
+            shadows.FilterSamples = samples;
+        }
+        Gui.EndDisabled();
         var depthBias = shadows.DepthBias;
         if (Gui.SliderFloat("Depth Bias", ref depthBias, 0f, 10f))
         {

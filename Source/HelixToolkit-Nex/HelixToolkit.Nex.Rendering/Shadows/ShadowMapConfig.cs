@@ -126,10 +126,30 @@ public sealed class ShadowMapConfig
     public float NormalBias { get; set; } = 1.5f;
 
     /// <summary>
-    /// Gets or sets the percentage-closer filtering radius in texels, from 0 (one hardware-filtered tap)
-    /// to 3 (7x7 taps). Defaults to 1 (3x3 taps).
+    /// The maximum number of soft-shadow filter taps.
     /// </summary>
-    public int PcfRadius { get; set; } = 1;
+    public const int MaxFilterSamples = 64;
+
+    private int _filterSamples = 16;
+
+    /// <summary>
+    /// Gets or sets the soft-shadow radius in world units: the shadow edge is blurred over a disk of
+    /// this radius, with the same width in every cascade (at least 1.5 texels of the cascade).
+    /// 0 gives hard shadows (one hardware-filtered tap). Defaults to 0.05.
+    /// </summary>
+    public float Softness { get; set; } = 0.05f;
+
+    /// <summary>
+    /// Gets or sets the number of filter taps used for soft shadows, from 1 (hard) to
+    /// <see cref="MaxFilterSamples"/>. More taps give smoother penumbrae at a higher shading cost.
+    /// The taps lie on a disk rotated per pixel, so few taps show as fine grain rather than banding.
+    /// Defaults to 16.
+    /// </summary>
+    public int FilterSamples
+    {
+        get => _filterSamples;
+        set => _filterSamples = Math.Clamp(value, 1, MaxFilterSamples);
+    }
 
     /// <summary>
     /// Gets or sets how dark shadows are, from 0 (no effect) to 1 (the light is fully blocked).
