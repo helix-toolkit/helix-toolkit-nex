@@ -340,9 +340,12 @@ public class CascadedShadowMapsTests
     [TestMethod]
     public void Config_ClampsCascadeCountAndResolution()
     {
-        var config = new ShadowMapConfig { CascadeCount = 9, Resolution = 1 };
+        var config = new ShadowMapConfig { CascadeCount = 9, Resolution = 1, FilterSamples = 1000 };
         Assert.AreEqual(ShadowMapConfig.MaxCascades, config.CascadeCount);
         Assert.AreEqual(64u, config.Resolution);
+        Assert.AreEqual(ShadowMapConfig.MaxFilterSamples, config.FilterSamples);
+        config.FilterSamples = 0;
+        Assert.AreEqual(1, config.FilterSamples);
         Assert.IsFalse(config.IsAtlasCurrent, "No atlas has been allocated yet.");
     }
 

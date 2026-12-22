@@ -82,12 +82,12 @@ struct ShadowConstants {
     uint lightIndex;             // Index of the directional light casting the shadow.
     float depthBias;             // Receiver depth bias. Reverse-Z, so it moves the receiver toward the light.
     float normalBias;            // Receiver offset along its normal, in shadow-map texels.
-    float pcfRadius;             // PCF kernel radius in texels (0 = a single hardware-filtered tap).
+    float filterRadius;          // Soft-shadow filter radius in world units (0 = a single hardware-filtered tap).
 
     float fadeStart;             // View distance where shadows start to fade out.
     float maxDistance;           // View distance beyond which nothing is shadowed.
     float strength;              // 0 = shadows have no effect, 1 = fully shadowed.
-    uint _padding0;
+    uint filterSamples;          // Number of filter taps on the rotated sample disk (1 = a single hardware-filtered tap).
 };
 
 @code_gen
