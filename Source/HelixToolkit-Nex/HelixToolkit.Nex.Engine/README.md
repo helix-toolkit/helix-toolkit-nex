@@ -175,6 +175,12 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 
 ## Recent Additions
 
+### Ring-Slot Safety for World Data
+
+- **Draw streams (issue #176)**: incremental draw updates no longer write the GPU ring slot that submits in flight may still read. They advance the ring and patch the new slot with every draw changed since that slot was last written (or re-upload all draws if the slot predates the last rebuild).
+- **`SceneState`** (node infos): partial updates follow the same scheme, using a CPU copy of the node infos. A full upload no longer idles the GPU (`WaitAll`) to rewrite every slot.
+- Both rely on the fence-retired `RingElementBuffer<T>` (HelixToolkit.Nex.Graphics), so any number of `RenderOffscreen` calls per `Submit` is safe.
+
 ### Updates to Camera Controllers
 
 - Added `FocusOn(Vector3 target, float? distance = null)` method to `ICameraController` and all implementing classes (`FirstPersonCameraController`, `OrbitCameraController`, `PanZoomCameraController`, `TurntableCameraController`) to re-center the camera on a new target point and optionally adjust the distance.

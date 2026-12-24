@@ -71,12 +71,16 @@ public sealed class FrustumCullNode : ComputeNode
         _culler!.SetView(context, view);
         res.Deps.PushBuffer(_culler.ConstantsBuffer);
 
+        // Another render context recorded into the same command buffer may still be reading each
+        // stream's visibility (indirect args, visible-instance indices): wait for those reads before
+        // this cull rewrites them. The dependency barriers only cover host and compute writes.
         foreach (var stream in context.Data!.MeshDrawStreams.AllStreams)
         {
             if (stream.Count == 0)
             {
                 continue;
             }
+            res.CmdBuffer.Barrier(stream.Buffer, GpuCuller.DrawReadToCullWrite, force: true);
             using var _ = res.Deps.PushBufferScoped(stream.Buffer);
             _culler.Cull(context, res.CmdBuffer, stream, res.Deps);
         }
@@ -87,6 +91,7 @@ public sealed class FrustumCullNode : ComputeNode
             {
                 continue;
             }
+            res.CmdBuffer.Barrier(stream.Buffer, GpuCuller.DrawReadToCullWrite, force: true);
             using var _ = res.Deps.PushBufferScoped(stream.Buffer);
             _culler.Cull(context, res.CmdBuffer, stream, res.Deps);
         }
@@ -97,6 +102,7 @@ public sealed class FrustumCullNode : ComputeNode
             {
                 continue;
             }
+            res.CmdBuffer.Barrier(stream.Buffer, GpuCuller.DrawReadToCullWrite, force: true);
             using var _ = res.Deps.PushBufferScoped(stream.Buffer);
             _culler.Cull(context, res.CmdBuffer, stream, res.Deps);
         }

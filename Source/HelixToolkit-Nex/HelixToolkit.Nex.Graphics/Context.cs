@@ -90,6 +90,14 @@ public interface IContext : IInitializable
     bool IsReady(in SubmitHandle handle);
 
     /// <summary>
+    /// Gets the timeline that numbers this context's submits and tracks their completion. Every
+    /// <see cref="Submit(ICommandBuffer, in TextureHandle, KeyedMutexSyncInfo)"/> must record its
+    /// handle with <see cref="SubmitTimeline.OnSubmitted"/>. Ring buffers use it to reuse a slot only
+    /// after the GPU has finished reading it.
+    /// </summary>
+    SubmitTimeline SubmitTimeline { get; }
+
+    /// <summary>
     /// Creates a GPU buffer resource.
     /// </summary>
     /// <param name="desc">The buffer description.</param>

@@ -24,8 +24,11 @@ The `HelixToolkit.Nex.Graphics.Mock` package is designed to fit seamlessly into 
 - **MockContext**: A mock implementation of `IContext` that simulates a graphics context, providing methods to create and manage mock resources such as buffers, textures, and pipelines.
   - **GenerateMipmap**: Method to simulate mipmap generation for a texture.
   - **WaitAll**: Method to simulate waiting for all operations to complete.
-  - **IsReady**: Method to check if a submit handle is ready.
-  - **Wait**: Overloaded method to simulate waiting on a submit handle with an optional reset parameter.
+  - **IsReady**: Method to check if a submit handle is ready. Submits complete immediately unless `CompleteSubmitsImmediately` is `false`.
+  - **Wait**: Overloaded method to simulate waiting on a submit handle with an optional reset parameter; completes that submit.
+  - **CompleteSubmitsImmediately**: When `false`, submits stay in flight until `CompleteSubmit`, `CompleteAllSubmits`, `Wait` or `WaitAll`, so tests can hold several frames in flight.
+  - **CompleteSubmit** / **CompleteAllSubmits** / **PendingSubmitCount**: Control and inspect in-flight submits.
+  - **SubmitTimeline**: Implements `IContext.SubmitTimeline`; every `Submit` is recorded on it.
   - **CreateSecondaryCommandBuffer**: Method signature updated to remove `RenderPass` parameter.
   - **SupportsSubpass**: Property indicating if subpass operations are supported.
   - **GetBufferDesc**: Method to retrieve the `BufferDesc` used to create a buffer.
@@ -159,6 +162,8 @@ context.MarkHostWrite(buffer.Handle, offset: 0, size: 512);
 - **Integration**: The mock implementations are designed to integrate with the HelixToolkit.Nex engine's ECS and render graph systems, providing a seamless testing environment for developers.
 
 ## Recent Changes
+
+- **In-flight submits**: `CompleteSubmitsImmediately`, `CompleteSubmit`, `CompleteAllSubmits` and `PendingSubmitCount` let tests keep submits in flight; `IsReady`, `Wait` and `WaitAll` honor them. Implements `IContext.SubmitTimeline`. Submit handles now carry an increasing `SubmitId`.
 
 - **GetMaxImageDimension2D**: Implements the new `IContext.GetMaxImageDimension2D()`, returning the settable `MaxImageDimension2D` property (default 16384).
 - **Project Configuration**: Updated target framework to `net9.0` to support the latest .NET features.

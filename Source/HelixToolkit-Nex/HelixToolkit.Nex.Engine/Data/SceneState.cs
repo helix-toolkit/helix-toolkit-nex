@@ -14,6 +14,14 @@ public sealed class SceneState : Initializable, IRenderData
     private RingElementBuffer<GpuNodeInfo>? _buffer;
     private readonly FastList<Subscription> _subscriptions = [];
 
+    // CPU copy of the node infos, indexed by Renderable.GPUIndex, and the content version that last
+    // changed each one (see RingElementBuffer.CurrentVersion). A ring slot older than the last full
+    // upload is re-uploaded whole; otherwise only the nodes changed after its version are patched.
+    private readonly FastList<GpuNodeInfo> _nodes = [];
+    private readonly FastList<ulong> _nodeVersions = [];
+    private ulong _version;
+    private ulong _fullUploadVersion;
+
     public override string Name => nameof(SceneState);
 
     public bool NodeInfoDirty { private set; get; } = true;
@@ -64,6 +72,8 @@ public sealed class SceneState : Initializable, IRenderData
         }
         _subscriptions.Clear();
         Disposer.DisposeAndRemove(ref _buffer);
+        _nodes.Clear();
+        _nodeVersions.Clear();
         return ResultCode.Ok;
     }
 
@@ -77,7 +87,8 @@ public sealed class SceneState : Initializable, IRenderData
         var entity = e.Entity;
         if (entity.Has<Renderable>())
         {
-            _renderables[entity].UpdateCounter = (int)GraphicsSettings.MaxFrameInFlight;
+            // Flags the node for the next partial update.
+            _renderables[entity].UpdateCounter = 1;
             TransformUpdated = true;
         }
     }
@@ -97,7 +108,7 @@ public sealed class SceneState : Initializable, IRenderData
         var entity = e.Entity;
         if (entity.Has<Renderable>())
         {
-            _renderables[entity].UpdateCounter = (int)GraphicsSettings.MaxFrameInFlight;
+            _renderables[entity].UpdateCounter = 1;
             NodeInfoDirty = true;
         }
     }
@@ -130,57 +141,92 @@ public sealed class SceneState : Initializable, IRenderData
         return true;
     }
 
+    private GpuNodeInfo CreateNodeInfo(Entity entity, ref Renderable renderable)
+    {
+        return new GpuNodeInfo
+        {
+            Enabled = _nodeInfos[entity].Enabled ? 1u : 0u,
+            WorldId = (uint)entity.WorldId,
+            EntityId = (uint)entity.Id,
+            Transform = _worldTransforms[entity].Value,
+            RenderMask = renderable.RenderMask,
+        };
+    }
+
     private void FullUpload()
     {
-        FastList<GpuNodeInfo> gpuNodeInfos = new(_renderables.Count);
+        _fullUploadVersion = ++_version;
+        _nodes.Clear();
+        _nodeVersions.Clear();
         foreach (var entity in _renderables.GetEntities())
         {
             ref var renderable = ref _renderables[entity];
-            renderable.GPUIndex = gpuNodeInfos.Count;
+            renderable.GPUIndex = _nodes.Count;
             renderable.UpdateCounter = 0;
-            gpuNodeInfos.Add(
-                new GpuNodeInfo
-                {
-                    Enabled = _nodeInfos[entity].Enabled ? 1u : 0u,
-                    WorldId = (uint)entity.WorldId,
-                    EntityId = (uint)entity.Id,
-                    Transform = _worldTransforms[entity].Value,
-                    RenderMask = renderable.RenderMask,
-                }
-            );
+            _nodes.Add(CreateNodeInfo(entity, ref renderable));
+            _nodeVersions.Add(_fullUploadVersion);
         }
-        _context.WaitAll(false);
-        for (int i = 0; i < GraphicsSettings.MaxFrameInFlight; i++)
-        {
-            _buffer?.Upload(gpuNodeInfos);
-            _buffer?.Advance();
-        }
+        // Earlier slots keep the old layout for the submits in flight that read them; each slot is
+        // re-uploaded whole the next time the ring reaches it.
+        UploadToGpu();
 
         World.Send(new SceneChangedEvents());
     }
 
     private void PartialUpdate()
     {
-        _buffer?.Advance();
-
+        var version = _version + 1;
+        var changed = false;
         foreach (var entity in _renderables.GetEntities())
         {
             ref var renderable = ref _renderables[entity];
             if (renderable.UpdateCounter > 0)
             {
-                Debug.Assert(renderable.GPUIndex >= 0);
-                renderable.UpdateCounter--;
-                var info = new GpuNodeInfo
+                renderable.UpdateCounter = 0;
+                var index = renderable.GPUIndex;
+                Debug.Assert(index >= 0 && index < _nodes.Count);
+                if (index < 0 || index >= _nodes.Count)
                 {
-                    Enabled = _nodeInfos[entity].Enabled ? 1u : 0u,
-                    WorldId = (uint)entity.WorldId,
-                    EntityId = (uint)entity.Id,
-                    Transform = _worldTransforms[entity].Value,
-                    RenderMask = renderable.RenderMask,
-                };
-                Debug.Assert(renderable.GPUIndex < _buffer!.Capacity);
-                _buffer?.WriteElement(ref info, renderable.GPUIndex);
+                    continue;
+                }
+                _nodes[index] = CreateNodeInfo(entity, ref renderable);
+                _nodeVersions[index] = version;
+                changed = true;
             }
         }
+        if (changed)
+        {
+            _version = version;
+            UploadToGpu();
+        }
+    }
+
+    /// <summary>
+    /// Advances the ring, never onto a slot that submits in flight may still read, and brings the new
+    /// slot up to date with <see cref="_nodes"/>.
+    /// </summary>
+    private void UploadToGpu()
+    {
+        if (_buffer is null)
+        {
+            return;
+        }
+        _buffer.Advance();
+        if (_buffer.CurrentVersion < _fullUploadVersion)
+        {
+            _buffer.Upload(_nodes);
+        }
+        else
+        {
+            var slotVersion = _buffer.CurrentVersion;
+            for (var i = 0; i < _nodes.Count; ++i)
+            {
+                if (_nodeVersions[i] > slotVersion)
+                {
+                    _buffer.WriteElement(ref _nodes.At(i), i);
+                }
+            }
+        }
+        _buffer.CurrentVersion = _version;
     }
 }

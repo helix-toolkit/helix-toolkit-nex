@@ -178,6 +178,7 @@ internal sealed partial class VulkanContext
     private VkDebugUtilsMessengerEXT _debugMessenger = VkDebugUtilsMessengerEXT.Null;
     private VmaAllocator _vma = VmaAllocator.Null;
     private CommandBuffer? _currentCommandBuffer;
+    private readonly SubmitTimeline _submitTimeline;
     private uint32_t _numYcbcrSamplers = 0;
     private uint32_t _maxCombinedImageSamplerDescriptorCount = 1;
     private TextureResource _dummyTexture = TextureResource.Null;
@@ -302,6 +303,8 @@ internal sealed partial class VulkanContext
     public VulkanContext(VulkanContextConfig config)
     {
         Config = config;
+        // Created up front: ring buffers may be constructed on any thread, and must all share it.
+        _submitTimeline = new SubmitTimeline(this);
         try
         {
             CreateInstance();

@@ -6,6 +6,8 @@ internal sealed partial class VulkanContext : Initializable, IContext
 
     public bool SupportsSubpass => SupportsDynamicLocalRead;
 
+    public SubmitTimeline SubmitTimeline => _submitTimeline;
+
     public AsyncUploadHandle<BufferHandle> UploadAsync<T>(
         in BufferHandle handle,
         size_t offset,
@@ -1475,6 +1477,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
         ProcessDeferredTasks();
 
         var handle = vkCmdBuffer.LastSubmitHandle;
+        SubmitTimeline.OnSubmitted(handle);
 
         // reset
         _currentCommandBuffer = null;

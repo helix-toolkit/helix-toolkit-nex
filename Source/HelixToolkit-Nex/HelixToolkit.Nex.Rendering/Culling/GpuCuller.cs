@@ -10,9 +10,11 @@ namespace HelixToolkit.Nex.Rendering.Culling;
 /// <see cref="DrawReadToCullWrite"/>).
 /// </para>
 /// <para>
-/// Each <see cref="SetView"/> call uploads the view constants into its own slot of a ring buffer sized
-/// <c>MaxFrameInFlight * maxViewsPerFrame</c>, so several views can be culled in one frame without one
-/// view overwriting the constants of another before the GPU reads them.
+/// Each <see cref="SetView"/> call uploads the view constants into its own slot of a ring buffer, so
+/// several views can be culled in one frame without one view overwriting the constants of another
+/// before the GPU reads them. The ring reuses a slot only after the submits that read it have completed
+/// and grows otherwise (see <see cref="RingFixSizeBuffer{T}"/>), so any number of views per render and
+/// renders per submit is safe.
 /// </para>
 /// </summary>
 public sealed class GpuCuller : IDisposable
@@ -20,6 +22,11 @@ public sealed class GpuCuller : IDisposable
     /// <summary>
     /// Barrier to place before re-culling a stream that earlier draws in the same frame read: the
     /// indirect draw arguments and the vertex shader reads must finish before the cull overwrites them.
+    /// <para>
+    /// Placing it on the stream's draw buffer is enough for the instancing visible-index buffers too:
+    /// the Vulkan backend emits buffer barriers as a global <c>VkMemoryBarrier2</c>, which orders the
+    /// given stages' accesses to every buffer, not only the one passed.
+    /// </para>
     /// </summary>
     public static readonly BarrierDescriptor DrawReadToCullWrite = new(
         PipelineStageFlags.DrawIndirect | PipelineStageFlags.VertexShader,
@@ -42,7 +49,10 @@ public sealed class GpuCuller : IDisposable
     /// Creates the culling pipelines and the view-constant ring buffer.
     /// </summary>
     /// <param name="context">The graphics context.</param>
-    /// <param name="maxViewsPerFrame">The maximum number of <see cref="SetView"/> calls per frame.</param>
+    /// <param name="maxViewsPerFrame">
+    /// The expected number of <see cref="SetView"/> calls per render, used to size the ring buffer up
+    /// front. More calls are safe: the ring grows.
+    /// </param>
     /// <param name="debugName">Debug label of the view-constant ring buffer.</param>
     public GpuCuller(IContext context, int maxViewsPerFrame, string debugName)
     {

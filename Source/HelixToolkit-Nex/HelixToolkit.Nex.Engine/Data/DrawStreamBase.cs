@@ -40,6 +40,14 @@ internal abstract class DrawStreamBase<
     private bool _needsRebuild = true;
     private IEventSubscription? _instChangeSub;
 
+    // Content versions of the GPU ring slots (see RingElementBuffer.CurrentVersion). Each rebuild and
+    // each batch of incremental updates gets a new version; _drawVersions[i] is the version that last
+    // changed draw i. A slot whose version predates the last rebuild needs a full upload; otherwise it
+    // only needs the draws changed after its version.
+    private ulong _version;
+    private ulong _rebuildVersion;
+    private readonly FastList<ulong> _drawVersions = [];
+
     #region IDrawStream Properties
 
     public DrawStreamName StreamName { get; }
@@ -179,6 +187,7 @@ internal abstract class DrawStreamBase<
         _materialRanges.Clear();
         _pendingUpdates.Clear();
         _materialTypes.Clear();
+        _drawVersions.Clear();
         Count = 0;
         return ResultCode.Ok;
     }
@@ -262,6 +271,13 @@ internal abstract class DrawStreamBase<
         // Compute material ranges and write DrawCmdIndex/DrawCategory back to entities
         ComputeRangesAndWriteBack();
 
+        _rebuildVersion = ++_version;
+        _drawVersions.Clear();
+        for (var i = 0; i < Count; ++i)
+        {
+            _drawVersions.Add(_rebuildVersion);
+        }
+
         // Upload to GPU
         UploadToGpu();
 
@@ -284,6 +300,10 @@ internal abstract class DrawStreamBase<
 
         using var t = _tracer.BeginScope("IncrementalUpdate");
 
+        // The draws are patched into a fresh ring slot, never the one submits in flight may still
+        // read (issue #176): record what changed, then upload it after advancing the ring.
+        var version = _version + 1;
+        var changed = false;
         foreach (var entity in _pendingUpdates.AsValueEnumerable())
         {
             ref var renderable = ref _renderables[entity];
@@ -307,9 +327,16 @@ internal abstract class DrawStreamBase<
                 if (localIndex >= 0 && localIndex < list.Count)
                 {
                     list[localIndex] = newDraw;
-                    _buffer!.WriteElement(newDraw, drawIndex);
+                    _drawVersions[drawIndex] = version;
+                    changed = true;
                 }
             }
+        }
+
+        if (changed)
+        {
+            _version = version;
+            UploadToGpu();
         }
 
         _pendingUpdates.Clear();
@@ -367,7 +394,9 @@ internal abstract class DrawStreamBase<
     }
 
     /// <summary>
-    /// Advances the ring buffer and uploads all draw commands contiguously, sorted by material.
+    /// Advances the ring buffer, then brings the new slot up to date: uploads all draw commands
+    /// contiguously, sorted by material, if the slot predates the last rebuild (or is fresh), or else
+    /// only the draws changed since the slot was last written.
     /// </summary>
     private void UploadToGpu()
     {
@@ -375,17 +404,36 @@ internal abstract class DrawStreamBase<
             return;
 
         _buffer.Advance();
-        _buffer.EnsureCapacity((int)Count);
-
-        var byteOffset = 0;
-        foreach (var (_, list) in _drawsByMaterial)
+        if (_buffer.CurrentVersion < _rebuildVersion)
         {
-            if (list.Count > 0)
+            _buffer.EnsureCapacity((int)Count);
+            var byteOffset = 0;
+            foreach (var (_, list) in _drawsByMaterial)
             {
-                _buffer.Upload(list, byteOffset);
-                byteOffset += list.Count * (int)GetDrawCommandSize();
+                if (list.Count > 0)
+                {
+                    _buffer.Upload(list, byteOffset);
+                    byteOffset += list.Count * (int)GetDrawCommandSize();
+                }
             }
         }
+        else
+        {
+            var slotVersion = _buffer.CurrentVersion;
+            foreach (var (matId, range) in _materialRanges.AsValueEnumerable())
+            {
+                var list = _drawsByMaterial[matId];
+                for (var i = 0; i < list.Count; ++i)
+                {
+                    var drawIndex = (int)range.Start + i;
+                    if (_drawVersions[drawIndex] > slotVersion)
+                    {
+                        _buffer.WriteElement(ref list.At(i), drawIndex);
+                    }
+                }
+            }
+        }
+        _buffer.CurrentVersion = _version;
     }
 
     #endregion

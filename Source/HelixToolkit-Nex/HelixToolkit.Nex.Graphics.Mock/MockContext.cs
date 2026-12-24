@@ -26,6 +26,7 @@ public class MockContext : IContext
     private readonly ConcurrentDictionary<QueryPoolHandle, MockQueryPoolData> _queryPools = new();
 
     private ushort _handleCounter = 1;
+    private uint _submitCounter;
     private readonly object _handleLock = new();
     private bool _isInitialized = false;
 
@@ -35,6 +36,65 @@ public class MockContext : IContext
     public bool IsInitialized => _isInitialized;
 
     public bool SupportsSubpass { get; private set; } = true;
+
+    private readonly HashSet<ulong> _pendingSubmits = [];
+    private readonly SubmitTimeline _submitTimeline;
+
+    /// <summary>
+    /// Creates a mock context.
+    /// </summary>
+    public MockContext()
+    {
+        _submitTimeline = new SubmitTimeline(this);
+    }
+
+    /// <inheritdoc/>
+    public SubmitTimeline SubmitTimeline => _submitTimeline;
+
+    /// <summary>
+    /// Gets or sets whether submits complete as soon as they are made (the default). When
+    /// <see langword="false"/>, a submit stays in flight (<see cref="IsReady"/> returns
+    /// <see langword="false"/>) until <see cref="CompleteSubmit"/>, <see cref="CompleteAllSubmits"/>,
+    /// <see cref="Wait(in SubmitHandle, bool)"/> or <see cref="WaitAll"/>, which lets tests hold
+    /// several frames in flight.
+    /// </summary>
+    public bool CompleteSubmitsImmediately { get; set; } = true;
+
+    /// <summary>
+    /// Gets the number of submits that are still in flight.
+    /// </summary>
+    public int PendingSubmitCount
+    {
+        get
+        {
+            lock (_pendingSubmits)
+            {
+                return _pendingSubmits.Count;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Completes the submit identified by <paramref name="handle"/>.
+    /// </summary>
+    public void CompleteSubmit(in SubmitHandle handle)
+    {
+        lock (_pendingSubmits)
+        {
+            _pendingSubmits.Remove(handle.Handle);
+        }
+    }
+
+    /// <summary>
+    /// Completes every submit still in flight.
+    /// </summary>
+    public void CompleteAllSubmits()
+    {
+        lock (_pendingSubmits)
+        {
+            _pendingSubmits.Clear();
+        }
+    }
 
     /// <summary>
     /// Gets whether the context has been disposed.
@@ -145,6 +205,7 @@ public class MockContext : IContext
         _queryPools.Clear();
         AcquiredCommandBuffers.Clear();
         SubmittedCommands.Clear();
+        CompleteAllSubmits();
 
         _isInitialized = false;
         return ResultCode.Ok;
@@ -184,16 +245,28 @@ public class MockContext : IContext
                 nameof(commandBuffer)
             );
 
-        var submitHandle = new SubmitHandle { BufferIndex = _handleCounter++, SubmitId = 1 };
+        SubmitHandle submitHandle;
+        lock (_handleLock)
+        {
+            submitHandle = new SubmitHandle { BufferIndex = _handleCounter++, SubmitId = ++_submitCounter };
+        }
         SubmittedCommands.Add((commandBuffer, submitHandle, present));
         mockCmdBuffer.IsSubmitted = true;
+        if (!CompleteSubmitsImmediately)
+        {
+            lock (_pendingSubmits)
+            {
+                _pendingSubmits.Add(submitHandle.Handle);
+            }
+        }
+        SubmitTimeline.OnSubmitted(submitHandle);
 
         return submitHandle;
     }
 
     public void Wait(in SubmitHandle handle)
     {
-        // Mock: immediately complete
+        Wait(handle, reset: true);
     }
 
     public ResultCode CreateBuffer(
@@ -616,14 +689,30 @@ public class MockContext : IContext
         levels = 0;
     }
 
-    public void WaitAll(bool reset) { }
+    public void WaitAll(bool reset)
+    {
+        CompleteAllSubmits();
+    }
 
     public bool IsReady(in SubmitHandle handle)
     {
-        return true;
+        lock (_pendingSubmits)
+        {
+            return !_pendingSubmits.Contains(handle.Handle);
+        }
     }
 
-    public void Wait(in SubmitHandle handle, bool reset = true) { }
+    public void Wait(in SubmitHandle handle, bool reset = true)
+    {
+        if (handle.Empty)
+        {
+            CompleteAllSubmits();
+        }
+        else
+        {
+            CompleteSubmit(handle);
+        }
+    }
 
     public virtual ResultCode GetBufferSubData(
         in BufferHandle handle,
