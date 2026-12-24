@@ -1,4 +1,3 @@
-```markdown
 # HelixToolkit.Nex.Graphics.Mock
 
 The `HelixToolkit.Nex.Graphics.Mock` package provides mock implementations of graphics interfaces for unit testing within the HelixToolkit.Nex 3D graphics engine. It allows developers to simulate graphics operations without requiring actual GPU access, facilitating the testing of rendering logic and command buffer management in a controlled environment.
@@ -25,7 +24,7 @@ The `HelixToolkit.Nex.Graphics.Mock` package is designed to fit seamlessly into 
   - **GenerateMipmap**: Method to simulate mipmap generation for a texture.
   - **WaitAll**: Method to simulate waiting for all operations to complete.
   - **IsReady**: Method to check if a submit handle is ready. Submits complete immediately unless `CompleteSubmitsImmediately` is `false`.
-  - **Wait**: Overloaded method to simulate waiting on a submit handle with an optional reset parameter; completes that submit.
+  - **Wait**: Overloaded method to simulate waiting on a submit handle with an optional reset parameter; completes that submit. An empty handle completes all in-flight submits.
   - **CompleteSubmitsImmediately**: When `false`, submits stay in flight until `CompleteSubmit`, `CompleteAllSubmits`, `Wait` or `WaitAll`, so tests can hold several frames in flight.
   - **CompleteSubmit** / **CompleteAllSubmits** / **PendingSubmitCount**: Control and inspect in-flight submits.
   - **SubmitTimeline**: Implements `IContext.SubmitTimeline`; every `Submit` is recorded on it.
@@ -175,4 +174,3 @@ context.MarkHostWrite(buffer.Handle, offset: 0, size: 512);
 - **MarkHostWrite**: Added method to `MockContext` to simulate marking a buffer range as written by the host.
 - **Barrier Overloads**: Added overloads to `MockCommandBuffer` for barrier operations on multiple buffers, with `BarrierPreset`, `BarrierDescriptor`, `PipelineStageFlags`, and `AccessFlags`.
 - **ImageBarrier Methods**: Added methods to `MockCommandBuffer` for image barrier operations with `ImageTransition` and `BarrierDescriptor`.
-```
