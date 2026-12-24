@@ -387,6 +387,142 @@ public class ShadowMapRenderingTests
         Assert.AreEqual(lit, softLit, lit * 0.05f, $"Wide filter must not self-shadow lit ground: {softLit} vs {lit}.");
     }
 
+    private static byte[] Download(TextureResource target, int width, int height)
+    {
+        var pixels = new byte[width * height * 4];
+        var handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
+        try
+        {
+            var result = _context!.Download(
+                target,
+                new TextureRangeDesc { Dimensions = new Dimensions((uint)width, (uint)height, 1) },
+                handle.AddrOfPinnedObject(),
+                (uint)pixels.Length
+            );
+            Assert.AreEqual(ResultCode.Ok, result, "Readback of the render target failed.");
+        }
+        finally
+        {
+            handle.Free();
+        }
+        return pixels;
+    }
+
+    private static int CountDifferentPixels(byte[] a, byte[] b, int tolerance)
+    {
+        var count = 0;
+        for (var i = 0; i < a.Length; i += 4)
+        {
+            if (
+                Math.Abs(a[i] - b[i]) > tolerance
+                || Math.Abs(a[i + 1] - b[i + 1]) > tolerance
+                || Math.Abs(a[i + 2] - b[i + 2]) > tolerance
+            )
+            {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    [TestMethod]
+    public void SeveralRenderContextsPerSubmit_WithShadows_EachMatchesItsOwnRender()
+    {
+        // Several viewports recorded into one command buffer (like the ImGui editor sample) advance
+        // every per-render constant ring (frame constants, cull views, shadow cascades) several times
+        // per submit. Each viewport must still render with its own camera and shadows, exactly as when
+        // it is rendered alone. Large, with a wide shadow filter, so the GPU is likely still busy with
+        // one viewport while the CPU records the next: a ring slot reused too early then shows up as a
+        // wrong image. (The mock-backend ring tests reproduce the overwrite deterministically.)
+        using var scene = CreateScene(withShadowMapNode: true, width: 1024, height: 1024);
+        scene.RenderContext.ShadowMap.Softness = 0.3f;
+        scene.RenderContext.ShadowMap.FilterSamples = 64;
+        var cameras = new[]
+        {
+            scene.Camera,
+            new PerspectiveCamera { Position = new Vector3(12, 10, 2), Target = Vector3.Zero, FarPlane = 200 },
+            new PerspectiveCamera { Position = new Vector3(-8, 14, -8), Target = Vector3.Zero, FarPlane = 200 },
+        };
+        var contexts = new RenderContext[cameras.Length];
+        var targets = new TextureResource[cameras.Length];
+        contexts[0] = scene.RenderContext;
+        targets[0] = scene.Target;
+        for (var i = 1; i < cameras.Length; ++i)
+        {
+            contexts[i] = scene.Engine.CreateRenderContext();
+            contexts[i].Initialize();
+            contexts[i].ShadowMap.Softness = scene.RenderContext.ShadowMap.Softness;
+            contexts[i].ShadowMap.FilterSamples = scene.RenderContext.ShadowMap.FilterSamples;
+            targets[i] = _context!.CreateRenderTarget2D(
+                Format.RGBA_UN8,
+                (uint)scene.Width,
+                (uint)scene.Height,
+                debugName: $"ShadowTestTarget{i}"
+            );
+        }
+        try
+        {
+            var size = new Size(scene.Width, scene.Height);
+
+            // References: each viewport alone, one render per submit.
+            var references = new byte[cameras.Length][];
+            for (var v = 0; v < cameras.Length; ++v)
+            {
+                for (var f = 0; f < 4; ++f)
+                {
+                    contexts[v].Update(size, cameras[v]);
+                    scene.Engine.BeginFrame();
+                    var cmd = scene.Engine.RenderOffscreen(contexts[v], scene.World, targets[v]);
+                    scene.Engine.Submit(cmd, TextureHandle.Null);
+                }
+                _context!.WaitAll();
+                references[v] = Download(targets[v], scene.Width, scene.Height);
+                Assert.IsTrue(contexts[v].ShadowMap.ActiveCascadeCount > 0, $"Viewport {v} should render shadows.");
+            }
+            for (var v = 1; v < cameras.Length; ++v)
+            {
+                var distinct = CountDifferentPixels(references[0], references[v], 8);
+                Assert.IsTrue(
+                    distinct > scene.Width * scene.Height / 40,
+                    $"Camera {v} should see a different image than camera 0 ({distinct} pixels differ)."
+                );
+            }
+
+            // All viewports in one command buffer per submit, several frames in flight.
+            for (var f = 0; f < 6; ++f)
+            {
+                scene.Engine.BeginFrame();
+                ICommandBuffer? cmd = null;
+                for (var v = 0; v < cameras.Length; ++v)
+                {
+                    contexts[v].Update(size, cameras[v]);
+                    cmd = scene.Engine.RenderOffscreen(contexts[v], scene.World, targets[v], cmd);
+                }
+                scene.Engine.Submit(cmd!, TextureHandle.Null);
+            }
+            _context!.WaitAll();
+
+            for (var v = 0; v < cameras.Length; ++v)
+            {
+                var pixels = Download(targets[v], scene.Width, scene.Height);
+                var different = CountDifferentPixels(references[v], pixels, 4);
+                Assert.IsTrue(
+                    different <= scene.Width * scene.Height / 200,
+                    $"Viewport {v} differs from its own render in {different} pixels."
+                );
+            }
+        }
+        finally
+        {
+            _context!.WaitAll();
+            for (var i = 1; i < cameras.Length; ++i)
+            {
+                targets[i].Dispose();
+                contexts[i].Teardown();
+            }
+        }
+    }
+
     /// <summary>
     /// Measures the GPU time of a 1920x1080 frame whose ground fills the view, for each shadow filter
     /// setting. Prints the median frame time; asserts only that timestamps were read.

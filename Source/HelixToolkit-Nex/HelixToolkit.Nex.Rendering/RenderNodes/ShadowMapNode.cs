@@ -31,7 +31,8 @@ public sealed class ShadowMapNode : RenderNode
 
     private static readonly ILogger _logger = LogManager.Create<ShadowMapNode>();
 
-    // One cull per cascade, plus the pass-through restore when the camera cull is disabled.
+    // One cull per cascade, plus the pass-through restore when the camera cull is disabled. Only sizes
+    // the rings up front: they grow when several viewports render per submit.
     private const int MaxCullViewsPerFrame = ShadowMapConfig.MaxCascades + 1;
 
     private RenderPipelineResource _pipeline = RenderPipelineResource.Null;

@@ -31,7 +31,9 @@ HelixToolkit.Nex.Graphics is a core component of the HelixToolkit.Nex engine, re
 | `Dependencies`         | Manages dependencies for command buffer submissions.                       |
 | `DependencyScope`      | Provides a scoped management for dependencies.                             |
 | `ElementBuffer<T>`     | Represents a buffer for storing elements of type `T`.                      |
-| `RingElementBuffer<T>` | Manages a ring buffer for dynamic element storage.                         |
+| `RingElementBuffer<T>` | Ring of `ElementBuffer<T>` slots for per-frame data; reuses a slot only after the submits reading it complete, grows otherwise. |
+| `RingFixSizeBuffer<T>` | Ring of single-struct buffers for per-frame or per-view constants; same slot retirement as `RingElementBuffer<T>`. |
+| `SubmitTimeline`       | Numbers a context's submits (`IContext.SubmitTimeline`) and reports which have completed on the GPU. |
 | `SamplerStateDesc`     | Describes the configuration for a texture sampler.                         |
 | `DepthState`           | Describes depth test configuration, including new `ReadOnlyInvZBias`.      |
 | `Format`               | Enum describing texture and buffer formats, including new `A_UN8`.         |
@@ -131,6 +133,47 @@ if (!barrierCreated)
     // Handle error
 }
 ```
+
+### Per-Frame Ring Buffers
+
+`RingFixSizeBuffer<T>` and `RingElementBuffer<T>` never overwrite data a submit still in flight may
+read. Advance before each write; any number of advances per submit is safe (several viewports
+recorded into one command buffer, several views per render). Each advance between two submits keeps
+its own slot until the submit it was recorded for completes, so memory grows with the number of
+advances per submit. Past 256 slots the ring waits for its oldest slot instead of growing, but only
+when that slot belongs to a submit already sent; slots for the submit still being recorded can't be
+waited for, so the ring keeps growing. The ring size passed to the constructor
+is only the initial size: when the oldest slot is still in flight the ring grows by one slot instead
+of overwriting it, so after warm-up advancing allocates nothing.
+
+```csharp
+// One slot per view; sized for the common case, grows if more views are culled per submit.
+var constants = new RingFixSizeBuffer<CullingConstants>(
+    context, (int)GraphicsSettings.MaxFrameInFlight * viewsPerRender, debugName: "CullConst");
+
+foreach (var view in views)
+{
+    var data = BuildConstants(view);
+    constants.AdvanceAndUpdate(ref data);              // never a slot in-flight work reads
+    cmd.PushConstants(new MyPC { Constants = constants.GpuAddress }); // read the address after the advance
+    // ... dispatch / draw for this view
+}
+```
+
+Rules:
+- Write only the current slot, and only after `Advance` in the same submit. Fetch `Buffer` /
+  `GpuAddress` after the last advance that the GPU work should see.
+- A slot is tagged with `SubmitTimeline.NextSerial` when the ring leaves it and is reused once that
+  submit has completed. Every `IContext.Submit` must call `SubmitTimeline.OnSubmitted` (the Vulkan
+  and mock contexts do).
+- A reused `RingElementBuffer<T>` slot still holds its last write; a slot added by growth is empty.
+  Writers that patch only changed elements track what each slot holds with `CurrentVersion` and
+  upload everything when the slot predates their last full upload.
+- Expect one slot more than the frames in flight in steady state: a ring cannot tell whether the
+  submit being recorded reads the slot it leaves, so it assumes it does. A ring advanced once per
+  frame with `MaxFrameInFlight = 2` settles at 3 slots.
+- `AdvanceWithCopy` copies on the GPU timeline: patch the new slot with recorded commands
+  (`ICommandBuffer.UpdateBuffer`), not host writes, which the copy would overwrite.
 
 ### Using RingElementBuffer with State-Based Write
 
@@ -243,6 +286,18 @@ commandBuffer.CopyTextureToBuffer(
     layers: new TextureLayers(0, 1)
 );
 ```
+
+## Recent Changes
+
+- **Fence-retired ring buffers**: `RingFixSizeBuffer<T>` and `RingElementBuffer<T>` reuse a slot only
+  after every submit that may read it has completed, and grow by a slot otherwise. Several renders or
+  views per submit no longer overwrite constants the GPU is still reading. `RingSize` can now grow;
+  the constructor's ring size is the initial size.
+- **`SubmitTimeline`** / **`IContext.SubmitTimeline`**: new. Numbers submits and reports completion
+  (`NextSerial`, `CompletedSerial`, `IsCompleted`, `WaitFor`). Context implementations must call
+  `OnSubmitted` from `Submit`.
+- **`RingElementBuffer<T>.CurrentVersion`**: new, per-slot content version for writers that patch
+  only changed elements.
 
 ## Architecture Notes
 

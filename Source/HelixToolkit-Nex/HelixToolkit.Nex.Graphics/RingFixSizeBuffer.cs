@@ -2,11 +2,14 @@ namespace HelixToolkit.Nex.Graphics;
 
 /// <summary>
 /// A ring buffer that maintains multiple fixed-size GPU buffers, each exactly <c>sizeof(T)</c> bytes.
-/// Rotates through them each frame to avoid GPU/CPU contention when uploading a single struct per frame,
-/// such as per-frame uniform or push-constant data.
+/// Rotates through them to avoid GPU/CPU contention when uploading a single struct, such as per-frame
+/// or per-view constants.
 /// <para>
-/// The number of internal buffers (ring size) should match the swapchain image count so that every
-/// in-flight frame has its own private buffer.
+/// Call <see cref="Advance"/> (or an <c>AdvanceAndUpdate</c> overload) before each write. A slot is
+/// reused only once every submit that may read it has completed (tracked by the context's
+/// <see cref="IContext.SubmitTimeline"/>); if the oldest slot is still in flight the ring grows by one
+/// slot instead of overwriting it. Any number of advances per submit is therefore safe, and the
+/// initial ring size is only a hint: after warm-up, advancing allocates nothing.
 /// </para>
 /// </summary>
 /// <typeparam name="T">The unmanaged struct type stored in each buffer.</typeparam>
@@ -16,12 +19,18 @@ public sealed class RingFixSizeBuffer<T> : IDisposable
     private static readonly ILogger _logger = LogManager.Create<RingFixSizeBuffer<T>>();
 
     private readonly IContext _context;
-    private readonly BufferResource[] _buffers;
+    private readonly RingSlotSchedule _schedule;
+    private readonly BufferUsageBits _usage;
+    private readonly StorageType _storage;
+    private readonly string? _debugName;
+    private BufferResource[] _buffers;
     private int _currentIndex;
+    private int _createdCount;
     private bool _disposed;
 
     /// <summary>
-    /// Gets the number of buffer slots in the ring.
+    /// Gets the number of buffer slots in the ring. Starts at the constructor's ring size and grows
+    /// when every slot is still in flight on <see cref="Advance"/>.
     /// </summary>
     public int RingSize => _buffers.Length;
 
@@ -56,10 +65,12 @@ public sealed class RingFixSizeBuffer<T> : IDisposable
     /// </summary>
     /// <param name="context">The graphics context for GPU buffer creation.</param>
     /// <param name="ringSize">
-    /// Number of buffer slots. Should match the number of in-flight frames
-    /// (e.g., <see cref="IContext.GetNumSwapchainImages"/>).
+    /// Initial number of buffer slots: the expected number of advances per frame times the number of
+    /// frames in flight (e.g., <see cref="GraphicsSettings.MaxFrameInFlight"/>). The ring grows past it
+    /// when needed.
     /// </param>
     /// <param name="usage">Buffer usage flags applied to every slot.</param>
+    /// <param name="hostVisible">Whether the slots are host visible, so writes go directly to mapped memory.</param>
     /// <param name="debugName">Optional debug label prefix. Each slot is suffixed with its index.</param>
     public RingFixSizeBuffer(
         IContext context,
@@ -71,30 +82,43 @@ public sealed class RingFixSizeBuffer<T> : IDisposable
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(ringSize, 1, nameof(ringSize));
         _context = context;
-        _buffers = new BufferResource[ringSize];
-        var storage = StorageType.Device;
+        _usage = usage;
+        _debugName = debugName;
+        _storage = StorageType.Device;
         if (hostVisible)
         {
-            storage |= StorageType.HostVisible;
+            _storage |= StorageType.HostVisible;
         }
+        _schedule = new RingSlotSchedule(context.SubmitTimeline, ringSize, $"ring_{debugName ?? ""}");
+        _buffers = new BufferResource[ringSize];
         for (int i = 0; i < ringSize; i++)
         {
-            _buffers[i] = context.CreateBuffer(
-                new T(),
-                usage,
-                storage,
-                $"ring_{debugName ?? ""}[{i}]"
-            );
+            _buffers[i] = CreateSlot();
         }
     }
 
+    private BufferResource CreateSlot()
+    {
+        return _context.CreateBuffer(
+            new T(),
+            _usage,
+            _storage,
+            $"ring_{_debugName ?? ""}[{_createdCount++}]"
+        );
+    }
+
     /// <summary>
-    /// Advances the ring to the next buffer slot. Call this once per frame
-    /// <b>before</b> writing any data.
+    /// Advances the ring to the next buffer slot. Call this <b>before</b> writing any data, each time
+    /// new data is written: the slot it moves to is never one that a submit still in flight may read.
+    /// Readers must fetch <see cref="Current"/> / <see cref="GpuAddress"/> after the advance.
     /// </summary>
     public void Advance()
     {
-        _currentIndex = (_currentIndex + 1) % _buffers.Length;
+        _currentIndex = _schedule.Advance(out var insert);
+        if (insert)
+        {
+            RingSlotSchedule.InsertAt(ref _buffers, _currentIndex, CreateSlot());
+        }
     }
 
     /// <summary>
