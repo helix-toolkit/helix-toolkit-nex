@@ -5,7 +5,7 @@ GitHub Actions use the same instructions.
 
 | Skill | Purpose |
 |-------|---------|
-| [skills/review-pr](skills/review-pr/SKILL.md) | Repo-specific PR / branch code review |
+| [skills/review-pr](skills/review-pr/SKILL.md) | Repo-specific PR / branch code review: convention checklist plus a defect hunt for silent rendering bugs |
 
 ## Run locally
 
