@@ -51,11 +51,17 @@ internal sealed class VulkanTransferQueue : IDisposable
     private readonly Thread _workerThread;
     private volatile bool _disposed;
 
+    /// <summary>Whether <see cref="Dispose()"/> was called, even if it is still waiting.</summary>
+    internal bool IsDisposed => _disposed;
+
     private struct TransferSlot
     {
         public VkCommandBuffer CommandBuffer;
         public VkFence Fence;
         public bool InUse;
+
+        /// <summary>Whether the fence belongs to a submit and was not reset yet.</summary>
+        public bool Submitted;
     }
 
     // Base request: uses a delegate to complete the typed AsyncUploadHandle<THandle>
@@ -227,7 +233,7 @@ internal sealed class VulkanTransferQueue : IDisposable
             throw new ArgumentException("Data array length is less than count", nameof(data));
         var uploadHandle = new AsyncUploadHandle<BufferHandle>();
         var captured = destBuffer; // capture for closure
-        _uploadQueue.Add(
+        Enqueue(
             new BufferUploadRequest<T>(
                 result => uploadHandle.Complete(result, captured),
                 destBuffer,
@@ -257,7 +263,7 @@ internal sealed class VulkanTransferQueue : IDisposable
             return AsyncUploadHandle<TextureHandle>.CreateCompleted(ResultCode.Ok, destTexture);
         var uploadHandle = new AsyncUploadHandle<TextureHandle>();
         var captured = destTexture; // capture for closure
-        _uploadQueue.Add(
+        Enqueue(
             new TextureUploadRequest<T>(
                 result => uploadHandle.Complete(result, captured),
                 destTexture,
@@ -267,6 +273,19 @@ internal sealed class VulkanTransferQueue : IDisposable
             )
         );
         return uploadHandle;
+    }
+
+    private void Enqueue(UploadRequest request)
+    {
+        try
+        {
+            _uploadQueue.Add(request);
+        }
+        catch (InvalidOperationException)
+        {
+            // The queue was closed by Dispose, possibly while this call waited for free space
+            request.Complete(ResultCode.InvalidState);
+        }
     }
 
     /// <summary>
@@ -280,19 +299,43 @@ internal sealed class VulkanTransferQueue : IDisposable
             {
                 for (int i = 0; i < KMaxInflightTransfers; i++)
                 {
-                    if (_slots[i].InUse)
+                    if (_slots[i].Submitted)
                     {
                         var fence = _slots[i].Fence;
-                        VK.vkWaitForFences(_device, 1, &fence, VkBool32.True, ulong.MaxValue);
+                        VulkanWait.ForFences(_device, 1, &fence);
                         VK.vkResetFences(_device, 1, &fence);
                         VK.vkResetCommandBuffer(
                             _slots[i].CommandBuffer,
                             new VkCommandBufferResetFlags()
                         );
                         _slots[i].InUse = false;
+                        _slots[i].Submitted = false;
                     }
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// Waits for the submitted transfers and runs the action before another one can be submitted.
+    /// </summary>
+    public void RunWhileIdle(Action action)
+    {
+        lock (_lock)
+        {
+            unsafe
+            {
+                for (int i = 0; i < KMaxInflightTransfers; i++)
+                {
+                    if (_slots[i].Submitted)
+                    {
+                        // The worker resets the fence, it may be waiting for it as well
+                        var fence = _slots[i].Fence;
+                        VulkanWait.ForFences(_device, 1, &fence);
+                    }
+                }
+            }
+            action();
         }
     }
 
@@ -303,7 +346,11 @@ internal sealed class VulkanTransferQueue : IDisposable
             foreach (var request in _uploadQueue.GetConsumingEnumerable())
             {
                 if (_disposed)
-                    break;
+                {
+                    // Complete the requests still queued, somebody may be awaiting them
+                    request.Complete(ResultCode.InvalidState);
+                    continue;
+                }
 
                 try
                 {
@@ -340,29 +387,88 @@ internal sealed class VulkanTransferQueue : IDisposable
     private void ProcessBufferUpload(BufferUploadRequest request)
     {
         var destBuffer = _ctx.BuffersPool.Get(request.DestBuffer);
-        if (destBuffer is null || !destBuffer.Valid)
+        if (destBuffer is null || !destBuffer.TryBeginTransfer())
         {
             request.Complete(ResultCode.InvalidState);
             return;
         }
+        var completed = true;
+        ResultCode result;
+        try
+        {
+            result = TransferToBuffer(request, destBuffer);
+        }
+        catch (GpuWaitTimeoutException)
+        {
+            // The GPU may still write to the buffer, so it is never freed
+            completed = false;
+            throw;
+        }
+        finally
+        {
+            if (completed)
+            {
+                destBuffer.EndTransfer();
+            }
+        }
+        request.Complete(result);
+    }
+
+    private ResultCode TransferToBuffer(BufferUploadRequest request, VulkanBuffer destBuffer)
+    {
         var dstVersion = destBuffer.DirtyVersion;
-        int slotIndex = AcquireSlot();
-        ref var slot = ref _slots[slotIndex];
 
         var stagingBuf = _ctx.BuffersPool.Get(_stagingBuffer.Handle);
         if (stagingBuf is null || !stagingBuf.Valid)
         {
-            request.Complete(ResultCode.InvalidState);
-            return;
+            return ResultCode.InvalidState;
         }
 
-        var dataSize = request.DataSize;
+        // Data larger than the staging buffer is transferred in several steps
+        var capacity = (uint)Math.Min(stagingBuf.BufferSize, KStagingBufferSize);
+        unsafe
+        {
+            using var src = request.Pin();
+            for (uint done = 0; done < request.DataSize;)
+            {
+                if (_disposed)
+                {
+                    return ResultCode.InvalidState;
+                }
+                var chunkSize = Math.Min(request.DataSize - done, capacity);
+                CopyToBuffer(
+                    stagingBuf,
+                    capacity,
+                    destBuffer,
+                    request.Offset + done,
+                    (nint)((byte*)src.Pointer + done),
+                    chunkSize
+                );
+                done += chunkSize;
+            }
+        }
+        destBuffer.TryClearDirty(dstVersion);
+        return ResultCode.Ok;
+    }
 
-        // Ensure staging buffer has enough space
+    /// <summary>
+    /// Copies data that fits the staging buffer to the destination and waits for the transfer.
+    /// </summary>
+    private void CopyToBuffer(
+        VulkanBuffer stagingBuf,
+        uint capacity,
+        VulkanBuffer destBuffer,
+        uint destOffset,
+        nint data,
+        uint dataSize
+    )
+    {
+        // Reserve staging space before acquiring a slot: WaitAllSlots would otherwise wait for the fence
+        // of the slot acquired here, which nothing has submitted yet.
         uint stagingOffset;
         lock (_lock)
         {
-            if (_stagingBufferOffset + dataSize > KStagingBufferSize)
+            if (_stagingBufferOffset + dataSize > capacity)
             {
                 // Reset staging offset - wait for all inflight transfers first
                 WaitAllSlots();
@@ -372,14 +478,48 @@ internal sealed class VulkanTransferQueue : IDisposable
             _stagingBufferOffset += Alignment.GetAlignedSize(dataSize, KStagingAlignment);
         }
 
-        // Copy data to staging buffer
-        unsafe
+        stagingBuf.BufferSubData(stagingOffset, dataSize, data);
+
+        ref var slot = ref _slots[AcquireSlot()];
+        try
         {
-            using var src = request.Pin();
-            stagingBuf.BufferSubData(stagingOffset, dataSize, (nint)src.Pointer);
+            RecordAndSubmitCopy(ref slot, stagingBuf, stagingOffset, destBuffer, destOffset, dataSize);
+        }
+        catch
+        {
+            // Nothing was submitted, so the fence will never be signaled
+            lock (_lock)
+            {
+                slot.InUse = false;
+            }
+            throw;
         }
 
-        // Record transfer command
+        // Wait for this specific transfer and signal completion
+        unsafe
+        {
+            var fence = slot.Fence;
+            VulkanWait.ForFences(_device, 1, &fence);
+            // Inside the lock, RunWhileIdle may be waiting for the same fence
+            lock (_lock)
+            {
+                VK.vkResetFences(_device, 1, &fence);
+                VK.vkResetCommandBuffer(slot.CommandBuffer, new VkCommandBufferResetFlags());
+                slot.Submitted = false;
+                slot.InUse = false;
+            }
+        }
+    }
+
+    private void RecordAndSubmitCopy(
+        ref TransferSlot slot,
+        VulkanBuffer stagingBuf,
+        uint stagingOffset,
+        VulkanBuffer destBuffer,
+        uint destOffset,
+        uint dataSize
+    )
+    {
         unsafe
         {
             VkCommandBufferBeginInfo bi = new()
@@ -391,7 +531,7 @@ internal sealed class VulkanTransferQueue : IDisposable
             VkBufferCopy copy = new()
             {
                 srcOffset = stagingOffset,
-                dstOffset = request.Offset,
+                dstOffset = destOffset,
                 size = dataSize,
             };
             VK.vkCmdCopyBuffer(
@@ -414,7 +554,7 @@ internal sealed class VulkanTransferQueue : IDisposable
                     srcQueueFamilyIndex = _transferQueueFamilyIndex,
                     dstQueueFamilyIndex = _graphicsQueueFamilyIndex,
                     buffer = destBuffer.VkBuffer,
-                    offset = request.Offset,
+                    offset = destOffset,
                     size = dataSize,
                 };
                 VkDependencyInfo depInfo = new()
@@ -436,7 +576,7 @@ internal sealed class VulkanTransferQueue : IDisposable
                     srcQueueFamilyIndex = VK.VK_QUEUE_FAMILY_IGNORED,
                     dstQueueFamilyIndex = VK.VK_QUEUE_FAMILY_IGNORED,
                     buffer = destBuffer.VkBuffer,
-                    offset = request.Offset,
+                    offset = destOffset,
                     size = dataSize,
                 };
                 VkDependencyInfo depInfo = new()
@@ -460,30 +600,15 @@ internal sealed class VulkanTransferQueue : IDisposable
             lock (_lock)
             {
                 VK.vkQueueSubmit2(_transferQueue, 1, &si, slot.Fence).CheckResult();
+                slot.Submitted = true;
             }
         }
-
-        // Wait for this specific transfer and signal completion
-        unsafe
-        {
-            var fence = slot.Fence;
-            VK.vkWaitForFences(_device, 1, &fence, VkBool32.True, ulong.MaxValue).CheckResult();
-            VK.vkResetFences(_device, 1, &fence);
-            VK.vkResetCommandBuffer(slot.CommandBuffer, new VkCommandBufferResetFlags());
-        }
-
-        lock (_lock)
-        {
-            slot.InUse = false;
-        }
-        destBuffer.TryClearDirty(dstVersion);
-        request.Complete(ResultCode.Ok);
     }
 
     private void ProcessTextureUpload(TextureUploadRequest request)
     {
         var destImage = _ctx.TexturesPool.Get(request.DestTexture);
-        if (destImage is null)
+        if (destImage is null || !destImage.TryBeginTransfer())
         {
             request.Complete(ResultCode.InvalidState);
             return;
@@ -493,15 +618,23 @@ internal sealed class VulkanTransferQueue : IDisposable
         // since texture layout transitions and mipmap handling are complex.
         // The async benefit here is that we run it on a background thread.
         ResultCode result;
-        unsafe
+        try
         {
-            using var src = request.Pin();
-            result = _ctx.Upload(
-                request.DestTexture,
-                request.Range,
-                (nint)src.Pointer,
-                request.DataSize
-            );
+            unsafe
+            {
+                using var src = request.Pin();
+                result = _ctx.Upload(
+                    request.DestTexture,
+                    request.Range,
+                    (nint)src.Pointer,
+                    request.DataSize
+                );
+            }
+        }
+        finally
+        {
+            // Copies already submitted are waited for before the image is destroyed
+            destImage.EndTransfer();
         }
 
         request.Complete(result);
@@ -525,8 +658,12 @@ internal sealed class VulkanTransferQueue : IDisposable
                     unsafe
                     {
                         var fence = _slots[i].Fence;
-                        if (VK.vkGetFenceStatus(_device, fence) == VkResult.Success)
+                        if (
+                            _slots[i].Submitted
+                            && VK.vkGetFenceStatus(_device, fence) == VkResult.Success
+                        )
                         {
+                            _slots[i].Submitted = false;
                             VK.vkResetFences(_device, 1, &fence);
                             VK.vkResetCommandBuffer(
                                 _slots[i].CommandBuffer,
@@ -539,6 +676,8 @@ internal sealed class VulkanTransferQueue : IDisposable
                 }
             }
 
+            ObjectDisposedException.ThrowIf(_disposed, this);
+
             // All slots in use, wait briefly
             Thread.Sleep(1);
         }
@@ -550,16 +689,17 @@ internal sealed class VulkanTransferQueue : IDisposable
         {
             for (int i = 0; i < KMaxInflightTransfers; i++)
             {
-                if (_slots[i].InUse)
+                if (_slots[i].Submitted)
                 {
                     var fence = _slots[i].Fence;
-                    VK.vkWaitForFences(_device, 1, &fence, VkBool32.True, ulong.MaxValue);
+                    VulkanWait.ForFences(_device, 1, &fence);
                     VK.vkResetFences(_device, 1, &fence);
                     VK.vkResetCommandBuffer(
                         _slots[i].CommandBuffer,
                         new VkCommandBufferResetFlags()
                     );
                     _slots[i].InUse = false;
+                    _slots[i].Submitted = false;
                 }
             }
         }
@@ -600,9 +740,27 @@ internal sealed class VulkanTransferQueue : IDisposable
             if (disposing)
             {
                 // Wait for worker thread to finish
-                if (_workerThread.IsAlive)
+                // The current upload may wait for the GPU as long as GpuWaitTimeout
+                var gpuTimeout = GraphicsSettings.GpuWaitTimeout;
+                var workerExited = _workerThread.Join(
+                    gpuTimeout == Timeout.InfiniteTimeSpan
+                        ? gpuTimeout
+                        : gpuTimeout + TimeSpan.FromSeconds(5)
+                );
+                if (!workerExited)
                 {
-                    _workerThread.Join(TimeSpan.FromSeconds(5));
+                    _logger.LogError("The async upload thread did not stop in time.");
+                }
+                while (_uploadQueue.TryTake(out var request))
+                {
+                    request.Complete(ResultCode.InvalidState);
+                }
+
+                if (!workerExited)
+                {
+                    // It still uses the fences and command buffers, so they are leaked
+                    _disposedValue = true;
+                    throw new GpuWaitTimeoutException("The async upload thread did not stop in time.");
                 }
 
                 WaitAll();

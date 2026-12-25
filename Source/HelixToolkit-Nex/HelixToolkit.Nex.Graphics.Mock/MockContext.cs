@@ -226,6 +226,19 @@ public class MockContext : IContext
         return cmdBuffer;
     }
 
+    public void Discard(ICommandBuffer commandBuffer)
+    {
+        if (commandBuffer is not MockCommandBuffer mockCmdBuffer)
+            throw new ArgumentException(
+                "Command buffer must be a MockCommandBuffer",
+                nameof(commandBuffer)
+            );
+        if (!mockCmdBuffer.IsSubmitted)
+        {
+            mockCmdBuffer.IsDiscarded = true;
+        }
+    }
+
     public ICommandBuffer CreateSecondaryCommandBuffer()
     {
         var cmdBuffer = new MockCommandBuffer(this, isPrimary: false);

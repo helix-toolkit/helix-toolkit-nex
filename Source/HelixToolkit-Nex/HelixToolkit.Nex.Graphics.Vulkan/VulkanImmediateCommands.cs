@@ -278,12 +278,13 @@ internal sealed class VulkanImmediateCommands : IDisposable
     {
         HxDebug.Assert(_inFlightQueue.Count > 0, "No in-flight buffers to wait on");
 
-        var idx = _inFlightQueue.Dequeue();
+        var idx = _inFlightQueue.Peek();
         var buf = _buffers[idx];
 
         // May have been recycled by Wait() already
         if (buf.IsAvailable)
         {
+            _inFlightQueue.Dequeue();
             _freeStack.Push(idx);
             return;
         }
@@ -291,8 +292,10 @@ internal sealed class VulkanImmediateCommands : IDisposable
         unsafe
         {
             var fence = buf.Fence;
-            VK.vkWaitForFences(_device, 1, &fence, VkBool32.True, ulong.MaxValue).CheckResult();
+            // Stays in flight when this throws
+            VulkanWait.ForFences(_device, 1, &fence);
         }
+        _inFlightQueue.Dequeue();
         buf.Reset();
         _freeStack.Push(idx);
     }
@@ -618,6 +621,56 @@ internal sealed class VulkanImmediateCommands : IDisposable
     }
 
     /// <summary>
+    /// Whether the calling thread acquired the command buffer and has not submitted it yet.
+    /// </summary>
+    public bool IsRecordedByCurrentThread(CommandBuffer cmdBuf)
+    {
+        // Command buffers are pooled, so another thread may be recording into a reused one. That thread
+        // holds the lock then.
+        return Monitor.IsEntered(SubmitLock) && cmdBuf.IsEncoding;
+    }
+
+    /// <summary>
+    /// Makes resources released while recording, or from now on, wait for the last submit instead of the
+    /// given one, which will not happen. Earlier submits may still use them.
+    /// </summary>
+    private void AbandonSubmit(SubmitHandle handle)
+    {
+        if (_nextSubmitHandle.Handle == handle.Handle)
+        {
+            _nextSubmitHandle = _lastSubmitHandle;
+        }
+        // The handles of the upload instance are numbered separately, and no task waits for one that is
+        // not submitted yet.
+        if (ReferenceEquals(this, _context.Immediate))
+        {
+            _context.RetargetDeferredTasks(handle, _lastSubmitHandle);
+        }
+    }
+
+    /// <summary>
+    /// Ends the Acquire→record→Submit span without submitting: drops the recorded commands, returns the
+    /// buffer to the pool and releases the lock entered by <see cref="Acquire"/>. Requires
+    /// <see cref="IsRecordedByCurrentThread"/>.
+    /// </summary>
+    /// <remarks>
+    /// The configured wait semaphore is kept. It belongs to a swapchain image that is already acquired
+    /// and is presented by a later submit.
+    /// </remarks>
+    public void Discard(CommandBuffer cmdBuf)
+    {
+        try
+        {
+            cmdBuf.AbortEncoding();
+            RecycleFailedSubmit(cmdBuf);
+        }
+        finally
+        {
+            Monitor.Exit(SubmitLock);
+        }
+    }
+
+    /// <summary>
     /// Returns a command buffer to the pool after a queue submit failed before it was enqueued,
     /// rolling back any CPU-tracked image layout transitions recorded into it.
     /// Without this the buffer stays neither free nor in flight, and subsequent frames emit
@@ -625,6 +678,8 @@ internal sealed class VulkanImmediateCommands : IDisposable
     /// </summary>
     private void RecycleFailedSubmit(CommandBuffer cmdBuf)
     {
+        // Must happen before the buffer becomes available, which counts as completed
+        AbandonSubmit(cmdBuf.Handle);
         cmdBuf.RollbackImageLayouts();
         try
         {
@@ -648,10 +703,13 @@ internal sealed class VulkanImmediateCommands : IDisposable
 
     #region Semaphore Configuration
 
-    public void WaitSemaphore(in VkSemaphore semaphore)
+    /// <param name="semaphore">The semaphore the next submit waits for.</param>
+    /// <param name="value">The value to wait for if it is a timeline semaphore.</param>
+    public void WaitSemaphore(in VkSemaphore semaphore, uint64_t value = 0)
     {
         HxDebug.Assert(_waitSemaphore.semaphore == VkSemaphore.Null);
         _waitSemaphore.semaphore = semaphore;
+        _waitSemaphore.value = value;
     }
 
     public void SignalSemaphore(in VkSemaphore semaphore, uint64_t signalValue)
@@ -666,6 +724,14 @@ internal sealed class VulkanImmediateCommands : IDisposable
         HxDebug.Assert(_presentSignalSemaphore.semaphore == VkSemaphore.Null);
         _presentSignalSemaphore.semaphore = semaphore;
         _presentSignalSemaphore.stageMask = VkPipelineStageFlags2.AllCommands;
+    }
+
+    /// <summary>
+    /// Forgets the semaphores configured for the next submit, because they are being destroyed.
+    /// </summary>
+    public void ClearSemaphores()
+    {
+        ClearOneShotSemaphores(ref _waitSemaphore, ref _signalSemaphore, ref _presentSignalSemaphore);
     }
 
     public VkSemaphore AcquireLastSubmitSemaphore()
@@ -734,18 +800,41 @@ internal sealed class VulkanImmediateCommands : IDisposable
     }
 
     /// <summary>
+    /// Checks whether the submission has completed, or returns <see langword="false"/> while another
+    /// thread is recording or submitting.
+    /// </summary>
+    public bool IsReadyWithoutBlocking(in SubmitHandle handle)
+    {
+        if (handle.Empty)
+        {
+            return true;
+        }
+        if (!Monitor.TryEnter(SubmitLock))
+        {
+            return false;
+        }
+        try
+        {
+            return IsReady(handle);
+        }
+        finally
+        {
+            Monitor.Exit(SubmitLock);
+        }
+    }
+
+    /// <summary>
     /// Waits for a specific submission to complete. Only resets the buffer if it still
     /// belongs to the same submission (SubmitId matches). Safe to call with stale handles.
     /// </summary>
+    /// <exception cref="GpuWaitTimeoutException">
+    /// The GPU did not finish within <see cref="GraphicsSettings.GpuWaitTimeout"/>.
+    /// </exception>
     public void Wait(in SubmitHandle handle, bool reset = true)
     {
         if (handle.Empty)
         {
-            lock (SubmitLock)
-            {
-                VK.vkDeviceWaitIdle(_device);
-            }
-            return;
+            return; // Nothing was submitted. VulkanContext.WaitDeviceIdle waits for everything.
         }
 
         // Guards the shared free-stack/buffer state against Acquire/Submit on other threads.
@@ -776,7 +865,7 @@ internal sealed class VulkanImmediateCommands : IDisposable
             unsafe
             {
                 var fence = buf.Fence;
-                VK.vkWaitForFences(_device, 1, &fence, VkBool32.True, ulong.MaxValue).CheckResult();
+                VulkanWait.ForFences(_device, 1, &fence);
             }
 
             if (reset)
@@ -810,8 +899,7 @@ internal sealed class VulkanImmediateCommands : IDisposable
 
                 if (numFences > 0)
                 {
-                    VK.vkWaitForFences(_device, numFences, fences, VkBool32.True, ulong.MaxValue)
-                        .CheckResult();
+                    VulkanWait.ForFences(_device, numFences, fences);
                 }
             }
 

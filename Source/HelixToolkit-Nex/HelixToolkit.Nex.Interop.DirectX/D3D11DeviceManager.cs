@@ -33,6 +33,12 @@ public sealed unsafe class D3D11DeviceManager : IDisposable
     public ID3D11DeviceContext DeviceContext => _deviceContext;
 
     /// <summary>
+    /// Gets a value indicating whether the device can no longer be used, for example after a GPU reset
+    /// or a driver update.
+    /// </summary>
+    public bool IsDeviceRemoved => _device.DeviceRemovedReason.Failure;
+
+    /// <summary>
     /// The DXGI adapter LUID as an 8-byte array, matching the format used by
     /// <c>VulkanContextConfig.RequiredDeviceLuid</c>.
     /// </summary>

@@ -487,8 +487,11 @@ internal sealed class LinuxExternalMemoryBridge : IEngineOutputBridge
             pSignalSemaphoreInfos = &signalInfo,
         };
 
-        VK.vkQueueSubmit2(_ctx.GraphicsQueue.GraphicsQueue, 1, &submitInfo, VkFence.Null)
-            .CheckResult("Failed to pre-signal the read-finished semaphore");
+        lock (_ctx.GraphicsQueueLock)
+        {
+            VK.vkQueueSubmit2(_ctx.GraphicsQueue.GraphicsQueue, 1, &submitInfo, VkFence.Null)
+                .CheckResult("Failed to pre-signal the read-finished semaphore");
+        }
     }
 
     /// <summary>

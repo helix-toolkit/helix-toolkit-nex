@@ -378,10 +378,25 @@ internal sealed class VulkanBuffer : IDisposable
         RecordWrite(PipelineStageFlags.Host, AccessFlags.HostWrite);
     }
 
+    #region Transfers
+    private readonly TransferGuard _transferGuard = new();
+
+    /// <inheritdoc cref="TransferGuard.TryBegin"/>
+    public bool TryBeginTransfer() => Valid && _transferGuard.TryBegin();
+
+    /// <inheritdoc cref="TransferGuard.End"/>
+    public void EndTransfer() => _transferGuard.End(_ctx!);
+    #endregion
+
     #region IDisposable Support
     private bool _disposedValue;
 
-    private void Dispose(bool disposing)
+    /// <summary>
+    /// Destroys the native buffer without waiting for submits. Only for buffers the GPU no longer uses.
+    /// </summary>
+    public void DisposeImmediately() => Dispose(disposing: true, immediately: true);
+
+    private void Dispose(bool disposing, bool immediately = false)
     {
         if (!_disposedValue)
         {
@@ -398,12 +413,13 @@ internal sealed class VulkanBuffer : IDisposable
                         Vma.vmaUnmapMemory(_ctx!.VmaAllocator, _vmaAllocation);
                     }
                     var buf = _vkBuffer;
-                    _ctx!.DeferredTask(
+                    _transferGuard.Release(
+                        _ctx!,
                         () =>
                         {
                             Vma.vmaDestroyBuffer(_ctx!.VmaAllocator, buf, _vmaAllocation);
                         },
-                        SubmitHandle.Null
+                        immediately
                     );
                 }
                 else
@@ -414,7 +430,8 @@ internal sealed class VulkanBuffer : IDisposable
                     }
                     var buf = _vkBuffer;
                     var mem = _vkMemory;
-                    _ctx!.DeferredTask(
+                    _transferGuard.Release(
+                        _ctx!,
                         () =>
                         {
                             unsafe
@@ -423,7 +440,7 @@ internal sealed class VulkanBuffer : IDisposable
                                 VK.vkFreeMemory(_ctx!.VkDevice, mem, null);
                             }
                         },
-                        SubmitHandle.Null
+                        immediately
                     );
                 }
             }

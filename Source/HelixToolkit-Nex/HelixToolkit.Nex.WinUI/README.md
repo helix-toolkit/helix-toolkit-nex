@@ -74,6 +74,10 @@ viewport.PointerPressed += (sender, e) =>
 - **Viewport Lifecycle Management**: Introduced `ViewportLifecycle<TSession>` to manage the lifecycle of viewport sessions, ensuring proper resource management and error handling.
 - **Viewport Session Management**: Added `ViewportSession` to encapsulate the native resources used by a loaded viewport surface, improving resource management and synchronization.
 
+## GPU Hangs and Device Loss
+
+When the GPU hangs (see `GraphicsSettings.GpuWaitTimeout`) or the device is lost, the viewport stops rendering, sets `IsEngineFaulted` and raises `EngineFaulted`. Assign a new `Engine` to resume; the viewport then also recreates its D3D11 device.
+
 ## Architecture Notes
 
 - **Design Patterns**: The package uses a component-based architecture, leveraging the Entity Component System (ECS) pattern for managing 3D entities and their behaviors.

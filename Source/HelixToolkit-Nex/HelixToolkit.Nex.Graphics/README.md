@@ -289,6 +289,14 @@ commandBuffer.CopyTextureToBuffer(
 
 ## Recent Changes
 
+- **`IContext.Discard`**: new. Abandons an acquired command buffer when recording fails; without it
+  the buffer blocks every other thread that acquires one. Context implementations must add it.
+- **Async uploads and dispose**: uploads still queued when the context is disposed complete with
+  `ResultCode.InvalidState` instead of never completing.
+- **Bounded GPU waits**: `IContext.Wait` and `WaitAll` throw `GpuWaitTimeoutException` when the GPU does
+  not finish within `GraphicsSettings.GpuWaitTimeout` (default 10 seconds) instead of blocking forever.
+  Raise it for longer submits, or set `Timeout.InfiniteTimeSpan` to restore the old behavior.
+  Disposing a context whose GPU hangs, or whose device is lost, throws too and leaks its native resources.
 - **Fence-retired ring buffers**: `RingFixSizeBuffer<T>` and `RingElementBuffer<T>` reuse a slot only
   after every submit that may read it has completed, and grow by a slot otherwise. Several renders or
   views per submit no longer overwrite constants the GPU is still reading. `RingSize` can now grow;
