@@ -298,13 +298,16 @@ internal class HxVkUtils
         }
     }
 
+    /// <summary>Copies a UTF-8 name into a managed string.</summary>
+    public static string ToName(ReadOnlySpan<byte> name) => System.Text.Encoding.UTF8.GetString(name);
+
     public static void GetOptimalValidationLayers(
-        HashSet<VkUtf8String> availableLayers,
-        List<VkUtf8String> instanceLayers
+        HashSet<string> availableLayers,
+        List<string> instanceLayers
     )
     {
-        List<VkUtf8String> nvidia = [
-            "VK_LAYER_NV_optimus"u8,
+        List<string> nvidia = [
+            "VK_LAYER_NV_optimus",
         ];
         if (ValidateLayers(availableLayers, nvidia))
         {
@@ -312,10 +315,10 @@ internal class HxVkUtils
         }
 
         // The preferred validation layer is "VK_LAYER_KHRONOS_validation"
-        List<VkUtf8String> validationLayers =
+        List<string> validationLayers =
         [
-            "VK_LAYER_KHRONOS_validation"u8,
-            "VK_LAYER_KHRONOS_synchronization2"u8,
+            "VK_LAYER_KHRONOS_validation",
+            "VK_LAYER_KHRONOS_synchronization2",
         ];
 
         if (ValidateLayers(availableLayers, validationLayers))
@@ -325,7 +328,7 @@ internal class HxVkUtils
         }
 
         // Otherwise we fallback to using the LunarG meta layer
-        validationLayers = ["VK_LAYER_LUNARG_standard_validation"u8];
+        validationLayers = ["VK_LAYER_LUNARG_standard_validation"];
 
         if (ValidateLayers(availableLayers, validationLayers))
         {
@@ -336,11 +339,11 @@ internal class HxVkUtils
         // Otherwise we attempt to enable the individual layers that compose the LunarG meta layer since it doesn't exist
         validationLayers =
         [
-            "VK_LAYER_GOOGLE_threading"u8,
-            "VK_LAYER_LUNARG_parameter_validation"u8,
-            "VK_LAYER_LUNARG_object_tracker"u8,
-            "VK_LAYER_LUNARG_core_validation"u8,
-            "VK_LAYER_GOOGLE_unique_objects"u8,
+            "VK_LAYER_GOOGLE_threading",
+            "VK_LAYER_LUNARG_parameter_validation",
+            "VK_LAYER_LUNARG_object_tracker",
+            "VK_LAYER_LUNARG_core_validation",
+            "VK_LAYER_GOOGLE_unique_objects",
         ];
 
         if (ValidateLayers(availableLayers, validationLayers))
@@ -350,7 +353,7 @@ internal class HxVkUtils
         }
 
         // Otherwise as a last resort we fallback to attempting to enable the LunarG core layer
-        validationLayers = ["VK_LAYER_LUNARG_core_validation"u8];
+        validationLayers = ["VK_LAYER_LUNARG_core_validation"];
 
         if (ValidateLayers(availableLayers, validationLayers))
         {
@@ -359,31 +362,9 @@ internal class HxVkUtils
         }
     }
 
-    private static bool ValidateLayers(
-        HashSet<VkUtf8String> availableLayers,
-        List<VkUtf8String> required
-    )
+    private static bool ValidateLayers(HashSet<string> availableLayers, List<string> required)
     {
-        foreach (VkUtf8String layer in required)
-        {
-            bool found = false;
-            foreach (VkUtf8String availableLayer in availableLayers)
-            {
-                if (availableLayer == layer)
-                {
-                    found = true;
-                    break;
-                }
-            }
-
-            if (!found)
-            {
-                _logger.LogWarning("Validation Layer '{}' not found", layer);
-                return false;
-            }
-        }
-
-        return true;
+        return required.TrueForAll(availableLayers.Contains);
     }
 
     public ref struct SwapChainSupportDetails
