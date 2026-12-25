@@ -175,6 +175,10 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 
 ## Recent Additions
 
+### Pan Sensitivity (behavior change)
+
+- `PanSensitivity` of the orbit, turntable and pan/zoom controllers now scales panning for perspective and orthographic cameras (issue #113). The default changed to `1`, which keeps the panned point under the cursor as before. Code that set small values such as `0.01`, which had no effect until now, must be adjusted.
+
 ### Ring-Slot Safety for World Data
 
 - **Draw streams (issue #176)**: incremental draw updates no longer write the GPU ring slot that submits in flight may still read. They advance the ring and patch the new slot with every draw changed since that slot was last written (or re-upload all draws if the slot predates the last rebuild).
