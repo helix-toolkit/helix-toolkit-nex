@@ -99,6 +99,10 @@ public class Renderer(IServiceProvider serviceProvider) : Initializable
         _renderers.Clear();
     }
 
+    /// <summary>
+    /// Records a frame and returns the command buffer to submit. If this throws, the command buffer has
+    /// been discarded, including one passed in by the caller.
+    /// </summary>
     public ICommandBuffer Render(RenderContext context, RenderGraph graph, ICommandBuffer? commandBuffer = null)
     {
         var cmdBuf = commandBuffer ?? context.Context.AcquireCommandBuffer();
@@ -111,24 +115,33 @@ public class Renderer(IServiceProvider serviceProvider) : Initializable
             );
             return cmdBuf;
         }
-        context.BeginFrame();
-        foreach (var stage in _renderSequence)
+        try
         {
-            var stageInfo = RenderStageNames.Names[(int)stage];
+            context.BeginFrame();
+            foreach (var stage in _renderSequence)
+            {
+                var stageInfo = RenderStageNames.Names[(int)stage];
 
-            if (stage != RenderStage.SubmitFlag)
-            {
-                cmdBuf.PushDebugGroupLabel(stageInfo.Name, stageInfo.Color);
-                graph.Execute(context, cmdBuf, _renderers, stage);
-                cmdBuf.PopDebugGroupLabel();
+                if (stage != RenderStage.SubmitFlag)
+                {
+                    cmdBuf.PushDebugGroupLabel(stageInfo.Name, stageInfo.Color);
+                    graph.Execute(context, cmdBuf, _renderers, stage);
+                    cmdBuf.PopDebugGroupLabel();
+                }
+                else if (cmdBuf.DrawCallCount > 0 || cmdBuf.DispatchCallCount > 0)
+                {
+                    context.Context.Submit(cmdBuf);
+                    cmdBuf = context.Context.AcquireCommandBuffer();
+                }
             }
-            else if (cmdBuf.DrawCallCount > 0 || cmdBuf.DispatchCallCount > 0)
-            {
-                context.Context.Submit(cmdBuf);
-                cmdBuf = context.Context.AcquireCommandBuffer();
-            }
+            context.EndFrame();
         }
-        context.EndFrame();
+        catch
+        {
+            // Nobody else can submit it, and an open command buffer blocks all other threads
+            context.Context.Discard(cmdBuf);
+            throw;
+        }
         return cmdBuf;
     }
 

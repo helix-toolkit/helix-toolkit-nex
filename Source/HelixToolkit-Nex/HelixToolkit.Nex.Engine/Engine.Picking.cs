@@ -95,6 +95,26 @@ public partial class Engine
         return CreatePickingRequestCore(context, coord, responseCallback, shouldRoute);
     }
 
+    /// <summary>
+    /// Drops the picking requests whose copies were recorded into a command buffer that is not
+    /// submitted. Their staging memory is never written, so there is no result to deliver.
+    /// </summary>
+    private void CancelRecordedPickings()
+    {
+        foreach (var requestId in _pickingReqIdsPerFrame)
+        {
+            if (_pendingPickings.Remove(requestId, out var pending))
+            {
+                pending.Context?.PickingContext.Cancel(requestId);
+                _logger.LogWarning(
+                    "Picking request {RequestId} was dropped because its frame was not submitted.",
+                    requestId
+                );
+            }
+        }
+        _pickingReqIdsPerFrame.Clear();
+    }
+
     private void ProcessPickingResults()
     {
         // (b) Picking readback: for any pending picking whose copy has actually been submitted,
