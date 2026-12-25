@@ -38,6 +38,7 @@
     <Project Path="Samples/Integration/Points/Points.csproj" />
     <Project Path="Samples/Integration/TextureTest/TextureTest.csproj" />
     <Project Path="Samples/Integration/Transparent/Transparent.csproj" />
+    <Project Path="Samples/Integration/TwoEngines/TwoEngines.csproj" />
   </Folder>
   <Folder Name="/Samples/Interop/">
     <Project Path="Samples/Interop/InteropShared/InteropShared.csproj">
