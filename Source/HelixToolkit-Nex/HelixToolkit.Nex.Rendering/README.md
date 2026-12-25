@@ -138,6 +138,7 @@ HelixToolkit.Nex.Rendering is responsible for managing the rendering pipeline of
 - **DrawStreamType and DrawStreamVariants**: Introduced to replace `DrawStreamCategory` for more precise control over draw stream characteristics.
 - **IDrawStream**: Updated `GetMaterialTypes` method for zero-allocation material type enumeration.
 - **IDrawStreamRegistry**: Added `GetStreamsCore` method for zero-allocation stream enumeration.
+- **`IStaticMeshIndexData.LayoutVersion`**: Changes whenever the shared static index buffer is packed again. Anything that cached a `Geometry.IndexOffset` must read it again then.
 - **MeshDrawStreamEnumerable**: Introduced for efficient enumeration of draw streams without heap allocations.
 
 ### CameraParams

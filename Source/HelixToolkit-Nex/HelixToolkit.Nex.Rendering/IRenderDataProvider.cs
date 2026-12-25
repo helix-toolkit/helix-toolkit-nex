@@ -33,7 +33,11 @@ public interface IDirectionalLightData : IRenderData
 
 public interface IStaticMeshIndexData : IRenderData
 {
-    // Additional properties or methods specific to static mesh index data can be defined here.
+    /// <summary>
+    /// Gets a number that changes every time the shared index buffer is packed again. Anything that
+    /// cached a <see cref="Geometry.IndexOffset"/> must read it again when this changes.
+    /// </summary>
+    ulong LayoutVersion { get; }
 }
 
 /// <summary>

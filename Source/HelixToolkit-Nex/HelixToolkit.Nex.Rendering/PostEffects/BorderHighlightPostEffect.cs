@@ -312,13 +312,15 @@ public sealed class BorderHighlightPostEffect : PostEffect
                 }
                 else
                 {
-                    // Dynamic mesh — bind its own index buffer.
                     var geom = context.Data.GetGeometry(meshDraw.MeshId);
                     if (geom is null)
                     {
                         continue;
                     }
-                    cmdBuffer.BindIndexBuffer(geom.IndexBuffer, IndexFormat.UI32);
+                    cmdBuffer.BindIndexBuffer(
+                        context.Data.GetIndexBuffer(geom),
+                        IndexFormat.UI32
+                    );
                 }
 
                 cmdBuffer.PushConstants(

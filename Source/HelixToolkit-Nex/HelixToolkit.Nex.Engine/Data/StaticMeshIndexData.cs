@@ -22,6 +22,8 @@ public sealed class StaticMeshIndexData : Initializable, IStaticMeshIndexData
     public uint Count => _buffer is null ? 0 : (uint)_buffer.Count;
     public ulong GpuAddress => _buffer is null ? 0 : _buffer.Buffer.GpuAddress;
 
+    public ulong LayoutVersion { get; private set; }
+
     public override string Name => nameof(StaticMeshIndexData);
 
     public StaticMeshIndexData(ResourceManager resourceManager)
@@ -79,16 +81,20 @@ public sealed class StaticMeshIndexData : Initializable, IStaticMeshIndexData
         {
             return true;
         }
+        // Read before uploading, so an event arriving meanwhile triggers another update.
+        var dataUpdateTicks = _lastDataUpdateTicks;
         using var t = _tracer.BeginScope(nameof(Update));
         // Make sure GPU is not using the buffer before updating.
         // Must not reset the fence here, engine will handle it.
         _context.WaitAll(false);
         _logger.LogInformation("Updating static mesh index buffer...");
-        _buffer.WriteDynamic(
-            _resourceManager.Geometries.TotalStaticIndexCount,
-            (ctx) => _resourceManager.Geometries?.UploadStaticMeshIndices(ref ctx)
-        );
-        _lastBufferUpdateTicks = _lastDataUpdateTicks;
+        var result = _resourceManager.Geometries.UploadStaticMeshIndices(_buffer);
+        // The offsets may have moved even when the upload failed halfway.
+        ++LayoutVersion;
+        if (result == ResultCode.Ok)
+        {
+            _lastBufferUpdateTicks = dataUpdateTicks;
+        }
         return true;
     }
 }

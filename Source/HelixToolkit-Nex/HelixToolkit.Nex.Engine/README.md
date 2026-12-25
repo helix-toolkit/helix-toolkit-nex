@@ -178,6 +178,7 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 ### Engine-Owned Resources
 
 - Every engine owns its geometries, materials and instancings. Events about them are now published to the channel of the engine, `Engine.Events`, instead of `EventBus.Instance`, so other engines in the process do not see them (issues #182, #185).
+- Mesh draw streams rebuild when the shared static index buffer is packed again (`IStaticMeshIndexData.LayoutVersion`), so no draw keeps a stale `FirstIndex` (issue #181).
 - Every engine has an id, `Engine.Id`, which is logged when the engine is created. It is part of the channel name (`Engine-1`), and the log message about a failed event handler names the channel.
 
 ### Pan Sensitivity (behavior change)
