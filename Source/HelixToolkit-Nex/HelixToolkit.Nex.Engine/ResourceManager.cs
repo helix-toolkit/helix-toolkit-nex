@@ -216,15 +216,8 @@ public sealed class ResourceManager : Initializable, IResourceManager
         // static-mesh index buffer is rebuilt, so the removal and reindex happen consistently.
         Geometries.ProcessPendingRemovals();
         InstancingManager.ProcessPendingRemovals();
-        // BeginFrame all geometries with dirty buffers
-        foreach (var geometry in Geometries)
-        {
-            if (geometry.BufferDirty != GeometryBufferType.None)
-            {
-                geometry.UpdateBuffers(Context);
-            }
-            geometry.TryCompletePendingBufferUpdate();
-        }
+        // Update all geometries with dirty buffers
+        Geometries.UpdateDirtyBuffers(Context);
         StaticMeshIndexData.Update();
         PBRPropertyData.Update();
         MeshInfoData.Update();
