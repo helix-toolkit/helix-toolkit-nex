@@ -57,7 +57,9 @@ public interface IGeometryManager : IDisposable
     /// <param name="geometry">The geometry to add. Must not already belong to a manager.</param>
     /// <returns>
     /// A <see cref="Task{T}"/> whose result is a <c>(bool Success, Handle<GeometryResourceType>)</c> tuple.
-    /// <c>Success</c> is <see langword="false"/> if the geometry already belongs to another manager.
+    /// <c>Success</c> is <see langword="false"/> if the geometry already belongs to another manager, was
+    /// removed meanwhile, or its upload failed. After a failed upload the geometry does not belong to the
+    /// manager and can be added again.
     /// </returns>
     Task<(bool Success, Handle<GeometryResourceType>)> AddAsync(Geometry geometry);
 
@@ -91,6 +93,39 @@ public interface IGeometryManager : IDisposable
     /// <param name="ctx">The write context used to transfer index data. Must be a valid and writable context.</param>
     /// <returns><see langword="true"/> if all static mesh indices are successfully uploaded; otherwise, <see langword="false"/>.</returns>
     bool UploadStaticMeshIndices(ref SafeWriteContext ctx);
+
+    /// <summary>
+    /// Packs the indices of all static geometries into <paramref name="buffer"/>, resizing it as needed,
+    /// and assigns their <see cref="Geometry.IndexOffset"/>. Offsets assigned earlier may change.
+    /// </summary>
+    /// <param name="buffer">The host-visible shared index buffer.</param>
+    /// <returns><see cref="ResultCode.Ok"/> when all indices were written.</returns>
+    ResultCode UploadStaticMeshIndices(ElementBuffer<uint> buffer)
+    {
+        var written = true;
+        var result = buffer.WriteDynamic(
+            TotalStaticIndexCount,
+            ctx => written = UploadStaticMeshIndices(ref ctx)
+        );
+        return result == ResultCode.Ok && !written ? ResultCode.RuntimeError : result;
+    }
+
+    /// <summary>
+    /// Finishes completed asynchronous buffer uploads and uploads the buffers of all geometries that
+    /// changed. Called by the render loop once per frame.
+    /// </summary>
+    /// <param name="context">The graphics context used to create and fill the buffers.</param>
+    void UpdateDirtyBuffers(IContext context)
+    {
+        foreach (var geometry in this)
+        {
+            geometry.TryCompletePendingBufferUpdate();
+            if (geometry.BufferDirty != GeometryBufferType.None && !geometry.HasPendingBufferUpdate)
+            {
+                geometry.UpdateBuffers(context);
+            }
+        }
+    }
 
     /// <summary>
     /// Clears all geometries from the pool and disposes their resources.

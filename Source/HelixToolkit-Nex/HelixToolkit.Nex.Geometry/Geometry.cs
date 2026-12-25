@@ -132,10 +132,18 @@ public partial class Geometry : HxObservableObject, IDisposable
     private ElementBuffer<GpuMorphDelta>? _morphDeltaBuffer;
 
     /// <summary>
-    /// Pending buffer state for async uploads. Holds new buffers that are being uploaded
-    /// while the old buffers remain active for rendering.
+    /// The async uploads still in flight, if any.
     /// </summary>
-    private PendingBufferUpdate? _pendingBufferUpdate;
+    /// <remarks>
+    /// Shared by the render loop and the continuation of the async upload. Whoever takes the update out
+    /// of the field with an interlocked operation is the one that applies it.
+    /// </remarks>
+    private volatile PendingBufferUpdate? _pendingBufferUpdate;
+
+    /// <summary>
+    /// Serializes everything that creates, fills or releases the GPU buffers.
+    /// </summary>
+    private readonly object _bufferLock = new();
 
     public uint IndexCount => (uint)_indices.Count;
 
@@ -168,20 +176,25 @@ public partial class Geometry : HxObservableObject, IDisposable
     public bool HasPendingBufferUpdate => _pendingBufferUpdate is not null;
     #endregion
 
-    private GeometryBufferType _bufferDirty = GeometryBufferType.All;
+    private int _bufferDirty = (int)GeometryBufferType.All;
     private bool _disposedValue;
 
     public GeometryBufferType BufferDirty
     {
         set
         {
-            _bufferDirty = value;
+            Volatile.Write(ref _bufferDirty, (int)value);
             if (value.HasAllFlags(GeometryBufferType.Vertex))
             {
                 IsBoundDirty = true;
             }
         }
-        get => _bufferDirty;
+        get => (GeometryBufferType)Volatile.Read(ref _bufferDirty);
+    }
+
+    private void ClearDirty(GeometryBufferType types)
+    {
+        Interlocked.And(ref _bufferDirty, ~(int)types);
     }
 
     public bool CanHaveIndexBuffer =>
@@ -246,28 +259,28 @@ public partial class Geometry : HxObservableObject, IDisposable
             {
                 if (e.PropertyName is nameof(Vertices))
                 {
-                    BufferDirty |= GeometryBufferType.Vertex;
+                    MarkDirty(GeometryBufferType.Vertex);
                     IsBoundDirty = true;
                 }
                 else if (e.PropertyName is nameof(VertexProps))
                 {
-                    BufferDirty |= GeometryBufferType.Vertex;
+                    MarkDirty(GeometryBufferType.VertexProp);
                 }
                 else if (e.PropertyName is nameof(Indices))
                 {
-                    BufferDirty |= GeometryBufferType.Index;
+                    MarkDirty(GeometryBufferType.Index);
                 }
                 else if (e.PropertyName is nameof(VertexColors))
                 {
-                    BufferDirty |= GeometryBufferType.VertexColor;
+                    MarkDirty(GeometryBufferType.VertexColor);
                 }
                 else if (e.PropertyName is nameof(JointInfluences))
                 {
-                    BufferDirty |= GeometryBufferType.Skin;
+                    MarkDirty(GeometryBufferType.Skin);
                 }
                 else if (e.PropertyName is nameof(MorphTargets))
                 {
-                    BufferDirty |= GeometryBufferType.Morph;
+                    MarkDirty(GeometryBufferType.Morph);
                 }
             };
         }
@@ -358,18 +371,44 @@ public partial class Geometry : HxObservableObject, IDisposable
     /// <remarks>This method disposes and recreates the specified geometry buffers (such as vertex, index, or
     /// bi-normal buffers) based on the provided <paramref name="types"/>. Buffers are only recreated if the
     /// corresponding data is present and valid. If a buffer cannot be created, the method returns the corresponding
-    /// error code and stops further processing.</remarks>
+    /// error code and stops further processing. Blocks until a pending asynchronous update has finished.</remarks>
     /// <param name="context">The graphics context used to create and manage the buffers. Must not be <c>null</c>.</param>
     /// <param name="types">A bitwise combination of <see cref="GeometryBufferType"/> values indicating which buffers to update.</param>
     /// <returns>A <see cref="ResultCode"/> value indicating the result of the buffer update operation. Returns <see
     /// cref="ResultCode.Ok"/> if all specified buffers are updated successfully; otherwise, returns an error code.</returns>
     public ResultCode UpdateBuffers(IContext context, GeometryBufferType types)
     {
+        lock (_bufferLock)
+        {
+            try
+            {
+                // An older upload still in flight would overwrite the data written now
+                if (_pendingBufferUpdate is { } pending)
+                {
+                    Task.WaitAll([.. pending.Uploads.Select(u => u.Handle.WhenCompleted)]);
+                    TryApply(pending);
+                }
+                return UpdateBuffersLocked(context, types);
+            }
+            catch
+            {
+                MarkDirty(types);
+                throw;
+            }
+        }
+    }
+
+    // Every dirty flag is cleared before its data is read, so that a change made meanwhile by another
+    // thread sets it again. The callers restore the flags when an upload throws.
+    private ResultCode UpdateBuffersLocked(IContext context, GeometryBufferType types)
+    {
         using var scope = _tracer.BeginScope(nameof(UpdateBuffers), TRACE_BUFFER);
         var storageType = IsDynamic ? StorageType.HostVisible : StorageType.Device;
         bool dirty = types != GeometryBufferType.None;
+        var result = ResultCode.Ok;
         if (types.HasAllFlags(GeometryBufferType.Vertex))
         {
+            ClearDirty(GeometryBufferType.Vertex);
             if (_vertices.Count == 0)
             {
                 Disposer.DisposeAndRemove(ref _vertexBuffer);
@@ -383,13 +422,12 @@ public partial class Geometry : HxObservableObject, IDisposable
                     IsDynamic,
                     debugName: $"Vert_{Id}_{Name}"
                 );
-                _vertexBuffer.Upload(_vertices);
+                CheckUpload(ref result, GeometryBufferType.Vertex, _vertexBuffer.Upload(_vertices));
             }
-
-            BufferDirty &= ~GeometryBufferType.Vertex;
         }
         if (types.HasAllFlags(GeometryBufferType.VertexProp))
         {
+            ClearDirty(GeometryBufferType.VertexProp);
             if (_vertexProps.Count == 0)
             {
                 Disposer.DisposeAndRemove(ref _vertexPropsBuffer);
@@ -409,14 +447,13 @@ public partial class Geometry : HxObservableObject, IDisposable
                         IsDynamic,
                         debugName: $"VertProps_{Id}_{Name}"
                     );
-                    _vertexPropsBuffer.Upload(_vertexProps);
+                    CheckUpload(ref result, GeometryBufferType.VertexProp, _vertexPropsBuffer.Upload(_vertexProps));
                 }
             }
-
-            BufferDirty &= ~GeometryBufferType.VertexProp;
         }
         if (types.HasAllFlags(GeometryBufferType.Index))
         {
+            ClearDirty(GeometryBufferType.Index);
             if (_indices.Count == 0)
             {
                 Disposer.DisposeAndRemove(ref _indexBuffer);
@@ -441,14 +478,13 @@ public partial class Geometry : HxObservableObject, IDisposable
                         IsDynamic,
                         debugName: $"Indices_{Id}_{Name}"
                     );
-                    _indexBuffer.Upload(_indices);
+                    CheckUpload(ref result, GeometryBufferType.Index, _indexBuffer.Upload(_indices));
                 }
             }
-
-            BufferDirty &= ~GeometryBufferType.Index;
         }
         if (types.HasAllFlags(GeometryBufferType.VertexColor))
         {
+            ClearDirty(GeometryBufferType.VertexColor);
             if (_vertexColors.Count == 0)
             {
                 Disposer.DisposeAndRemove(ref _vertColorsBuffer);
@@ -468,14 +504,13 @@ public partial class Geometry : HxObservableObject, IDisposable
                         IsDynamic,
                         debugName: $"VertColor_{Id}_{Name}"
                     );
-                    _vertColorsBuffer.Upload(_vertexColors);
+                    CheckUpload(ref result, GeometryBufferType.VertexColor, _vertColorsBuffer.Upload(_vertexColors));
                 }
             }
-
-            BufferDirty &= ~GeometryBufferType.VertexColor;
         }
         if (types.HasAllFlags(GeometryBufferType.Skin))
         {
+            ClearDirty(GeometryBufferType.Skin);
             if (_jointInfluences.Count == 0)
             {
                 Disposer.DisposeAndRemove(ref _jointInfluenceBuffer);
@@ -495,14 +530,13 @@ public partial class Geometry : HxObservableObject, IDisposable
                         IsDynamic,
                         debugName: $"JointInfluence_{Id}_{Name}"
                     );
-                    _jointInfluenceBuffer.Upload(_jointInfluences);
+                    CheckUpload(ref result, GeometryBufferType.Skin, _jointInfluenceBuffer.Upload(_jointInfluences));
                 }
             }
-
-            BufferDirty &= ~GeometryBufferType.Skin;
         }
         if (types.HasAllFlags(GeometryBufferType.Morph))
         {
+            ClearDirty(GeometryBufferType.Morph);
             if (!TryPackMorphDeltas(out var deltas))
             {
                 Disposer.DisposeAndRemove(ref _morphDeltaBuffer);
@@ -516,16 +550,14 @@ public partial class Geometry : HxObservableObject, IDisposable
                     IsDynamic,
                     debugName: $"MorphDelta_{Id}_{Name}"
                 );
-                _morphDeltaBuffer.Upload(deltas, 0, deltas.Length, 0);
+                CheckUpload(ref result, GeometryBufferType.Morph, _morphDeltaBuffer.Upload(deltas, 0, deltas.Length, 0));
             }
-
-            BufferDirty &= ~GeometryBufferType.Morph;
         }
-        if (dirty && Valid)
+        if (dirty)
         {
-            Manager?.Events.PublishAsync(new GeometryUpdatedEvent(Id, GeometryChangeOp.Updated));
+            PublishUpdated();
         }
-        return ResultCode.Ok;
+        return result;
     }
 
     /// <summary>
@@ -533,18 +565,17 @@ public partial class Geometry : HxObservableObject, IDisposable
     /// </summary>
     /// <remarks>
     /// <para>
-    /// This method uses a double-buffering strategy: new GPU buffers are created and data uploads
-    /// are scheduled via <see cref="IContext.UploadAsync"/>, while the existing buffers remain
-    /// active for rendering. Once all uploads are complete, call <see cref="TryCompletePendingBufferUpdate"/>
-    /// or <see cref="ApplyPendingBuffers"/> to atomically swap the new buffers in and dispose the old ones.
+    /// The buffers are created if needed and filled through <see cref="IContext.UploadAsync"/>. Once all
+    /// uploads are complete, <see cref="TryCompletePendingBufferUpdate"/> or
+    /// <see cref="ApplyPendingBuffers"/> finishes the update and publishes it.
     /// </para>
     /// <para>
     /// For dynamic (HostVisible) geometry, this method falls back to the synchronous <see cref="UpdateBuffers"/>
     /// path since mapped memory writes don't benefit from async transfer.
     /// </para>
     /// <para>
-    /// If a previous async update is still pending, it will be cancelled (its buffers disposed) and replaced
-    /// by this new update.
+    /// While a previous async update is still pending this returns <see cref="ResultCode.InvalidState"/>
+    /// and schedules nothing.
     /// </para>
     /// </remarks>
     /// <param name="context">The graphics context used to create and manage the buffers. Must not be <c>null</c>.</param>
@@ -552,10 +583,40 @@ public partial class Geometry : HxObservableObject, IDisposable
     /// <returns>A <see cref="ResultCode"/> indicating whether buffer creation and upload scheduling succeeded.</returns>
     internal ResultCode ScheduleBufferUploadsInternal(IContext context, GeometryBufferType types)
     {
+        lock (_bufferLock)
+        {
+            try
+            {
+                return ScheduleBufferUploadsLocked(context, types);
+            }
+            catch
+            {
+                MarkDirty(types);
+                throw;
+            }
+        }
+    }
+
+    private void CheckUpload(
+        ref ResultCode result,
+        GeometryBufferType type,
+        ResultCode uploadResult
+    )
+    {
+        if (uploadResult != ResultCode.Ok)
+        {
+            logger.LogError("Buffer upload failed for Geometry {ID}: {RESULT}", Id, uploadResult);
+            result = uploadResult;
+            MarkDirty(type); // The render loop tries again
+        }
+    }
+
+    private ResultCode ScheduleBufferUploadsLocked(IContext context, GeometryBufferType types)
+    {
         // Dynamic buffers use mapped memory — no benefit from async transfer
         if (IsDynamic)
         {
-            return UpdateBuffers(context, types);
+            return UpdateBuffersLocked(context, types);
         }
         if (_pendingBufferUpdate != null)
         {
@@ -569,6 +630,7 @@ public partial class Geometry : HxObservableObject, IDisposable
 
         if (types.HasAllFlags(GeometryBufferType.Vertex))
         {
+            ClearDirty(GeometryBufferType.Vertex);
             if (_vertices.Count == 0)
             {
                 Disposer.DisposeAndRemove(ref _vertexBuffer);
@@ -582,16 +644,14 @@ public partial class Geometry : HxObservableObject, IDisposable
                     IsDynamic,
                     debugName: $"Geo_{Id}_Vert"
                 );
-                pending.UploadHandles.Add(_vertexBuffer.UploadAsync(_vertices));
+                pending.Uploads.Add((GeometryBufferType.Vertex, _vertexBuffer.UploadAsync(_vertices)));
                 hasAnyUpload = true;
-
-                pending.Types |= GeometryBufferType.Vertex;
             }
-            BufferDirty &= ~GeometryBufferType.Vertex;
         }
 
         if (types.HasAllFlags(GeometryBufferType.VertexProp))
         {
+            ClearDirty(GeometryBufferType.VertexProp);
             if (_vertexProps.Count == 0)
             {
                 Disposer.DisposeAndRemove(ref _vertexPropsBuffer);
@@ -611,17 +671,15 @@ public partial class Geometry : HxObservableObject, IDisposable
                         IsDynamic,
                         debugName: $"Geo_{Id}_VertProps"
                     );
-                    pending.UploadHandles.Add(_vertexPropsBuffer.UploadAsync(_vertexProps));
+                    pending.Uploads.Add((GeometryBufferType.VertexProp, _vertexPropsBuffer.UploadAsync(_vertexProps)));
                     hasAnyUpload = true;
                 }
-
-                pending.Types |= GeometryBufferType.VertexProp;
             }
-            BufferDirty &= ~GeometryBufferType.VertexProp;
         }
 
         if (types.HasAllFlags(GeometryBufferType.Index) && CanHaveIndexBuffer && IsDynamic)
         {
+            ClearDirty(GeometryBufferType.Index);
             if (_indices.Count == 0)
             {
                 Disposer.DisposeAndRemove(ref _indexBuffer);
@@ -635,15 +693,14 @@ public partial class Geometry : HxObservableObject, IDisposable
                     IsDynamic,
                     debugName: $"Geo_{Id}_Index"
                 );
-                pending.UploadHandles.Add(_indexBuffer.UploadAsync(_indices));
+                pending.Uploads.Add((GeometryBufferType.Index, _indexBuffer.UploadAsync(_indices)));
                 hasAnyUpload = true;
-                pending.Types |= GeometryBufferType.Index;
             }
-            BufferDirty &= ~GeometryBufferType.Index;
         }
 
         if (types.HasAllFlags(GeometryBufferType.VertexColor))
         {
+            ClearDirty(GeometryBufferType.VertexColor);
             if (_vertexColors.Count == 0)
             {
                 Disposer.DisposeAndRemove(ref _vertColorsBuffer);
@@ -666,17 +723,15 @@ public partial class Geometry : HxObservableObject, IDisposable
                         IsDynamic,
                         debugName: $"Geo_{Id}_VertColor"
                     );
-                    pending.UploadHandles.Add(_vertColorsBuffer.UploadAsync(_vertexColors));
+                    pending.Uploads.Add((GeometryBufferType.VertexColor, _vertColorsBuffer.UploadAsync(_vertexColors)));
                     hasAnyUpload = true;
                 }
-
-                pending.Types |= GeometryBufferType.VertexColor;
             }
-            BufferDirty &= ~GeometryBufferType.VertexColor;
         }
 
         if (types.HasAllFlags(GeometryBufferType.Skin))
         {
+            ClearDirty(GeometryBufferType.Skin);
             if (_jointInfluences.Count == 0)
             {
                 Disposer.DisposeAndRemove(ref _jointInfluenceBuffer);
@@ -699,17 +754,15 @@ public partial class Geometry : HxObservableObject, IDisposable
                         IsDynamic,
                         debugName: $"Geo_{Id}_JointInfluence"
                     );
-                    pending.UploadHandles.Add(_jointInfluenceBuffer.UploadAsync(_jointInfluences));
+                    pending.Uploads.Add((GeometryBufferType.Skin, _jointInfluenceBuffer.UploadAsync(_jointInfluences)));
                     hasAnyUpload = true;
                 }
-
-                pending.Types |= GeometryBufferType.Skin;
             }
-            BufferDirty &= ~GeometryBufferType.Skin;
         }
 
         if (types.HasAllFlags(GeometryBufferType.Morph))
         {
+            ClearDirty(GeometryBufferType.Morph);
             if (!TryPackMorphDeltas(out var deltas))
             {
                 Disposer.DisposeAndRemove(ref _morphDeltaBuffer);
@@ -723,17 +776,15 @@ public partial class Geometry : HxObservableObject, IDisposable
                     IsDynamic,
                     debugName: $"Geo_{Id}_MorphDelta"
                 );
-                pending.UploadHandles.Add(_morphDeltaBuffer.UploadAsync(deltas, deltas.Length));
+                pending.Uploads.Add((GeometryBufferType.Morph, _morphDeltaBuffer.UploadAsync(deltas, deltas.Length)));
                 hasAnyUpload = true;
-                pending.Types |= GeometryBufferType.Morph;
             }
-            BufferDirty &= ~GeometryBufferType.Morph;
         }
 
         if (!hasAnyUpload)
         {
             // All requested buffer types had no data — apply immediately
-            ApplyPendingBuffersInternal(pending);
+            PublishUpdated();
             return ResultCode.Ok;
         }
 
@@ -782,46 +833,37 @@ public partial class Geometry : HxObservableObject, IDisposable
     /// Call this after <see cref="ScheduleBufferUploadsInternal"/> when you want to separate scheduling
     /// (done inside a lock) from awaiting (done outside the lock).
     /// </remarks>
-    /// <returns>A <see cref="Task{T}"/> whose result is <see cref="ResultCode.Ok"/> on success.</returns>
+    /// <returns>A <see cref="Task{T}"/> whose result is <see cref="ResultCode.Ok"/> on success, otherwise the
+    /// error of a failed upload. The buffers that failed are marked dirty again.</returns>
     public async Task<ResultCode> WaitForPendingUploadsAsync()
     {
-        if (_pendingBufferUpdate is null)
+        var pending = _pendingBufferUpdate;
+        if (pending is null)
             return ResultCode.Ok;
 
-        var pending = _pendingBufferUpdate;
-        await Task.WhenAll(pending.UploadHandles.Select(h => h.WhenCompleted));
-        ApplyPendingBuffers();
-        return ResultCode.Ok;
+        await Task.WhenAll(pending.Uploads.Select(u => u.Handle.WhenCompleted));
+        // The render loop may have applied it already.
+        TryApply(pending);
+        return pending.Result;
     }
 
     /// <summary>
-    /// Checks if the pending async buffer update has completed, and if so, swaps in the new buffers.
+    /// Checks if the pending async buffer update has completed, and if so, applies it.
     /// </summary>
     /// <remarks>
     /// Call this method each frame (or at a suitable point) to check if the async uploads have finished.
-    /// When complete, the old buffers are disposed and the new buffers become active.
     /// This is a non-blocking operation.
     /// </remarks>
     /// <returns><c>true</c> if there was a pending update and it has been applied;
     /// <c>false</c> if there is no pending update or it is still in progress.</returns>
     public bool TryCompletePendingBufferUpdate()
     {
-        if (_pendingBufferUpdate is null)
-        {
-            return false;
-        }
-
-        if (!_pendingBufferUpdate.IsCompleted)
-        {
-            return false;
-        }
-
-        ApplyPendingBuffers();
-        return true;
+        var pending = _pendingBufferUpdate;
+        return pending is not null && pending.IsCompleted && TryApply(pending);
     }
 
     /// <summary>
-    /// Applies the pending buffer update, swapping in new buffers and disposing old ones.
+    /// Applies the pending buffer update and publishes that the geometry changed.
     /// </summary>
     /// <remarks>
     /// This method should only be called after verifying that all uploads are complete
@@ -830,19 +872,29 @@ public partial class Geometry : HxObservableObject, IDisposable
     /// </remarks>
     public void ApplyPendingBuffers()
     {
-        if (_pendingBufferUpdate is null)
+        var pending = _pendingBufferUpdate;
+        if (pending is not null)
         {
-            return;
+            TryApply(pending);
+        }
+    }
+
+    /// <summary>
+    /// Finishes the given update unless another thread already did, or the buffers were released.
+    /// </summary>
+    private bool TryApply(PendingBufferUpdate pending)
+    {
+        if (Interlocked.CompareExchange(ref _pendingBufferUpdate, null, pending) != pending)
+        {
+            return false;
         }
 
-        var pending = _pendingBufferUpdate;
-        _pendingBufferUpdate = null;
-
-        // Log any upload failures
-        foreach (var handle in pending.UploadHandles)
+        foreach (var (type, handle) in pending.Uploads)
         {
             if (handle.Result != ResultCode.Ok)
             {
+                // The render loop uploads dirty buffers again
+                MarkDirty(type);
                 logger.LogError(
                     "Async buffer upload failed for Geometry {ID}: {RESULT}",
                     Id,
@@ -851,41 +903,23 @@ public partial class Geometry : HxObservableObject, IDisposable
             }
         }
 
-        ApplyPendingBuffersInternal(pending);
+        // The dirty flags were cleared when the uploads were scheduled. Clearing them again here would
+        // drop changes made while the uploads were in flight.
+        PublishUpdated();
+        return true;
     }
 
-    private void ApplyPendingBuffersInternal(PendingBufferUpdate pending)
+    private void PublishUpdated()
     {
-        if (pending.Types.HasAllFlags(GeometryBufferType.Vertex))
+        // Copies, since another thread may be removing the geometry.
+        var manager = Manager;
+        var handle = Handle;
+        if (manager is not null && handle.Valid)
         {
-            BufferDirty &= ~GeometryBufferType.Vertex;
+            manager.Events.PublishAsync(
+                new GeometryUpdatedEvent(handle.Index, GeometryChangeOp.Updated)
+            );
         }
-
-        if (pending.Types.HasAllFlags(GeometryBufferType.VertexProp))
-        {
-            BufferDirty &= ~GeometryBufferType.VertexProp;
-        }
-
-        if (pending.Types.HasAllFlags(GeometryBufferType.Index))
-        {
-            BufferDirty &= ~GeometryBufferType.Index;
-        }
-
-        if (pending.Types.HasAllFlags(GeometryBufferType.VertexColor))
-        {
-            BufferDirty &= ~GeometryBufferType.VertexColor;
-        }
-
-        if (pending.Types.HasAllFlags(GeometryBufferType.Skin))
-        {
-            BufferDirty &= ~GeometryBufferType.Skin;
-        }
-
-        if (pending.Types.HasAllFlags(GeometryBufferType.Morph))
-        {
-            BufferDirty &= ~GeometryBufferType.Morph;
-        }
-        Manager?.Events.PublishAsync(new GeometryUpdatedEvent(Id, GeometryChangeOp.Updated));
     }
 
     /// <summary>
@@ -941,12 +975,26 @@ public partial class Geometry : HxObservableObject, IDisposable
 
     /// <summary>
     /// Holds the state for a pending async buffer upload operation.
-    /// New buffers are staged here until uploads complete, then swapped into the geometry.
     /// </summary>
     private sealed class PendingBufferUpdate
     {
-        public GeometryBufferType Types;
-        public readonly List<IAsyncUploadHandle> UploadHandles = [];
+        public readonly List<(GeometryBufferType Type, IAsyncUploadHandle Handle)> Uploads = [];
+
+        /// <summary>
+        /// Gets the first error of the completed uploads, or <see cref="ResultCode.Ok"/>.
+        /// </summary>
+        public ResultCode Result
+        {
+            get
+            {
+                foreach (var (_, handle) in Uploads)
+                {
+                    if (handle.Result != ResultCode.Ok)
+                        return handle.Result;
+                }
+                return ResultCode.Ok;
+            }
+        }
 
         /// <summary>
         /// Gets a value indicating whether all async uploads have completed.
@@ -955,7 +1003,7 @@ public partial class Geometry : HxObservableObject, IDisposable
         {
             get
             {
-                foreach (var handle in UploadHandles)
+                foreach (var (_, handle) in Uploads)
                 {
                     if (!handle.IsCompleted)
                         return false;
@@ -1022,22 +1070,31 @@ public partial class Geometry : HxObservableObject, IDisposable
     /// <param name="type">The type of geometry buffer to mark as dirty.</param>
     public void MarkDirty(GeometryBufferType type)
     {
-        BufferDirty |= type;
+        Interlocked.Or(ref _bufferDirty, (int)type);
+        if (type.HasAllFlags(GeometryBufferType.Vertex))
+        {
+            IsBoundDirty = true;
+        }
     }
     #endregion
 
 
     internal void Release()
     {
-        _pendingBufferUpdate = null;
-        Disposer.DisposeAndRemove(ref _vertexBuffer);
-        Disposer.DisposeAndRemove(ref _vertexPropsBuffer);
-        Disposer.DisposeAndRemove(ref _indexBuffer);
-        Disposer.DisposeAndRemove(ref _vertColorsBuffer);
-        Disposer.DisposeAndRemove(ref _jointInfluenceBuffer);
-        Disposer.DisposeAndRemove(ref _morphDeltaBuffer);
-        Handle = Handle<GeometryResourceType>.Null;
-        Manager = null;
+        lock (_bufferLock)
+        {
+            _pendingBufferUpdate = null;
+            Disposer.DisposeAndRemove(ref _vertexBuffer);
+            Disposer.DisposeAndRemove(ref _vertexPropsBuffer);
+            Disposer.DisposeAndRemove(ref _indexBuffer);
+            Disposer.DisposeAndRemove(ref _vertColorsBuffer);
+            Disposer.DisposeAndRemove(ref _jointInfluenceBuffer);
+            Disposer.DisposeAndRemove(ref _morphDeltaBuffer);
+            Handle = Handle<GeometryResourceType>.Null;
+            Manager = null;
+            // The buffers are gone, so adding the geometry again has to upload everything
+            MarkDirty(GeometryBufferType.All);
+        }
     }
 
     protected virtual void Dispose(bool disposing)

@@ -45,12 +45,16 @@ internal sealed class MeshInfoData : Initializable, IRenderData
         {
             return true;
         }
+        // Read before uploading, so an event arriving meanwhile triggers another update.
+        var dataUpdateTicks = _lastDataUpdateTicks;
         using var t = _tracer.BeginScope(nameof(Update));
         // Make sure GPU is not using the buffer before updating.
         // Must not reset the fence here, engine will handle it.
         Context.WaitAll(reset: false);
-        _resourceManager.Geometries.UploadMeshInfoDynamic(_buffer);
-        _lastBufferUpdateTicks = _lastDataUpdateTicks;
+        if (_resourceManager.Geometries.UploadMeshInfoDynamic(_buffer).CheckResult() == ResultCode.Ok)
+        {
+            _lastBufferUpdateTicks = dataUpdateTicks;
+        }
         return true;
     }
 

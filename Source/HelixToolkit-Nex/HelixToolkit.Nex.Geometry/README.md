@@ -134,6 +134,12 @@ var deserializedGeometry = JsonSerializer.Deserialize<Geometry>(json, options);
 - **GeometryManager API**: 
   - Introduced `UploadMeshInfoDynamic` method for uploading mesh information to the GPU.
   - Added `LastIndex` property to track the last object index in the pool.
+  - Added `UploadStaticMeshIndices(ElementBuffer<uint>)`, which sizes and packs the shared index buffer under one lock, and `UpdateDirtyBuffers(IContext)`, the per-frame buffer update of the render loop. Both are safe while `AddAsync` runs on other threads (issue #183).
+  - `AddAsync` returns `Success = false` when the geometry was removed before its uploads finished.
+  - `AddAsync` returns `Success = false`, and `Add` an invalid handle, when an upload failed. The geometry is removed again and can be added once more. A disposed manager rejects new geometries.
+  - `Geometry.UpdateBuffersAsync` and `WaitForPendingUploadsAsync` return the error of a failed upload, and the render loop uploads the affected buffers again.
+  - `Geometry.UpdateBuffers` waits for a pending asynchronous update, whose older data could otherwise overwrite the new data.
+- **Async uploads (issue #184)**: a pending upload is applied exactly once, and changes made while it is in flight stay dirty and are uploaded after it.
 - **`IGeometryManager.Events`**: new. `GeometryUpdatedEvent` is published to this channel instead of `EventBus.Instance` (issue #185). Custom managers must add it.
 - **TangentGenerator Class**: 
   - New static class for generating tangent vectors for geometries using the Lengyel algorithm.
