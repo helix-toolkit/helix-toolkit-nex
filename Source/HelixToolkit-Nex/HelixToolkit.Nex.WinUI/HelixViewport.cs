@@ -1,4 +1,5 @@
 using HelixToolkit.Nex.Graphics;
+using HelixToolkit.Nex.Graphics.Vulkan;
 using HelixToolkit.Nex.Interop;
 using HelixToolkit.Nex.Interop.DirectX;
 using Microsoft.Extensions.Logging;
@@ -47,6 +48,23 @@ public partial class HelixViewport : UserControl, IDisposable
     private bool _sizeChanged = true;
     private KeyedMutexSyncInfo _vulkanSyncInfo;
     private readonly ViewportLifecycle<ViewportSession> _lifecycle;
+
+    /// <summary>
+    /// Set when the GPU hangs or the device is lost; nothing is rendered until another engine is assigned.
+    /// </summary>
+    private bool _engineFaulted;
+
+    /// <summary>
+    /// Gets a value indicating whether the current <see cref="Engine"/> can no longer render because the
+    /// GPU stopped responding or the device was lost. Assign a new engine to resume rendering.
+    /// </summary>
+    public bool IsEngineFaulted => _engineFaulted;
+
+    /// <summary>
+    /// Raised on the dispatcher, outside the render callback, after <see cref="IsEngineFaulted"/> became
+    /// <see langword="true"/>. The argument is the failure. Handlers can assign a new <see cref="Engine"/>.
+    /// </summary>
+    public event EventHandler<Exception>? EngineFaulted;
 
     public HelixViewport()
     {
@@ -113,6 +131,53 @@ public partial class HelixViewport : UserControl, IDisposable
         }
     }
 
+    /// <summary>
+    /// Waits for the GPU, or marks the engine as faulted when it no longer responds.
+    /// </summary>
+    private bool TryWaitForIdle()
+    {
+        if (_engineFaulted)
+        {
+            return false;
+        }
+        try
+        {
+            Engine?.WaitForIdle();
+            return true;
+        }
+        catch (Exception error) when (VulkanFault.IsFatal(error))
+        {
+            HandleEngineFault(error);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Stops rendering with an engine whose GPU no longer completes work. The session is kept until the
+    /// engine is replaced or the viewport unloads.
+    /// </summary>
+    private void HandleEngineFault(Exception error)
+    {
+        if (_engineFaulted)
+        {
+            return;
+        }
+        _engineFaulted = true;
+        _logger.LogError(
+            error,
+            "The GPU stopped responding; halting rendering until a new Engine is assigned."
+        );
+        var engine = _engine;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            // Skip it when the engine was replaced in the meantime
+            if (_engineFaulted && ReferenceEquals(engine, _engine))
+            {
+                EngineFaulted?.Invoke(this, error);
+            }
+        });
+    }
+
     private void SetEngine(Engine.Engine? engine)
     {
         if (_engine == engine)
@@ -141,6 +206,17 @@ public partial class HelixViewport : UserControl, IDisposable
         Disposer.DisposeAndRemove(ref _renderContext);
         _renderArgs = null;
         _engine = engine;
+        if (_engineFaulted)
+        {
+            // The GPU reset that stopped the engine usually removed the Direct3D device as well
+            var failures = new List<Exception>();
+            ReleaseDeviceResources(failures);
+            foreach (var failure in failures)
+            {
+                _logger.LogWarning(failure, "Failed to release a Direct3D resource.");
+            }
+        }
+        _engineFaulted = false;
         if (_engine is null)
         {
             return;
@@ -179,6 +255,7 @@ public partial class HelixViewport : UserControl, IDisposable
     {
         if (
             _engine is null
+            || _engineFaulted
             || _renderContext is null
             || _d3d11Manager is null
             || _dxgiFactory is null
@@ -220,20 +297,26 @@ public partial class HelixViewport : UserControl, IDisposable
             _lifecycle.State != ViewportLifecycleState.Loaded
             || _d3d11Manager is null
             || _renderArgs is null
+            || _engineFaulted
         )
             return;
 
         EnsureSize();
         var session = _lifecycle.Session;
-        if (
-            session is null
-            || !Render(
-                (float)ActualWidth,
-                (float)ActualHeight,
-                session.ImportedTexture.Handle
-            )
-        )
+        if (session is null || _engineFaulted)
         {
+            return;
+        }
+        try
+        {
+            if (!Render((float)ActualWidth, (float)ActualHeight, session.ImportedTexture.Handle))
+            {
+                return;
+            }
+        }
+        catch (Exception error) when (VulkanFault.IsFatal(error))
+        {
+            HandleEngineFault(error);
             return;
         }
 
@@ -256,7 +339,8 @@ public partial class HelixViewport : UserControl, IDisposable
         if (_lifecycle.State != ViewportLifecycleState.Loaded || Engine is null)
             return;
 
-        Engine.WaitForIdle();
+        if (!TryWaitForIdle())
+            return;
         _lifecycle.Replace(() =>
             CreateResources((uint)ActualWidth, (uint)ActualHeight)
         );
@@ -310,9 +394,23 @@ public partial class HelixViewport : UserControl, IDisposable
         _activeDrag = ActiveDragAction.None;
         ResetPointerLocation();
 
-        if (_engine is not null)
+        // Waiting for a faulted engine would only run into the timeout again
+        if (_engine is not null && !_engineFaulted)
         {
-            Try(() => _engine.Context.Wait(default), failures);
+            try
+            {
+                _engine.Context.Wait(default);
+            }
+            catch (Exception error) when (VulkanFault.IsFatal(error))
+            {
+                // Not a failed cleanup: that would fault the lifecycle for good, and the viewport
+                // could not resume with a new engine.
+                HandleEngineFault(error);
+            }
+            catch (Exception error)
+            {
+                failures.Add(error);
+            }
         }
 
         // Detach the swap chain before releasing it because SwapChainPanel retains
@@ -469,10 +567,7 @@ public partial class HelixViewport : UserControl, IDisposable
         _renderArgs = null;
 
         // We do NOT dispose Engine — it is externally owned
-        TryDispose(ref _dxgiFactory, failures);
-        TryDispose(ref _dxgiAdapter, failures);
-        TryDispose(ref _dxgiDevice, failures);
-        TryDispose(ref _d3d11Manager, failures);
+        ReleaseDeviceResources(failures);
 
         if (failures.Count > 0)
         {
@@ -481,6 +576,17 @@ public partial class HelixViewport : UserControl, IDisposable
                 failures
             );
         }
+    }
+
+    /// <summary>
+    /// Releases the Direct3D device and the DXGI objects created from it. No session may exist.
+    /// </summary>
+    private void ReleaseDeviceResources(List<Exception> failures)
+    {
+        TryDispose(ref _dxgiFactory, failures);
+        TryDispose(ref _dxgiAdapter, failures);
+        TryDispose(ref _dxgiDevice, failures);
+        TryDispose(ref _d3d11Manager, failures);
     }
 
     /// <summary>

@@ -793,6 +793,16 @@ internal sealed class VulkanImage : IDisposable
         };
     }
 
+    #region Transfers
+    private readonly TransferGuard _transferGuard = new();
+
+    /// <inheritdoc cref="TransferGuard.TryBegin"/>
+    public bool TryBeginTransfer() => Valid && _transferGuard.TryBegin();
+
+    /// <inheritdoc cref="TransferGuard.End"/>
+    public void EndTransfer() => _transferGuard.End(_ctx!);
+    #endregion
+
     #region IDisposable Support
     private bool _disposedValue;
 
@@ -811,15 +821,15 @@ internal sealed class VulkanImage : IDisposable
                 {
                     var view = ImageView;
                     ImageView = VkImageView.Null;
-                    _ctx!.DeferredTask(
+                    _transferGuard.Release(
+                        _ctx!,
                         () =>
                         {
                             unsafe
                             {
                                 VK.vkDestroyImageView(vkDevice, view, null);
                             }
-                        },
-                        SubmitHandle.Null
+                        }
                     );
                 }
 
@@ -830,15 +840,15 @@ internal sealed class VulkanImage : IDisposable
                         var v = ImageViewForFramebuffer[i][j];
                         if (v.IsNotNull)
                         {
-                            _ctx!.DeferredTask(
+                            _transferGuard.Release(
+                                _ctx!,
                                 () =>
                                 {
                                     unsafe
                                     {
                                         VK.vkDestroyImageView(vkDevice, v, null);
                                     }
-                                },
-                                SubmitHandle.Null
+                                }
                             );
                             ImageViewForFramebuffer[i][j] = VkImageView.Null;
                         }
@@ -848,15 +858,15 @@ internal sealed class VulkanImage : IDisposable
                         var v = ImageViewForFramebufferMultiview[i];
                         if (v.IsNotNull)
                         {
-                            _ctx!.DeferredTask(
+                            _transferGuard.Release(
+                                _ctx!,
                                 () =>
                                 {
                                     unsafe
                                     {
                                         VK.vkDestroyImageView(vkDevice, v, null);
                                     }
-                                },
-                                SubmitHandle.Null
+                                }
                             );
                             ImageViewForFramebufferMultiview[i] = VkImageView.Null;
                         }
@@ -872,15 +882,15 @@ internal sealed class VulkanImage : IDisposable
                 {
                     var storage = ImageViewStorage;
                     ImageViewStorage = VkImageView.Null;
-                    _ctx!.DeferredTask(
+                    _transferGuard.Release(
+                        _ctx!,
                         () =>
                         {
                             unsafe
                             {
                                 VK.vkDestroyImageView(vkDevice, storage, null);
                             }
-                        },
-                        SubmitHandle.Null
+                        }
                     );
                 }
 
@@ -891,12 +901,12 @@ internal sealed class VulkanImage : IDisposable
                         Vma.vmaUnmapMemory(_ctx!.VmaAllocator, _vmaAllocation);
                     }
                     var image = _vkImage;
-                    _ctx!.DeferredTask(
+                    _transferGuard.Release(
+                        _ctx!,
                         () =>
                         {
                             Vma.vmaDestroyImage(_ctx!.VmaAllocator, image, _vmaAllocation);
-                        },
-                        SubmitHandle.Null
+                        }
                     );
                 }
                 else
@@ -909,7 +919,8 @@ internal sealed class VulkanImage : IDisposable
                     var mem0 = _memory[0];
                     var mem1 = _memory[1];
                     var mem2 = _memory[2];
-                    _ctx!.DeferredTask(
+                    _transferGuard.Release(
+                        _ctx!,
                         () =>
                         {
                             unsafe
@@ -928,8 +939,7 @@ internal sealed class VulkanImage : IDisposable
                                     VK.vkFreeMemory(vkDevice, mem2, null);
                                 }
                             }
-                        },
-                        SubmitHandle.Null
+                        }
                     );
                 }
             }

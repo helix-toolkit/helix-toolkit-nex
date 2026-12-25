@@ -169,6 +169,17 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Leaves the encoding state without finishing the native command buffer, which may even be inside a
+    /// render pass. It must be reset next.
+    /// </summary>
+    internal void AbortEncoding()
+    {
+        IsEncoding = false;
+        IsRendering = false;
+        Framebuffer = Framebuffer.Null;
+    }
+
     public bool Reset()
     {
         if (IsEncoding)

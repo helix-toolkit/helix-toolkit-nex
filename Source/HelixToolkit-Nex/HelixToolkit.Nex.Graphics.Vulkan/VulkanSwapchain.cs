@@ -361,6 +361,22 @@ internal sealed class VulkanSwapchain : IDisposable
     {
         unsafe
         {
+            if (_ctx.HasExtSwapchainMaintenance1)
+            {
+                if (PresentFence[_currentImageIndex].IsNull)
+                {
+                    PresentFence[_currentImageIndex] = _device.CreateFence(
+                        $"Fence: present-fence [{_currentImageIndex}]"
+                    );
+                }
+                else
+                {
+                    // Reset only now that the present signals it again: GetCurrentTexture is repeated
+                    // when it fails, and would then wait for a fence nobody signals.
+                    var fence = PresentFence[_currentImageIndex];
+                    VK.vkResetFences(_device, 1, &fence).CheckResult();
+                }
+            }
             VkFence presentFence = PresentFence[_currentImageIndex];
             VkSwapchainKHR swapchain_1 = _swapchain;
             var idx = _currentImageIndex;
@@ -380,15 +396,6 @@ internal sealed class VulkanSwapchain : IDisposable
                 pImageIndices = &idx,
             };
 
-            if (_ctx.HasExtSwapchainMaintenance1)
-            {
-                if (PresentFence[_currentImageIndex].IsNull)
-                {
-                    PresentFence[_currentImageIndex] = _device.CreateFence(
-                        $"Fence: present-fence [{_currentImageIndex}]"
-                    );
-                }
-            }
             // The graphics queue is shared with submits from background upload threads.
             VkResult r;
             lock (_ctx.GraphicsQueueLock)
@@ -556,10 +563,7 @@ internal sealed class VulkanSwapchain : IDisposable
                     // Wait for the previous present operation to finish before acquiring the next image
                     // This is necessary to ensure that the image is ready for use
                     // VK_EXT_swapchain_maintenance1: wait for the fence associated with the current image index
-                    VK.vkWaitForFences(_device, 1, &fence, VkBool32.True, uint64_t.MaxValue)
-                        .CheckResult();
-                    VK.vkResetFences(_device, 1, &fence).CheckResult();
-                    PresentFence[_currentImageIndex] = fence;
+                    VulkanWait.ForFences(_device, 1, &fence);
                 }
                 var semaphore = _ctx.TimelineSemaphore;
                 {
@@ -573,17 +577,23 @@ internal sealed class VulkanSwapchain : IDisposable
                     };
                     // Wait for the timeline semaphore to be sign
 
-                    VK.vkWaitSemaphores(_device, &waitInfo, uint64_t.MaxValue).CheckResult();
-                    // when timeout is set to UINT64_MAX, we wait until the next image has been acquired
+                    VulkanWait.ThrowIfFailed(
+                        VK.vkWaitSemaphores(_device, &waitInfo, VulkanWait.TimeoutNanoseconds)
+                    );
                     ref VkSemaphore acquireSemaphore = ref AcquireSemaphore[_currentImageIndex];
                     VkResult r = VK.vkAcquireNextImageKHR(
                         _device,
                         _swapchain,
-                        uint64_t.MaxValue,
+                        VulkanWait.TimeoutNanoseconds,
                         acquireSemaphore,
                         VkFence.Null,
-                        out _currentImageIndex
+                        out var imageIndex
                     );
+                    if (r == VkResult.Timeout || r == VkResult.ErrorDeviceLost)
+                    {
+                        VulkanWait.ThrowIfFailed(r);
+                    }
+                    _currentImageIndex = imageIndex;
                     if (
                         r != VkResult.Success
                         && r != VkResult.SuboptimalKHR

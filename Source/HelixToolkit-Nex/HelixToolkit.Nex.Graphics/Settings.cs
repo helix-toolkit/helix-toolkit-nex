@@ -76,4 +76,33 @@ public static class GraphicsSettings
     ///
     /// </summary>
     public static uint MaxNumSwapChains = 2;
+
+    private static TimeSpan _gpuWaitTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Gets or sets how long the CPU waits for submitted GPU work before it gives up with a
+    /// <see cref="GpuWaitTimeoutException"/>, so a hung GPU cannot block the calling thread forever.
+    /// Default is 10 seconds.
+    /// </summary>
+    /// <remarks>
+    /// Raise it when single submits legitimately take longer. <see cref="Timeout.InfiniteTimeSpan"/>
+    /// waits without a limit, for example while a GPU debugger holds back the work.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The value is neither positive nor infinite.</exception>
+    public static TimeSpan GpuWaitTimeout
+    {
+        get => _gpuWaitTimeout;
+        set
+        {
+            if (value <= TimeSpan.Zero && value != Timeout.InfiniteTimeSpan)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(value),
+                    value,
+                    "The GPU wait timeout must be positive or Timeout.InfiniteTimeSpan."
+                );
+            }
+            _gpuWaitTimeout = value;
+        }
+    }
 }

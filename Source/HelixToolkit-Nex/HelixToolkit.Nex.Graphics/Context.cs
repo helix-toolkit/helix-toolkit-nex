@@ -27,7 +27,22 @@ public interface IContext : IInitializable
     /// Acquires a command buffer for recording GPU commands.
     /// </summary>
     /// <returns>A command buffer ready for recording.</returns>
+    /// <remarks>
+    /// Pass the command buffer to <c>Submit</c> or, when recording fails, to <see cref="Discard"/>, on the
+    /// same thread. Other threads cannot acquire a command buffer until then.
+    /// </remarks>
     ICommandBuffer AcquireCommandBuffer();
+
+    /// <summary>
+    /// Abandons a command buffer returned by <see cref="AcquireCommandBuffer"/> without executing it.
+    /// Call this instead of <c>Submit</c> when recording failed, for example because of an exception.
+    /// </summary>
+    /// <remarks>
+    /// Does nothing if the command buffer was already submitted or discarded. Do not use the command
+    /// buffer afterwards.
+    /// </remarks>
+    /// <param name="commandBuffer">The primary command buffer to discard.</param>
+    void Discard(ICommandBuffer commandBuffer);
 
     /// <summary>
     /// Creates a secondary command buffer for parallel recording.
@@ -74,12 +89,14 @@ public interface IContext : IInitializable
     /// </summary>
     /// <param name="handle">The submit handle to wait on. Passing an empty handle waits for all GPU operations to complete (device idle).</param>
     /// <param name="reset">Indicates whether to reset the submit handle after waiting. Defaults to true.</param>
+    /// <exception cref="GpuWaitTimeoutException">The GPU did not finish within <see cref="GraphicsSettings.GpuWaitTimeout"/>.</exception>
     void Wait(in SubmitHandle handle, bool reset = true);
 
     /// <summary>
     /// Waits for all submitted command buffers to complete execution, effectively idling the GPU.
     /// </summary>
     /// <param name="reset">Indicates whether to reset the submit handles after waiting.</param>
+    /// <exception cref="GpuWaitTimeoutException">The GPU did not finish within <see cref="GraphicsSettings.GpuWaitTimeout"/>.</exception>
     void WaitAll(bool reset = true);
 
     /// <summary>

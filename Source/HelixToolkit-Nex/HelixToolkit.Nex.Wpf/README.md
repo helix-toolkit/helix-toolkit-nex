@@ -82,6 +82,12 @@ using (var deviceManager = new D3D9DeviceManager())
 }
 ```
 
+## GPU Hang and Device Loss
+
+When the GPU hangs (see `GraphicsSettings.GpuWaitTimeout`) or the device is lost, the viewport stops rendering, sets `IsEngineFaulted` and raises `EngineFaulted`. Assign a new `Engine` to resume; the viewport then also recreates its D3D9 and D3D11 devices.
+
+Disposing the old engine's context waits for the GPU once more. If it still hangs or the device is lost, `Dispose` throws after up to `GpuWaitTimeout` and the context's native resources are leaked. Catch the exception.
+
 ## Architecture Notes
 
 - **Design Patterns**: The package employs the Factory pattern for creating shared textures and importing them into Vulkan. It also uses the Observer pattern for event handling in the `HelixViewport`.

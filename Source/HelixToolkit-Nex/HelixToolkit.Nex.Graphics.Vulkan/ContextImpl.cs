@@ -276,19 +276,36 @@ internal sealed partial class VulkanContext : Initializable, IContext
             _currentCommandBuffer == null,
             "Cannot acquire more than 1 command buffer simultaneously"
         );
+        if (Immediate == null)
+        {
+            throw new InvalidOperationException("Graphics context not properly initialized");
+        }
         if (
             RuntimeInformation.OSArchitecture == Architecture.Arm64
             && RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
         )
         {
             // a temporary workaround for Windows on Snapdragon
-            VK.vkDeviceWaitIdle(_vkDevice).CheckResult();
-        }
-        if (Immediate == null)
-        {
-            throw new InvalidOperationException("Graphics context not properly initialized");
+            WaitDeviceIdle();
         }
         return Immediate!.Acquire();
+    }
+
+    public void Discard(ICommandBuffer commandBuffer)
+    {
+        if (commandBuffer is not CommandBuffer vkCmdBuffer || vkCmdBuffer.IsSecondary)
+        {
+            throw new ArgumentException(
+                "CommandBuffer must be a primary Vulkan CommandBuffer",
+                nameof(commandBuffer)
+            );
+        }
+        if (Immediate is null || !Immediate.IsRecordedByCurrentThread(vkCmdBuffer))
+        {
+            return;
+        }
+        Immediate.Discard(vkCmdBuffer);
+        _currentCommandBuffer = null;
     }
 
     public ICommandBuffer CreateSecondaryCommandBuffer()
@@ -1368,6 +1385,24 @@ internal sealed partial class VulkanContext : Initializable, IContext
             );
         }
 
+        try
+        {
+            return SubmitCore(vkCmdBuffer, present, syncInfo);
+        }
+        catch
+        {
+            // No effect when the queue submit was reached, which releases the command buffer itself
+            Discard(vkCmdBuffer);
+            throw;
+        }
+    }
+
+    private SubmitHandle SubmitCore(
+        CommandBuffer vkCmdBuffer,
+        in TextureHandle present,
+        KeyedMutexSyncInfo syncInfo
+    )
+    {
         if (present)
         {
             var tex = TexturesPool.Get(present);
@@ -1376,6 +1411,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
             if (tex is null || !tex.IsSwapchainImage)
             {
                 _logger.LogError("Cannot present texture: {HANDLE}", present.ToString());
+                Discard(vkCmdBuffer);
                 return SubmitHandle.Null;
             }
 
@@ -1509,7 +1545,15 @@ internal sealed partial class VulkanContext : Initializable, IContext
 
         HxDebug.Assert(tex.ImageLayout != VK.VK_IMAGE_LAYOUT_UNDEFINED);
         var cmdBuf = Immediate!.Acquire();
-        tex.GenerateMipmap(cmdBuf.CmdBuffer);
+        try
+        {
+            tex.GenerateMipmap(cmdBuf.CmdBuffer);
+        }
+        catch
+        {
+            Discard(cmdBuf);
+            throw;
+        }
         Immediate!.Submit(cmdBuf);
         levels = tex.NumLevels;
     }
@@ -1539,7 +1583,20 @@ internal sealed partial class VulkanContext : Initializable, IContext
     public void Wait(in SubmitHandle handle, bool reset = true)
     {
         using var t = _tracer.BeginScope(nameof(Wait), nameof(IContext));
-        Immediate!.Wait(handle, reset);
+        if (!handle.Empty)
+        {
+            Immediate!.Wait(handle, reset);
+            return;
+        }
+        try
+        {
+            WaitDeviceIdle();
+        }
+        catch (VkException ex) when (ex.Result == VkResult.ErrorDeviceLost)
+        {
+            // Nothing runs on a lost device anymore
+            _logger.LogWarning("The device was lost while waiting for it to become idle.");
+        }
     }
 
     public void WaitAll(bool reset = true)

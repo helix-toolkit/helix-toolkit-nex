@@ -632,6 +632,17 @@ internal sealed class VulkanStagingDevice : IDisposable
                 );
             }
 
+            // Waiting for the fence does not make the copied data visible to the CPU
+            cmdBuf.CmdBuffer.BufferBarrier2Explicit(
+                stagingBuffer!,
+                VkPipelineStageFlags2.Transfer,
+                VkPipelineStageFlags2.Host,
+                VkAccessFlags2.TransferWrite,
+                VkAccessFlags2.HostRead,
+                desc.Offset,
+                desc.Size
+            );
+
             desc.Handle = _ctx.UploadImmediate!.Submit(cmdBuf);
             InsertRegion(desc);
 
@@ -755,6 +766,17 @@ internal sealed class VulkanStagingDevice : IDisposable
                     &copy
                 );
             }
+
+            // Waiting for the fence does not make the copied data visible to the CPU
+            cmdBuf.CmdBuffer.BufferBarrier2Explicit(
+                stagingBuffer!,
+                VkPipelineStageFlags2.Transfer,
+                VkPipelineStageFlags2.Host,
+                VkAccessFlags2.TransferWrite,
+                VkAccessFlags2.HostRead,
+                desc.Offset,
+                desc.Size
+            );
 
             desc.Handle = _ctx.UploadImmediate!.Submit(cmdBuf);
             InsertRegion(desc);
@@ -955,16 +977,12 @@ internal sealed class VulkanStagingDevice : IDisposable
 
         WaitAndReset();
 
-        // deallocate the previous staging buffer
+        // Deallocate the previous staging buffer. Only the uploads just waited for used it, so it is freed
+        // right away: some architectures limit the size of all device and host visible buffers. Waiting
+        // for the render submits here instead could deadlock with a thread that is recording a frame.
+        _ctx.BuffersPool.Get(_stagingBuffer.Handle)?.DisposeImmediately();
         _stagingBuffer.Dispose();
         _stagingBuffer = BufferResource.Null;
-
-        // if the combined size of the new staging buffer and the existing one is larger than the limit imposed by some architectures on buffers
-        // that are device and host visible, we need to wait for the current buffer to be destroyed before we can allocate a new one
-        if ((sizeNeeded + _stagingBufferSize) > _maxBufferSize)
-        {
-            _ctx.WaitDeferredTasks();
-        }
 
         _stagingBufferSize = sizeNeeded;
 
@@ -997,9 +1015,12 @@ internal sealed class VulkanStagingDevice : IDisposable
     {
         foreach (var r in _regions)
         {
-            _ctx.UploadImmediate!.Wait(r.Handle);
+            // Free regions have no handle
+            if (!r.Handle.Empty)
+            {
+                _ctx.UploadImmediate!.Wait(r.Handle);
+            }
         }
-        ;
 
         _regions.Clear();
         _regions.Add(new MemoryRegionDesc(0, _stagingBufferSize));

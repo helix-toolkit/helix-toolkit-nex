@@ -140,6 +140,34 @@ public class AsyncUpload
         Assert.IsTrue(downloaded.SequenceEqual(data), $"Round-trip data mismatch for count={count}.");
     }
 
+    [TestMethod]
+    [DataRow(5, 16)] // Wraps around the 64 MB staging buffer
+    [DataRow(1, 72)] // Does not fit the staging buffer at once
+    [Timeout(60000)]
+    public unsafe void BufferUploadAsync_MoreThanTheStagingBuffer_RoundTrip(int uploads, int megabytes)
+    {
+        var data = new uint[megabytes * 1024 * 1024 / sizeof(uint)];
+        var byteSize = (uint)data.Length * sizeof(uint);
+        using var buf = CreateStorageBuffer(byteSize, "AsyncBuf_Large");
+        for (var upload = 0; upload < uploads; ++upload)
+        {
+            for (var i = 0; i < data.Length; ++i)
+            {
+                data[i] = (uint)(i + upload + 1);
+            }
+            var handle = Context.UploadAsync(buf.Handle, 0u, data, (uint)data.Length);
+            handle.Task.Wait();
+            Assert.AreEqual(ResultCode.Ok, handle.Result, $"Upload {upload} failed.");
+        }
+
+        var downloaded = new uint[data.Length];
+        fixed (uint* pDst = downloaded)
+        {
+            Assert.AreEqual(ResultCode.Ok, Context.Download(buf.Handle, (nint)pDst, byteSize));
+        }
+        Assert.IsTrue(downloaded.AsSpan().SequenceEqual(data));
+    }
+
     // -------------------------------------------------------------------------
     // Buffer async upload — zero-count fast path (pre-completed)
     // -------------------------------------------------------------------------

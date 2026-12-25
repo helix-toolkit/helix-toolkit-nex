@@ -850,34 +850,95 @@ internal sealed partial class VulkanContext
         return ResultCode.Ok;
     }
 
+    internal int DeferredTaskCount
+    {
+        get
+        {
+            lock (_deferredTasks)
+            {
+                return _deferredTasks.Count;
+            }
+        }
+    }
+
     public void WaitDeferredTasks()
     {
-        foreach (var task in _deferredTasks)
+        while (TryPeekDeferredTask(out var task))
         {
             Immediate!.Wait(task.Handle);
-            task.Action();
+            if (!task.UploadHandle.Empty)
+            {
+                _uploadImmediate?.Wait(task.UploadHandle, reset: false);
+            }
+            if (TryTakeDeferredTask(task))
+            {
+                task.Action();
+            }
         }
-        _deferredTasks.Clear();
     }
 
     public void ProcessDeferredTasks()
     {
-        if (_deferredTasks.Count == 0)
+        while (
+            TryPeekDeferredTask(out var task)
+            && Immediate!.IsReady(task.Handle, true)
+            && (_uploadImmediate?.IsReadyWithoutBlocking(task.UploadHandle) ?? true)
+        )
         {
-            return;
+            if (TryTakeDeferredTask(task))
+            {
+                task.Action();
+            }
         }
+    }
+
+    // The queue is never locked while waiting for the GPU or running an action: a thread that records
+    // commands holds the submit lock and queues tasks.
+    private bool TryPeekDeferredTask(out DeferredTask task)
+    {
         lock (_deferredTasks)
         {
-            var count = _deferredTasks.Count;
-            for (int i = 0; i < count; ++i)
+            return _deferredTasks.TryPeek(out task);
+        }
+    }
+
+    /// <summary>
+    /// Removes the task from the front of the queue before its action runs, so that no action runs twice
+    /// when a wait or an action throws, or when several threads process the queue.
+    /// </summary>
+    /// <returns><see langword="false"/> when another thread took or retargeted the task.</returns>
+    private bool TryTakeDeferredTask(in DeferredTask task)
+    {
+        lock (_deferredTasks)
+        {
+            if (
+                !_deferredTasks.TryPeek(out var front)
+                || !ReferenceEquals(front.Action, task.Action)
+                || front.Handle.Handle != task.Handle.Handle
+            )
             {
-                var task = _deferredTasks.Peek();
-                if (!Immediate!.IsReady(task.Handle, true))
-                {
-                    break;
-                }
-                task.Action();
-                _deferredTasks.Dequeue();
+                return false;
+            }
+            _deferredTasks.Dequeue();
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Moves the tasks waiting for a submit that will not happen to another submit.
+    /// </summary>
+    internal void RetargetDeferredTasks(SubmitHandle from, SubmitHandle to)
+    {
+        lock (_deferredTasks)
+        {
+            for (var i = _deferredTasks.Count; i > 0; --i)
+            {
+                var task = _deferredTasks.Dequeue();
+                _deferredTasks.Enqueue(
+                    task.Handle.Handle == from.Handle
+                        ? new DeferredTask(task.Action, to, task.UploadHandle)
+                        : task
+                );
             }
         }
     }
@@ -1302,13 +1363,74 @@ internal sealed partial class VulkanContext
     public void DeferredTask(Action action, SubmitHandle handle)
     {
         HxDebug.Assert(Immediate is not null);
-        if (handle.Empty)
-        {
-            handle = Immediate!.GetNextSubmitHandle();
-        }
         lock (_deferredTasks)
         {
-            _deferredTasks.Enqueue(new DeferredTask(action, handle));
+            // Read inside the lock, so that Discard finds every task queued for the discarded submit
+            if (handle.Empty)
+            {
+                handle = Immediate!.GetNextSubmitHandle();
+            }
+            _deferredTasks.Enqueue(new DeferredTask(action, handle, LastUploadHandle));
+        }
+    }
+
+    private SubmitHandle LastUploadHandle =>
+        _uploadImmediate?.GetLastSubmitHandle() ?? SubmitHandle.Null;
+
+    /// <summary>
+    /// Runs the action now if all submits have completed, or else once they have.
+    /// </summary>
+    internal void RunWhenUnused(Action action)
+    {
+        if (Immediate is null)
+        {
+            return; // The context is disposed, and its device with everything created from it is gone
+        }
+        if (
+            Immediate.IsReady(Immediate.GetNextSubmitHandle())
+            && (_uploadImmediate?.IsReadyWithoutBlocking(LastUploadHandle) ?? true)
+        )
+        {
+            action();
+        }
+        else
+        {
+            DeferredTask(action);
+        }
+    }
+
+    /// <summary>
+    /// Waits until no queue has work left. <c>vkDeviceWaitIdle</c> has no timeout and must not run while
+    /// another thread submits, so all submits are waited for with a timeout and new ones are held off.
+    /// </summary>
+    /// <exception cref="GpuWaitTimeoutException">The GPU did not finish in time.</exception>
+    /// <exception cref="VkException">The device was lost.</exception>
+    internal void WaitDeviceIdle()
+    {
+        lock (_immediate!.SubmitLock)
+        {
+            _immediate.WaitAll(reset: false);
+            // Always the second lock: uploads run while a frame is recorded, never the other way round
+            lock (UploadImmediate!.SubmitLock)
+            {
+                UploadImmediate.WaitAll(reset: false);
+                if (_transferQueue is null)
+                {
+                    WaitQueues();
+                }
+                else
+                {
+                    _transferQueue.RunWhileIdle(WaitQueues);
+                }
+            }
+        }
+
+        void WaitQueues()
+        {
+            lock (GraphicsQueueLock)
+            {
+                VK.vkDeviceWaitIdle(_vkDevice).CheckResult();
+            }
         }
     }
 
@@ -1324,8 +1446,10 @@ internal sealed partial class VulkanContext
         {
             if (Swapchain is not null && Swapchain.Valid)
             {
-                VK.vkDeviceWaitIdle(_vkDevice).CheckResult();
+                WaitDeviceIdle();
                 Disposer.DisposeAndRemove(ref _swapchain);
+                // A discarded frame leaves the semaphore of its acquired image configured
+                Immediate.ClearSemaphores();
                 VK.vkDestroySemaphore(_vkDevice, TimelineSemaphore, null);
             }
 
@@ -2170,7 +2294,10 @@ internal sealed partial class VulkanContext
     {
         unsafe
         {
-            VK.vkDeviceWaitIdle(_vkDevice).CheckResult();
+            if (_immediate is not null)
+            {
+                WaitDeviceIdle();
+            }
             Disposer.DisposeAndRemove(ref _transferQueue);
             Disposer.DisposeAndRemove(ref _stagingDevice);
             _dummyTexture?.Dispose();

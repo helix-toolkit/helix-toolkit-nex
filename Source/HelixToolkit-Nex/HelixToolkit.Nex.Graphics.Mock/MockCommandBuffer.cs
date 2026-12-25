@@ -27,6 +27,11 @@ public class MockCommandBuffer : ICommandBuffer
     public bool IsSubmitted { get; internal set; }
 
     /// <summary>
+    /// Gets whether this command buffer has been discarded instead of submitted.
+    /// </summary>
+    public bool IsDiscarded { get; internal set; }
+
+    /// <summary>
     /// Gets the list of recorded command names for validation.
     /// </summary>
     public IReadOnlyList<string> RecordedCommands => _recordedCommands;
