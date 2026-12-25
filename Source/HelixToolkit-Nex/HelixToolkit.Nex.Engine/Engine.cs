@@ -390,6 +390,7 @@ public partial class Engine : Initializable
             Context.Wait(currHandle);
         }
 
+        CancelRecordedPickings(); // The caller discarded the last frame
         ProcessPickingResults();
         ProcessEvents();
 
@@ -446,7 +447,8 @@ public partial class Engine : Initializable
     /// dispose this object.
     /// </param>
     /// <param name="target">The offscreen render target.</param>
-    /// <param name="commandBuffer">Optional command buffer to record into. If <c>null</c>, a new command buffer is created.</param>
+    /// <param name="commandBuffer">Optional command buffer to record into. If <c>null</c>, a new command buffer is created.
+    /// If this method throws, the command buffer has been discarded and must not be submitted.</param>
     /// <returns>The command buffer with recorded render graph commands.</returns>
     public ICommandBuffer RenderOffscreen(
         RenderContext renderContext,
@@ -455,20 +457,33 @@ public partial class Engine : Initializable
         ICommandBuffer? commandBuffer = null
     )
     {
-        EnsureResources(renderContext);
-        renderContext.Data = dataProvider;
-        renderContext.FinalOutputTexture = target;
-        var cmd = Renderer.Render(renderContext, RenderGraph, commandBuffer);
-        CreateHoverHighlightRequest(renderContext);
-        var frameSlot = (int)(FrameIndex % GraphicsSettings.MaxFrameInFlight);
-        renderContext.PickingContext.SendCommand(
-            cmd,
-            renderContext,
-            frameSlot,
-            _pickingReqIdsPerFrame
-        );
-        renderContext.FrameIndex = FrameIndex;
-        return cmd;
+        var cmd = commandBuffer;
+        try
+        {
+            EnsureResources(renderContext);
+            renderContext.Data = dataProvider;
+            renderContext.FinalOutputTexture = target;
+            cmd = Renderer.Render(renderContext, RenderGraph, cmd);
+            CreateHoverHighlightRequest(renderContext);
+            var frameSlot = (int)(FrameIndex % GraphicsSettings.MaxFrameInFlight);
+            renderContext.PickingContext.SendCommand(
+                cmd,
+                renderContext,
+                frameSlot,
+                _pickingReqIdsPerFrame
+            );
+            renderContext.FrameIndex = FrameIndex;
+            return cmd;
+        }
+        catch
+        {
+            if (cmd is not null)
+            {
+                Context.Discard(cmd);
+                CancelRecordedPickings();
+            }
+            throw;
+        }
     }
 
     /// <summary>
@@ -488,18 +503,30 @@ public partial class Engine : Initializable
         ICommandBuffer? commandBuffer = null
     )
     {
-        EnsureResources(renderContext);
-        if (!renderContext.ResourceSet.TryGetTexture(targetName, out var handle))
+        try
         {
-            _logger.LogError(
-                "RenderOffscreen failed: target texture '{TargetName}' was not found in the render context resource set.",
-                targetName
-            );
-            throw new InvalidOperationException(
-                $"RenderOffscreen target texture '{targetName}' was not found."
-            );
+            EnsureResources(renderContext);
+            if (!renderContext.ResourceSet.TryGetTexture(targetName, out var handle))
+            {
+                _logger.LogError(
+                    "RenderOffscreen failed: target texture '{TargetName}' was not found in the render context resource set.",
+                    targetName
+                );
+                throw new InvalidOperationException(
+                    $"RenderOffscreen target texture '{targetName}' was not found."
+                );
+            }
+            return RenderOffscreen(renderContext, dataProvider, handle, commandBuffer);
         }
-        return RenderOffscreen(renderContext, dataProvider, handle, commandBuffer);
+        catch
+        {
+            if (commandBuffer is not null)
+            {
+                Context.Discard(commandBuffer);
+                CancelRecordedPickings();
+            }
+            throw;
+        }
     }
 
     /// <summary>
@@ -533,8 +560,21 @@ public partial class Engine : Initializable
             );
         }
         var frameIndex = _frameIndex % GraphicsSettings.MaxFrameInFlight;
-        var submitHandle = Context.Submit(commandBuffer, present, syncInfo);
+        SubmitHandle submitHandle;
+        try
+        {
+            submitHandle = Context.Submit(commandBuffer, present, syncInfo);
+        }
+        catch
+        {
+            CancelRecordedPickings();
+            throw;
+        }
         _submitHandles[frameIndex] = submitHandle;
+        if (submitHandle.Empty)
+        {
+            CancelRecordedPickings(); // Nothing was submitted, for example without a swapchain image
+        }
 
         // If a picking copy was recorded into this command buffer, pair the request's pending
         // readback with the exact submit handle under which the copy was just submitted. Keyed by
