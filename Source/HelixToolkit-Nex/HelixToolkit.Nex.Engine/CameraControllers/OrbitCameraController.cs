@@ -16,7 +16,8 @@ public class OrbitCameraController : ICameraController
     private float _lastRotateY;
     private float _lastPanX;
     private float _lastPanY;
-    private float _panWorldPerPixel; // World units per pixel at the pan depth
+    private const float FallbackWorldPerPixel = 0.01f; // Per unit of depth, for unknown camera types
+    private float _panWorldPerPixel; // World units panned per pixel at the pan depth
 
     private float _theta;
     private float _phi; // Polar angle in radians (from Y axis, clamped to avoid flipping)
@@ -45,10 +46,11 @@ public class OrbitCameraController : ICameraController
     public float RotationSensitivity { get; set; } = 0.005f;
 
     /// <summary>
-    /// Gets or sets the pan sensitivity multiplier.
-    /// Higher values mean faster panning per pixel of mouse movement.
+    /// Gets or sets the pan sensitivity multiplier, applied to the world size of a pixel at the pan
+    /// depth. 1 (the default) keeps the panned point under the cursor, larger values pan faster and
+    /// 0 disables panning.
     /// </summary>
-    public float PanSensitivity { get; set; } = 0.01f;
+    public float PanSensitivity { get; set; } = 1f;
 
     /// <summary>
     /// Gets or sets the zoom sensitivity multiplier.
@@ -175,7 +177,7 @@ public class OrbitCameraController : ICameraController
         // Compute the exact world-per-pixel ratio at the pan depth.
         // For perspective: worldPerPixel = 2 * d * tan(fov/2) / viewportHeight
         // For orthographic: worldPerPixel = orthoWidth / viewportWidth
-        _panWorldPerPixel = ComputeWorldPerPixel(panDepth);
+        _panWorldPerPixel = ComputeWorldPerPixel(panDepth) * PanSensitivity;
     }
 
     /// <inheritdoc />
@@ -352,7 +354,7 @@ public class OrbitCameraController : ICameraController
             return ortho.Width / MathF.Max(ViewportWidth, 1f);
         }
 
-        // Fallback: use PanSensitivity as a rough scale
-        return PanSensitivity * depth;
+        // Unknown projection: a rough scale proportional to the depth
+        return FallbackWorldPerPixel * depth;
     }
 }

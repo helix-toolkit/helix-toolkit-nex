@@ -533,7 +533,7 @@ internal partial class Editor
             _orbitController.RotationSensitivity = rotSens;
 
         float panSens = _orbitController.PanSensitivity;
-        if (Gui.SliderFloat("Pan Sens##Orbit", ref panSens, 0.001f, 0.05f))
+        if (Gui.SliderFloat("Pan Sens##Orbit", ref panSens, 0.1f, 5f))
             _orbitController.PanSensitivity = panSens;
 
         float zoomSens = _orbitController.ZoomSensitivity;
@@ -555,7 +555,7 @@ internal partial class Editor
             _turntableController.RotationSensitivity = rotSens;
 
         float panSens = _turntableController.PanSensitivity;
-        if (Gui.SliderFloat("Pan Sens##Turntable", ref panSens, 0.001f, 0.05f))
+        if (Gui.SliderFloat("Pan Sens##Turntable", ref panSens, 0.1f, 5f))
             _turntableController.PanSensitivity = panSens;
 
         float zoomSens = _turntableController.ZoomSensitivity;
