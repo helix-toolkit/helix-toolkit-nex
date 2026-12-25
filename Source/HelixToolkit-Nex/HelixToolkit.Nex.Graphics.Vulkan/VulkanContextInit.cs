@@ -118,14 +118,14 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
                 ).ToString();
                 if (extName is not null && _supportedExtensions.Contains(extName))
                 {
-                    _deviceExtensions.Add(VK.VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
+                    _deviceExtensions.Add(HxVkUtils.ToName(VK.VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME));
                 }
                 extName = new VkUtf8ReadOnlyString(
                     VK.VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME
                 ).ToString();
                 if (extName is not null && _supportedExtensions.Contains(extName))
                 {
-                    _deviceExtensions.Add(VK.VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
+                    _deviceExtensions.Add(HxVkUtils.ToName(VK.VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME));
                     HasDiagnosticCheckPoints = true;
                     CheckpointType = CheckpointType.Nvidia;
                 }
@@ -134,7 +134,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
                 ).ToString()!;
                 if (_supportedExtensions.Contains(extDeviceFault))
                 {
-                    _deviceExtensions.Add(VK.VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+                    _deviceExtensions.Add(HxVkUtils.ToName(VK.VK_EXT_DEVICE_FAULT_EXTENSION_NAME));
                     HasExtDeviceFault = true;
                 }
             }
@@ -149,7 +149,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
                 ).ToString()!;
                 if (_supportedExtensions.Contains(khrDynamicRenderingLocalRead))
                 {
-                    _deviceExtensions.Add(VK.VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME);
+                    _deviceExtensions.Add(HxVkUtils.ToName(VK.VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME));
                 }
             }
 
@@ -212,17 +212,12 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
 
             void** features_chain = &features1_2.pNext;
 
-            using var additionalExts = new VkStringArray(Config.ExtensionsDevice);
-            byte** pAdditionalExts = additionalExts;
-            for (int i = 0; i < additionalExts.Length; ++i)
-            {
-                _deviceExtensions.Add(new VkUtf8String(pAdditionalExts[i]));
-            }
+            _deviceExtensions.AddRange(Config.ExtensionsDevice);
 
             // Conditionally enable VK_KHR_external_memory_win32 for DirectX interop
             if (Config.EnableExternalMemoryWin32)
             {
-                _deviceExtensions.Add(VK.VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME);
+                _deviceExtensions.Add(HxVkUtils.ToName(VK.VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME));
 
                 // D3D11 keyed-mutex synchronization is submitted through
                 // VkWin32KeyedMutexAcquireReleaseInfoKHR; the structure is only valid when this
@@ -230,7 +225,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
                 // NT-handle consumers can synchronize with the compositor.
                 if (_supportedExtensions.Contains(Win32KeyedMutexExtension))
                 {
-                    _deviceExtensions.Add(VK.VK_KHR_WIN32_KEYED_MUTEX_EXTENSION_NAME);
+                    _deviceExtensions.Add(HxVkUtils.ToName(VK.VK_KHR_WIN32_KEYED_MUTEX_EXTENSION_NAME));
                 }
             }
 
@@ -247,8 +242,8 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
             // Conditionally enable external-memory-fd extensions for Linux (Avalonia/EGL) interop
             if (Config.EnableExternalMemoryFd)
             {
-                _deviceExtensions.Add(VK.VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
-                _deviceExtensions.Add(VK.VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME);
+                _deviceExtensions.Add(HxVkUtils.ToName(VK.VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME));
+                _deviceExtensions.Add(HxVkUtils.ToName(VK.VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME));
 
                 // VK_EXT_external_memory_dma_buf is optional/best-effort: only enable it
                 // when the physical device advertises support for it.
@@ -257,7 +252,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
                 ).ToString()!;
                 if (_supportedExtensions.Contains(dmaBufExt))
                 {
-                    _deviceExtensions.Add(VK.VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME);
+                    _deviceExtensions.Add(HxVkUtils.ToName(VK.VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME));
                     _logger.LogInformation(
                         "Enabled optional device extension VK_EXT_external_memory_dma_buf."
                     );

@@ -183,15 +183,15 @@ internal sealed partial class VulkanContext
     private uint32_t _maxCombinedImageSamplerDescriptorCount = 1;
     private TextureResource _dummyTexture = TextureResource.Null;
     private SamplerResource _defaultSampler = SamplerResource.Null;
-    private readonly List<VkUtf8String> _deviceExtensions =
+    private readonly List<string> _deviceExtensions =
     [
-        VK.VK_KHR_SWAPCHAIN_EXTENSION_NAME,
-        VK.VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME,
-        VK.VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME,
-        VK.VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME,
-        VK.VK_EXT_COLOR_WRITE_ENABLE_EXTENSION_NAME,
+        HxVkUtils.ToName(VK.VK_KHR_SWAPCHAIN_EXTENSION_NAME),
+        HxVkUtils.ToName(VK.VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME),
+        HxVkUtils.ToName(VK.VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME),
+        HxVkUtils.ToName(VK.VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME),
+        HxVkUtils.ToName(VK.VK_EXT_COLOR_WRITE_ENABLE_EXTENSION_NAME),
     ];
-    private readonly List<VkUtf8String> _instanceExtensions = [];
+    private readonly List<string> _instanceExtensions = [];
     private readonly HashSet<string> _supportedExtensions = [];
 
     public string DeviceName { get; private set; } = string.Empty;
@@ -216,8 +216,9 @@ internal sealed partial class VulkanContext
     public bool SupportMeshShader => _vkFeatureMeshShader.meshShader;
 
     public CheckpointType CheckpointType { private set; get; } = CheckpointType.None;
-    public IReadOnlyList<VkUtf8String> DeviceExtensions => _deviceExtensions;
-    public IReadOnlyList<VkUtf8String> InstanceExtensions => _instanceExtensions;
+    public IReadOnlyList<string> DeviceExtensions => _deviceExtensions;
+    public IReadOnlyList<string> InstanceExtensions => _instanceExtensions;
+    internal IReadOnlyList<string> InstanceLayers { get; private set; } = [];
     public IReadOnlyList<VkFormat> DeviceDepthFormats => _deviceDepthFormats.AsReadOnly();
     public IReadOnlyList<VkSurfaceFormatKHR> DeviceSurfaceFormats =>
         _deviceSurfaceFormats.AsReadOnly();
@@ -397,52 +398,46 @@ internal sealed partial class VulkanContext
     private unsafe void CreateInstance()
     {
         _vkInstance = VkInstance.Null;
-        HashSet<VkUtf8String> availableInstanceLayers = [.. EnumerateInstanceLayers()];
-        HashSet<VkUtf8String> availableInstanceExtensions = [.. GetInstanceExtensions()];
+        HashSet<string> availableInstanceLayers = [.. EnumerateInstanceLayers()];
+        HashSet<string> availableInstanceExtensions = [.. GetInstanceExtensions()];
 
-        using VkStringArray additionalExtInstance = new(Config.ExtensionsInstance);
-        byte** pAdditionalExtInstance = additionalExtInstance;
-
-        for (int i = 0; i < additionalExtInstance.Length; ++i)
-        {
-            _instanceExtensions.Add(new VkUtf8String(pAdditionalExtInstance[i]));
-        }
-        if (!availableInstanceExtensions.Contains(VK.VK_KHR_SURFACE_EXTENSION_NAME))
+        _instanceExtensions.AddRange(Config.ExtensionsInstance);
+        if (!availableInstanceExtensions.Contains(HxVkUtils.ToName(VK.VK_KHR_SURFACE_EXTENSION_NAME)))
         {
             throw new Exception(
                 "Vulkan: Required instance extension 'VK_KHR_surface' is not supported by the Vulkan implementation."
             );
         }
-        _instanceExtensions.Add(VK.VK_KHR_SURFACE_EXTENSION_NAME); // always required
-        List<VkUtf8String> instanceLayers = [];
+        _instanceExtensions.Add(HxVkUtils.ToName(VK.VK_KHR_SURFACE_EXTENSION_NAME)); // always required
+        List<string> instanceLayers = [];
 
         if (Config.EnableValidation)
         {
             // Determine the optimal validation layers to enable that are necessary for useful debugging
             HxVkUtils.GetOptimalValidationLayers(availableInstanceLayers, instanceLayers);
         }
-        foreach (VkUtf8String availableExtension in availableInstanceExtensions)
+        foreach (var availableExtension in availableInstanceExtensions)
         {
             if (
                 Config.EnableHeadlessSurface
-                && availableExtension == VK.VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME
+                && availableExtension == HxVkUtils.ToName(VK.VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME)
             )
             {
                 _hasExtHeadlessSurface = true;
-                _instanceExtensions.Add(VK.VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME);
+                _instanceExtensions.Add(HxVkUtils.ToName(VK.VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME));
             }
-            else if (availableExtension == VK.VK_EXT_DEBUG_UTILS_EXTENSION_NAME)
+            else if (availableExtension == HxVkUtils.ToName(VK.VK_EXT_DEBUG_UTILS_EXTENSION_NAME))
             {
                 HasExtDebugUtils = true;
-                _instanceExtensions.Add(VK.VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+                _instanceExtensions.Add(HxVkUtils.ToName(VK.VK_EXT_DEBUG_UTILS_EXTENSION_NAME));
             }
-            else if (availableExtension == VK.VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME)
+            else if (availableExtension == HxVkUtils.ToName(VK.VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME))
             {
-                _instanceExtensions.Add(VK.VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+                _instanceExtensions.Add(HxVkUtils.ToName(VK.VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME));
             }
-            else if (availableExtension == VK.VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME)
+            else if (availableExtension == HxVkUtils.ToName(VK.VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME))
             {
-                _instanceExtensions.Add(VK.VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);
+                _instanceExtensions.Add(HxVkUtils.ToName(VK.VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME));
                 HasExtSwapchainMaintenance1 = true;
             }
         }
@@ -450,13 +445,13 @@ internal sealed partial class VulkanContext
         {
             if (SystemInfo.IsWindowsPlatform())
             {
-                if (!availableInstanceExtensions.Contains(VK.VK_KHR_WIN32_SURFACE_EXTENSION_NAME))
+                if (!availableInstanceExtensions.Contains(HxVkUtils.ToName(VK.VK_KHR_WIN32_SURFACE_EXTENSION_NAME)))
                 {
                     throw new Exception(
                         "Vulkan: Required instance extension 'VK_KHR_win32_surface' is not supported by the Vulkan implementation."
                     );
                 }
-                _instanceExtensions.Add(VK.VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
+                _instanceExtensions.Add(HxVkUtils.ToName(VK.VK_KHR_WIN32_SURFACE_EXTENSION_NAME));
             }
             else if (SystemInfo.IsLinuxPlatform())
             {
@@ -464,7 +459,7 @@ internal sealed partial class VulkanContext
                 {
                     if (
                         !availableInstanceExtensions.Contains(
-                            VK.VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME
+                            HxVkUtils.ToName(VK.VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME)
                         )
                     )
                     {
@@ -472,19 +467,19 @@ internal sealed partial class VulkanContext
                             "Vulkan: Required instance extension 'VK_KHR_wayland_surface' is not supported by the Vulkan implementation."
                         );
                     }
-                    _instanceExtensions.Add(VK.VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME);
+                    _instanceExtensions.Add(HxVkUtils.ToName(VK.VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME));
                 }
                 else
                 {
                     if (
-                        !availableInstanceExtensions.Contains(VK.VK_KHR_XLIB_SURFACE_EXTENSION_NAME)
+                        !availableInstanceExtensions.Contains(HxVkUtils.ToName(VK.VK_KHR_XLIB_SURFACE_EXTENSION_NAME))
                     )
                     {
                         throw new Exception(
                             "Vulkan: Required instance extension 'VK_KHR_xlib_surface' is not supported by the Vulkan implementation."
                         );
                     }
-                    _instanceExtensions.Add(VK.VK_KHR_XLIB_SURFACE_EXTENSION_NAME);
+                    _instanceExtensions.Add(HxVkUtils.ToName(VK.VK_KHR_XLIB_SURFACE_EXTENSION_NAME));
                 }
             }
         }
@@ -500,6 +495,7 @@ internal sealed partial class VulkanContext
             engineVersion = new VkVersion(1, 0, 0),
             apiVersion = Config.VulkanVersion,
         };
+        InstanceLayers = instanceLayers;
         using VkStringArray vkLayerNames = new(instanceLayers);
         using VkStringArray vkInstanceExtensions = new(_instanceExtensions);
 
@@ -556,7 +552,7 @@ internal sealed partial class VulkanContext
             }
         }
 
-        foreach (VkUtf8String extension in InstanceExtensions)
+        foreach (var extension in InstanceExtensions)
         {
             _logger.LogInformation("Instance extension '{EXT}'", extension);
         }
@@ -599,7 +595,8 @@ internal sealed partial class VulkanContext
         return VK.VK_FALSE;
     }
 
-    private static VkUtf8String[] GetInstanceExtensions()
+    // The names are copied: they point into an array that the garbage collector may move or reuse.
+    private static string[] GetInstanceExtensions()
     {
         unsafe
         {
@@ -618,20 +615,20 @@ internal sealed partial class VulkanContext
             var props = new VkExtensionProperties[(int)count];
             VK.vkEnumerateInstanceExtensionProperties(props);
 
-            var extensions = new VkUtf8String[count];
+            var extensions = new string[count];
             using var pProps = props.Pin();
             for (int i = 0; i < count; i++)
             {
                 extensions[i] = new VkUtf8String(
                     ((VkExtensionProperties*)pProps.Pointer)[i].extensionName
-                );
+                ).ToString()!;
             }
 
             return extensions;
         }
     }
 
-    private unsafe VkUtf8String[] EnumerateInstanceLayers()
+    private unsafe string[] EnumerateInstanceLayers()
     {
         if (!IsSupported())
         {
@@ -648,13 +645,15 @@ internal sealed partial class VulkanContext
         var props = new VkLayerProperties[(int)count];
         VK.vkEnumerateInstanceLayerProperties(props).CheckResult();
 
-        var resultExt = new VkUtf8String[count];
+        var resultExt = new string[count];
         Config.EnableValidation = false;
         using var pProps = props.Pin();
         for (int i = 0; i < count; i++)
         {
-            resultExt[i] = new VkUtf8String(((VkLayerProperties*)pProps.Pointer)[i].layerName);
-            if (resultExt[i] == VK.VK_LAYER_KHRONOS_VALIDATION_EXTENSION_NAME)
+            resultExt[i] = new VkUtf8String(
+                ((VkLayerProperties*)pProps.Pointer)[i].layerName
+            ).ToString()!;
+            if (resultExt[i] == HxVkUtils.ToName(VK.VK_LAYER_KHRONOS_VALIDATION_EXTENSION_NAME))
             {
                 // We found the KHRONOS validation layer, get its version
                 _khronosValidationVersion = ((VkLayerProperties*)pProps.Pointer)[i].specVersion;
@@ -2230,6 +2229,14 @@ internal sealed partial class VulkanContext
             }
 
             VK.vkDestroyDevice(_vkDevice, null);
+            if (_debugMessenger != VkDebugUtilsMessengerEXT.Null)
+            {
+                VK.vkDestroyDebugUtilsMessengerEXT(_vkInstance, _debugMessenger, null);
+                _debugMessenger = VkDebugUtilsMessengerEXT.Null;
+            }
+            VK.vkDestroyInstance(_vkInstance, null);
+            _vkInstance = VkInstance.Null;
+            // The messenger used them until here
             Disposer.DisposeAndRemove(ref _validationSettings);
         }
         return ResultCode.Ok;
@@ -2239,7 +2246,7 @@ internal sealed partial class VulkanContext
     {
         foreach (var ext in _deviceExtensions)
         {
-            if (!_supportedExtensions.Contains(ext.ToString()!))
+            if (!_supportedExtensions.Contains(ext))
             {
                 throw new InvalidOperationException(
                     $"Vulkan: Physical device does not support the {ext} extension."
