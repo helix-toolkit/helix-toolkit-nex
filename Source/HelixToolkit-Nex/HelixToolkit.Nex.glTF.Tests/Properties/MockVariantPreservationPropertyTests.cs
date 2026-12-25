@@ -156,6 +156,8 @@ public class MockVariantPreservationPropertyTests
     /// <summary>Minimal sentinel <see cref="IGeometryManager"/> (Objects/GetEnumerator throw).</summary>
     private sealed class MinimalGeometryManager : IGeometryManager
     {
+        public EventChannel Events { get; } = EventBus.CreateChannel("Mock");
+
         public IReadOnlyList<Pool<GeometryResourceType, Geometry>.PoolEntry> Objects =>
             throw new NotImplementedException();
         public int Count => 0;

@@ -17,11 +17,17 @@ namespace HelixToolkit.Nex.Material;
 /// <item>Thread-safe operations</item>
 /// </list>
 /// </remarks>
-public sealed class PBRMaterialPropertyManager : IPBRMaterialPropertyManager
+/// <param name="events">The channel for the events of the manager, or <see langword="null"/> to create one.</param>
+public sealed class PBRMaterialPropertyManager(EventChannel? events = null)
+    : IPBRMaterialPropertyManager
 {
     private static PBRProperties _defaultProperties = PBRMaterialProperties.DefaultProperties;
     private readonly Pool<MaterialPropertyResource, PBRProperties> _pool = new();
     private readonly object _lock = new();
+
+    /// <inheritdoc/>
+    public EventChannel Events { get; } =
+        events ?? EventBus.CreateChannel(nameof(PBRMaterialPropertyManager));
 
     public int Count => _pool.Count;
 
@@ -36,7 +42,7 @@ public sealed class PBRMaterialPropertyManager : IPBRMaterialPropertyManager
         ArgumentException.ThrowIfNullOrEmpty(materialName);
         lock (_lock)
         {
-            return new PBRMaterialProperties(materialName, ref properties, _pool);
+            return new PBRMaterialProperties(materialName, ref properties, _pool, Events);
         }
     }
 
@@ -111,10 +117,9 @@ public sealed class PBRMaterialPropertyManager : IPBRMaterialPropertyManager
                     {
                         if (index > pool.LastObjectIndex)
                         {
-                            throw new ArgumentOutOfRangeException(
-                                nameof(indices),
-                                $"Index {index} is out of range. Valid range is 0 to {pool.LastObjectIndex}."
-                            );
+                            // The entry was destroyed after its update was recorded and the pool
+                            // shrank: there is nothing left to upload.
+                            continue;
                         }
                         ctx.WriteElement(ref pool.GetRef((int)index), (int)index);
                     }

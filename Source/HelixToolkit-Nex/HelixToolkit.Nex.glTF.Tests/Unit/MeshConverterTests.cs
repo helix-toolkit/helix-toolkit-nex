@@ -16,6 +16,8 @@ public class MeshConverterTests
     /// </summary>
     private sealed class MockGeometryManager : IGeometryManager
     {
+        public EventChannel Events { get; } = EventBus.CreateChannel("Mock");
+
         private uint _nextIndex = 1;
         public List<Geometry> AddedGeometries { get; } = [];
 
@@ -66,6 +68,8 @@ public class MeshConverterTests
     /// </summary>
     private sealed class FailingGeometryManager : IGeometryManager
     {
+        public EventChannel Events { get; } = EventBus.CreateChannel("Mock");
+
         public IReadOnlyList<Pool<GeometryResourceType, Geometry>.PoolEntry> Objects =>
             throw new NotImplementedException();
         public int Count => 0;

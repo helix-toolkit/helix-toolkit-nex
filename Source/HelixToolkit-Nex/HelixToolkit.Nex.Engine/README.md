@@ -175,6 +175,11 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 
 ## Recent Additions
 
+### Engine-Owned Resources
+
+- Every engine owns its geometries, materials and instancings. Events about them are now published to the channel of the engine, `Engine.Events`, instead of `EventBus.Instance`, so other engines in the process do not see them (issues #182, #185).
+- Every engine has an id, `Engine.Id`, which is logged when the engine is created. It is part of the channel name (`Engine-1`), and the log message about a failed event handler names the channel.
+
 ### Pan Sensitivity (behavior change)
 
 - `PanSensitivity` of the orbit, turntable and pan/zoom controllers now scales panning for perspective and orthographic cameras (issue #113). The default changed to `1`, which keeps the panned point under the cursor as before. Code that set small values such as `0.01`, which had no effect until now, must be adjusted.

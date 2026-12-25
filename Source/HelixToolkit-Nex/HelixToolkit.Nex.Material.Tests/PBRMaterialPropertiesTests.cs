@@ -200,9 +200,9 @@ public class PBRMaterialPropertiesTests
             var textureRef = CreateValidTextureRef("notify-test");
             mat.AlbedoMap = textureRef;
 
-            // Subscribe to the EventBus to detect MaterialPropsUpdatedEvent with Update operation
+            // Subscribe to the channel to detect MaterialPropsUpdatedEvent with Update operation
             int updateCount = 0;
-            using var subscription = EventBus.Instance.Subscribe<MaterialPropsUpdatedEvent>(e =>
+            using var subscription = _manager!.Events.Subscribe<MaterialPropsUpdatedEvent>(e =>
             {
                 if (e.Operation == MaterialPropertyOp.Update && e.Index == mat.Index)
                     updateCount++;
@@ -212,7 +212,7 @@ public class PBRMaterialPropertiesTests
             textureRef.DisposeResource();
 
             // NotifyUpdated uses PublishAsync — flush the queue before asserting
-            EventBus.Instance.ProcessEvents();
+            _manager!.Events.ProcessEvents();
 
             Assert.IsTrue(
                 updateCount > 0,

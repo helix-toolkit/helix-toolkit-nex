@@ -134,6 +134,7 @@ var deserializedGeometry = JsonSerializer.Deserialize<Geometry>(json, options);
 - **GeometryManager API**: 
   - Introduced `UploadMeshInfoDynamic` method for uploading mesh information to the GPU.
   - Added `LastIndex` property to track the last object index in the pool.
+- **`IGeometryManager.Events`**: new. `GeometryUpdatedEvent` is published to this channel instead of `EventBus.Instance` (issue #185). Custom managers must add it.
 - **TangentGenerator Class**: 
   - New static class for generating tangent vectors for geometries using the Lengyel algorithm.
 - **NormalGenerator Class**: 

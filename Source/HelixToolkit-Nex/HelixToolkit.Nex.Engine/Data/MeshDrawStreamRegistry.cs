@@ -1,11 +1,16 @@
 namespace HelixToolkit.Nex.Engine.Data;
 
-internal sealed class MeshDrawStreamRegistry(IContext context, World world)
+internal sealed class MeshDrawStreamRegistry(
+    IContext context,
+    World world,
+    IResourceManager? resourceManager = null
+)
     : Initializable,
         IDrawStreamRegistry<MeshDraw>
 {
     private readonly IContext _context = context;
     private readonly World _world = world;
+    private readonly IResourceManager? _resourceManager = resourceManager;
     private readonly FastList<FastList<IDrawStream<MeshDraw>?>> _streamsByType = new(
         (int)DrawStreamType.MeshStreamTypeCount
     );
@@ -62,7 +67,8 @@ internal sealed class MeshDrawStreamRegistry(IContext context, World world)
                     _context,
                     _world,
                     (DrawStreamType)i,
-                    (DrawStreamName)j
+                    (DrawStreamName)j,
+                    _resourceManager
                 );
                 var ret = _streamsByType[i][j]!.Initialize().CheckResult();
                 if (ret != ResultCode.Ok)

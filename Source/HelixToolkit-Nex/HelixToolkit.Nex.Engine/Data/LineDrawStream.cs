@@ -9,8 +9,15 @@ internal sealed class LineDrawStream : DrawStreamBase<LineDraw, LineDrawInfo>
 
     public override uint Stride => LineDraw.SizeInBytes;
 
-    public LineDrawStream(IContext context, World world, DrawStreamType type, DrawStreamName name)
-        : base(context, world, type, name, _logger) { }
+    public LineDrawStream(
+        IContext context,
+        World world,
+        DrawStreamType type,
+        DrawStreamName name,
+        IResourceManager? resourceManager = null
+    )
+        : base(context, world, type, name, _logger, resourceManager)
+    { }
 
     protected override LineDraw CreateDrawInfo(Entity entity)
     {

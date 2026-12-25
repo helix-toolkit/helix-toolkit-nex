@@ -26,7 +26,7 @@ public enum MaterialPropertyOp
 }
 
 /// <summary>
-/// Event published on the <see cref="EventBus"/> whenever a material property entry is
+/// Event published on the <see cref="EventChannel"/> of the manager whenever a material property entry is
 /// created, updated, or destroyed.
 /// </summary>
 public readonly struct MaterialPropsUpdatedEvent(
@@ -65,13 +65,13 @@ public enum PBRTextureSlot : uint
 /// <summary>
 /// Manages the PBR (Physically Based Rendering) material properties for a single material
 /// instance, backed by a pooled <see cref="PBRProperties"/> entry.
-/// Publish change notifications via the <see cref="EventBus"/> whenever a property value is modified.
+/// Publish change notifications via the <see cref="EventChannel"/> of the manager whenever a property value is modified.
 /// Implements <see cref="IDisposable"/> to release the pooled entry when no longer needed.
 /// </summary>
 public sealed class PBRMaterialProperties : IDisposable
 {
-    private static readonly EventBus _eventBus = EventBus.Instance;
     private readonly Pool<MaterialPropertyResource, PBRProperties>? _pool;
+    private readonly EventChannel? _events;
     private readonly Handle<MaterialPropertyResource> _handle =
         Handle<MaterialPropertyResource>.Null;
     internal static readonly PBRProperties DefaultProperties = new()
@@ -769,14 +769,17 @@ public sealed class PBRMaterialProperties : IDisposable
     /// <param name="materialTypeName">Name of the material type.</param>
     /// <param name="properties">Initial property values to store in the pool.</param>
     /// <param name="pool">The pool that manages <see cref="PBRProperties"/> entries.</param>
+    /// <param name="events">The channel for the events of the entry, or <see langword="null"/> to publish none.</param>
     internal PBRMaterialProperties(
         string materialTypeName,
         ref PBRProperties properties,
-        Pool<MaterialPropertyResource, PBRProperties> pool
+        Pool<MaterialPropertyResource, PBRProperties> pool,
+        EventChannel? events = null
     )
     {
         ResolveMaterialType(materialTypeName);
         _pool = pool;
+        _events = events;
         _onAlbedoMapDisposed = () =>
         {
             if (Valid)
@@ -858,13 +861,17 @@ public sealed class PBRMaterialProperties : IDisposable
             }
         };
         _handle = _pool.Create(properties);
-        _eventBus.PublishAsync(
-            new MaterialPropsUpdatedEvent(MaterialTypeId, Index, MaterialPropertyOp.Create)
+        _events?.PublishAsync(
+            new MaterialPropsUpdatedEvent(
+                MaterialTypeId,
+                Index,
+                MaterialPropertyOp.Create
+            )
         );
     }
 
     /// <summary>
-    /// Publishes a <see cref="MaterialPropertyOp"/> event on the <see cref="EventBus"/>
+    /// Publishes a <see cref="MaterialPropertyOp"/> event on the <see cref="EventChannel"/> of the manager
     /// to notify listeners that one or more properties have changed.
     /// Does nothing if this instance is not <see cref="Valid"/>.
     /// </summary>
@@ -872,7 +879,9 @@ public sealed class PBRMaterialProperties : IDisposable
     {
         if (Valid)
         {
-            _eventBus.PublishAsync(new MaterialPropsUpdatedEvent(MaterialTypeId, Index, op));
+            _events?.PublishAsync(
+                new MaterialPropsUpdatedEvent(MaterialTypeId, Index, op)
+            );
         }
     }
 
@@ -912,8 +921,12 @@ public sealed class PBRMaterialProperties : IDisposable
 
                 var index = Index;
                 _pool?.Destroy(_handle);
-                _eventBus.PublishAsync(
-                    new MaterialPropsUpdatedEvent(MaterialTypeId, index, MaterialPropertyOp.Destroy)
+                _events?.PublishAsync(
+                    new MaterialPropsUpdatedEvent(
+                        MaterialTypeId,
+                        index,
+                        MaterialPropertyOp.Destroy
+                    )
                 );
             }
 

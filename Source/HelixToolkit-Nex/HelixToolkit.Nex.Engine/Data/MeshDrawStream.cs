@@ -16,16 +16,25 @@ namespace HelixToolkit.Nex.Engine.Data;
 internal sealed class MeshDrawStream : DrawStreamBase<MeshDraw, MeshDrawInfo>
 {
     private static readonly ILogger _logger = LogManager.Create<MeshDrawStream>();
-    private static readonly EventBus _eventBus = EventBus.Instance;
     public override uint Stride => MeshDraw.SizeInBytes;
+    private readonly IResourceManager? _resourceManager;
     private IEventSubscription? _sub;
 
-    public MeshDrawStream(IContext context, World world, DrawStreamType type, DrawStreamName name)
-        : base(context, world, type, name, _logger) { }
+    public MeshDrawStream(
+        IContext context,
+        World world,
+        DrawStreamType type,
+        DrawStreamName name,
+        IResourceManager? resourceManager = null
+    )
+        : base(context, world, type, name, _logger, resourceManager)
+    {
+        _resourceManager = resourceManager;
+    }
 
     protected override ResultCode OnInitializing()
     {
-        _sub = _eventBus.Subscribe<MaterialPropsUpdatedEvent>(
+        _sub = _resourceManager?.PBRPropertyManager.Events.Subscribe<MaterialPropsUpdatedEvent>(
             (e) =>
             {
                 _logger.LogTrace(

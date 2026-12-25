@@ -157,6 +157,7 @@ commandBuffer.BindRenderPipeline(alphaMaskPipeline);
 
 - **Design Patterns**: The package utilizes the Factory and Singleton patterns for material creation and management.
 - **Dependencies**: Relies on `HelixToolkit.Nex.Graphics` for rendering context and pipeline management, and `HelixToolkit.Nex.Shaders` for shader compilation and management.
+- **Events**: `IPBRMaterialPropertyManager.Events` is the channel for `MaterialPropsUpdatedEvent`, usually the channel of the engine (`Engine.Events`) instead of `EventBus.Instance`. Custom managers must implement it, and one that wraps another manager must return the channel of the wrapped manager.
 - **Integration**: Works with the HelixToolkit-Nex ECS and Render Graph systems to ensure efficient material management and rendering.
 
 The `HelixToolkit.Nex.Material` package is a vital component of the HelixToolkit-Nex engine, providing robust and flexible material management capabilities essential for advanced 3D rendering applications.

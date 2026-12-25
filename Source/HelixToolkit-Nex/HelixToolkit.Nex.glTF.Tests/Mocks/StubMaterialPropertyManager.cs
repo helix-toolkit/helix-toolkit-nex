@@ -20,6 +20,8 @@ namespace HelixToolkit.Nex.glTF.Tests.Mocks;
 /// </summary>
 internal sealed class StubMaterialPropertyManager : IPBRMaterialPropertyManager
 {
+    public EventChannel Events { get; } = EventBus.CreateChannel("Mock");
+
     private readonly PBRMaterialPropertyManager _inner = new();
 
     public int Count => _inner.Count;

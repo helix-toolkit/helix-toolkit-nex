@@ -64,7 +64,6 @@ namespace HelixToolkit.Nex.Engine;
 public partial class Engine : Initializable
 {
     private static readonly ILogger _logger = LogManager.Create<Engine>();
-    private static readonly EventBus _bus = EventBus.Instance;
 
     private readonly IInitializable[] _initializables;
 
@@ -96,6 +95,13 @@ public partial class Engine : Initializable
     public uint FrameIndex => _frameIndex;
 
     /// <summary>
+    /// Gets the id of this engine, which is unique within the process unless engines share a
+    /// <see cref="Engine.ResourceManager"/>. It is part of the name of the default event channel, for
+    /// example <c>Engine-1</c>, so log messages can be matched to an engine.
+    /// </summary>
+    public int Id { get; }
+
+    /// <summary>
     /// Gets the GPU graphics context.
     /// </summary>
     public IContext Context { get; }
@@ -109,6 +115,12 @@ public partial class Engine : Initializable
     /// Gets the shared resource manager for geometries, materials, and shaders.
     /// </summary>
     public IResourceManager ResourceManager { get; }
+
+    /// <summary>
+    /// Gets the event channel of this engine. No other engine sees or dispatches its events. They are
+    /// dispatched by <see cref="ProcessEvents"/>, which <see cref="BeginFrame"/> calls.
+    /// </summary>
+    public EventChannel Events => ResourceManager.Events;
 
     /// <summary>
     /// Gets the renderer that owns all <see cref="RenderNode"/>s.
@@ -137,6 +149,14 @@ public partial class Engine : Initializable
         Context = Config.Services.GetRequiredService<IContext>();
         ResourceManager =
             Config.Services.GetService<IResourceManager>() ?? new ResourceManager(Config.Services);
+        Id = ResourceManager is ResourceManager resources
+            ? resources.EngineId
+            : Nex.Engine.ResourceManager.NextEngineId();
+        _logger.LogInformation(
+            "Created engine {ID} with event channel '{CHANNEL}'.",
+            Id,
+            Events.Name
+        );
 
         Renderer = new Renderer(Config.Services);
         RenderGraph = new RenderGraph();
@@ -398,9 +418,14 @@ public partial class Engine : Initializable
         return frameIndex;
     }
 
+    /// <summary>
+    /// Dispatches the queued events of this engine, and those of the process-wide
+    /// <see cref="EventBus.Instance"/>, on the calling thread.
+    /// </summary>
     public void ProcessEvents()
     {
-        _bus.ProcessEvents();
+        ResourceManager.ProcessEvents();
+        EventBus.Instance.ProcessEvents();
     }
 
     private void EnsureResources(RenderContext context)

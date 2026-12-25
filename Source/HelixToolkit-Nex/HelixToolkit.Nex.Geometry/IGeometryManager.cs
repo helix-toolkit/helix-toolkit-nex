@@ -8,7 +8,10 @@ public enum GeometryChangeOp
     Removed,
 }
 
-public readonly struct GeometryUpdatedEvent(uint geometryId, GeometryChangeOp changeType) : IEvent
+public readonly struct GeometryUpdatedEvent(
+    uint geometryId,
+    GeometryChangeOp changeType
+) : IEvent
 {
     public readonly uint GeometryId { get; } = geometryId;
     public readonly GeometryChangeOp ChangeType { get; } = changeType;
@@ -19,6 +22,12 @@ public readonly struct GeometryUpdatedEvent(uint geometryId, GeometryChangeOp ch
 /// </summary>
 public interface IGeometryManager : IDisposable
 {
+    /// <summary>
+    /// Gets the channel this manager publishes its events to. A manager that wraps another one must
+    /// return the channel of the wrapped manager, otherwise the engine misses its changes.
+    /// </summary>
+    EventChannel Events { get; }
+
     /// <summary>
     /// Gets a read-only list of pool entries containing geometry resources.
     /// </summary>
