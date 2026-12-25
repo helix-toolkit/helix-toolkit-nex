@@ -241,18 +241,10 @@ internal sealed class VulkanPipelineBuilder
     {
         unsafe
         {
-            using var pDynamicStates = MemoryMarshal
-                .CreateFromPinnedArray(_dynamicStates, 0, (int)_numDynamicStates)
-                .Pin();
-            using var pBlendAttachmentStates = MemoryMarshal
-                .CreateFromPinnedArray(_colorBlendAttachmentStates, 0, (int)_numColorAttachments)
-                .Pin();
-            using var pColorAttachmentFormats = MemoryMarshal
-                .CreateFromPinnedArray(_colorAttachmentFormats, 0, (int)_numColorAttachments)
-                .Pin();
-            using var pShaderStages = MemoryMarshal
-                .CreateFromPinnedArray(_shaderStages, 0, (int)_numShaderStages)
-                .Pin();
+            using var pDynamicStates = _dynamicStates.Pin(0, (int)_numDynamicStates);
+            using var pBlendAttachmentStates = _colorBlendAttachmentStates.Pin(0, (int)_numColorAttachments);
+            using var pColorAttachmentFormats = _colorAttachmentFormats.Pin(0, (int)_numColorAttachments);
+            using var pShaderStages = _shaderStages.Pin(0, (int)_numShaderStages);
 
             VkPipelineDynamicStateCreateInfo dynamicState = new()
             {

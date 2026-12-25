@@ -566,7 +566,9 @@ namespace HelixToolkit.Nex
         /// <returns>A <see cref="MemoryHandle"/> representing the pinned memory.</returns>
         public static MemoryHandle Pin<T>(this T[] array, int start, int count) where T : unmanaged
         {
-            return MemoryMarshal.CreateFromPinnedArray(array, start, count).Pin();
+            // Not MemoryMarshal.CreateFromPinnedArray: it expects an array that is pinned already, so
+            // its Pin() does nothing and the GC may move the array while native code uses the pointer.
+            return new Memory<T>(array, start, count).Pin();
         }
 
         /// <summary>

@@ -1830,13 +1830,9 @@ internal sealed partial class VulkanContext
                                 .maxTessellationPatchSize
                 );
             }
-            using var pBindings = MemoryMarshal
-                .CreateFromPinnedArray(rps.VkBindings, 0, (int)rps.NumBindings)
-                .Pin();
+            using var pBindings = rps.VkBindings.Pin(0, (int)rps.NumBindings);
 
-            using var pAttributes = MemoryMarshal
-                .CreateFromPinnedArray(rps.VkAttributes, 0, (int)rps.NumAttributes)
-                .Pin();
+            using var pAttributes = rps.VkAttributes.Pin(0, (int)rps.NumAttributes);
 
             VkPipelineVertexInputStateCreateInfo ciVertexInputState = new()
             {
