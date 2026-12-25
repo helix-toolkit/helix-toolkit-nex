@@ -8,6 +8,13 @@ public static class MeshRenderHelper
     private static readonly ILogger _logger = LogManager.Create("RenderHelper");
     private const int ColorWriteIndex = 1; // Assuming the second render target (index 1) is the one used for entity ID output.
 
+    /// <summary>
+    /// Gets the index buffer a mesh draw refers to. A dynamic stream also holds static geometry with
+    /// dynamic instancing, whose indices are in the shared buffer.
+    /// </summary>
+    public static BufferHandle GetIndexBuffer(this IRenderDataProvider data, Geometry geometry) =>
+        geometry.IsDynamic ? geometry.IndexBuffer : data.StaticMeshIndexData.Buffer;
+
     public static uint Render(
         in RenderResources res,
         ulong fpConstAddress,
@@ -191,7 +198,7 @@ public static class MeshRenderHelper
                     continue;
                 }
 
-                cmdBuf.BindIndexBuffer(geometry.IndexBuffer, IndexFormat.UI32);
+                cmdBuf.BindIndexBuffer(context.Data.GetIndexBuffer(geometry), IndexFormat.UI32);
                 cmdBuf.PushConstants(
                     new MeshDrawPushConstant
                     {
@@ -246,13 +253,12 @@ public static class MeshRenderHelper
                 }
                 else
                 {
-                    // Dynamic mesh — bind its own index buffer.
                     var geom = data.GetGeometry(meshDraw.MeshId);
                     if (geom is null)
                     {
                         continue;
                     }
-                    cmdBuffer.BindIndexBuffer(geom.IndexBuffer, IndexFormat.UI32);
+                    cmdBuffer.BindIndexBuffer(data.GetIndexBuffer(geom), IndexFormat.UI32);
                 }
 
                 cmdBuffer.PushConstants(
