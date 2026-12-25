@@ -3,7 +3,6 @@ namespace HelixToolkit.Nex.Engine.Data;
 internal sealed class MeshInfoData : Initializable, IRenderData
 {
     public const int InitialBufferSize = 64;
-    private static readonly EventBus _eventBus = EventBus.Instance;
     private static readonly ILogger _logger = LogManager.Create<MeshInfoData>();
     private static readonly ITracer _tracer = TracerFactory.GetTracer(nameof(MeshInfoData));
     private readonly IResourceManager _resourceManager;
@@ -27,7 +26,7 @@ internal sealed class MeshInfoData : Initializable, IRenderData
     public MeshInfoData(IResourceManager resourceManager)
     {
         _resourceManager = resourceManager;
-        _sub = _eventBus.Subscribe<GeometryUpdatedEvent>(
+        _sub = _resourceManager.Geometries.Events.Subscribe<GeometryUpdatedEvent>(
             (e) =>
             {
                 _logger.LogTrace("Geometry [{ID}] updated. Op: {TYPE}", e.GeometryId, e.ChangeType);

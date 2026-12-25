@@ -14,10 +14,11 @@ namespace HelixToolkit.Nex.Geometries;
 /// <item>Thread-safe operations</item>
 /// </list>
 /// </remarks>
-public sealed class GeometryManager(IContext context) : IGeometryManager
+/// <param name="context">The graphics context used to create and fill the buffers.</param>
+/// <param name="events">The channel for the events of the manager, or <see langword="null"/> to create one.</param>
+public sealed class GeometryManager(IContext context, EventChannel? events = null) : IGeometryManager
 {
     private static readonly ILogger _logger = LogManager.Create<GeometryManager>();
-    private static readonly EventBus _eventBus = EventBus.Instance;
     private readonly IContext _context = context;
     private readonly Pool<GeometryResourceType, Geometry> _pool = new();
     private readonly Dictionary<Geometry, int> _indexCountDict = []; // Tracks index counts for static geometries to manage TotalStaticIndexCount
@@ -28,6 +29,9 @@ public sealed class GeometryManager(IContext context) : IGeometryManager
     // before the shared static-index buffer is rebuilt. This keeps the removal — and the resulting
     // static-mesh index reindex — at a single controlled frame boundary instead of mid-frame.
     private readonly List<Geometry> _pendingRemovals = [];
+
+    /// <inheritdoc/>
+    public EventChannel Events { get; } = events ?? EventBus.CreateChannel(nameof(GeometryManager));
 
     /// <summary>
     /// Gets the current number of active geometries in the pool.
@@ -79,7 +83,7 @@ public sealed class GeometryManager(IContext context) : IGeometryManager
 
         // Await GPU completion outside the lock so other threads aren’t blocked.
         await geometry.WaitForPendingUploadsAsync();
-        _eventBus.PublishAsync(new GeometryUpdatedEvent(geometry.Id, GeometryChangeOp.Added));
+        Events.PublishAsync(new GeometryUpdatedEvent(geometry.Id, GeometryChangeOp.Added));
         return (true, geometry.Handle);
     }
 
@@ -111,7 +115,7 @@ public sealed class GeometryManager(IContext context) : IGeometryManager
                     TotalStaticIndexCount += (int)geometry.IndexCount;
                     _indexCountDict[geometry] = (int)geometry.IndexCount;
                 }
-                _eventBus.PublishAsync(
+                Events.PublishAsync(
                     new GeometryUpdatedEvent(geometry.Id, GeometryChangeOp.Added)
                 );
             }
@@ -148,7 +152,7 @@ public sealed class GeometryManager(IContext context) : IGeometryManager
         {
             // Handle property changes if needed, e.g., mark geometry as dirty for rendering
             _logger.LogDebug("Geometry property changed: {PropertyName}", e.PropertyName);
-            _eventBus.PublishAsync(new GeometryUpdatedEvent(geometry.Id, GeometryChangeOp.Updated));
+            Events.PublishAsync(new GeometryUpdatedEvent(geometry.Id, GeometryChangeOp.Updated));
         }
     }
 
@@ -281,7 +285,7 @@ public sealed class GeometryManager(IContext context) : IGeometryManager
                 TotalStaticIndexCount -= _indexCountDict[geometry];
                 _indexCountDict.Remove(geometry);
             }
-            _eventBus.PublishAsync(new GeometryUpdatedEvent(id, GeometryChangeOp.Removed));
+            Events.PublishAsync(new GeometryUpdatedEvent(id, GeometryChangeOp.Removed));
             return true;
         }
     }

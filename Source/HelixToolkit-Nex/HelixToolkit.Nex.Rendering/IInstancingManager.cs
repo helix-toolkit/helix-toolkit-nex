@@ -8,6 +8,12 @@ namespace HelixToolkit.Nex.Geometries;
 public interface IInstancingManager : IDisposable
 {
     /// <summary>
+    /// Gets the channel this manager publishes its events to. A manager that wraps another one must
+    /// return the channel of the wrapped manager, otherwise the engine misses its changes.
+    /// </summary>
+    EventChannel Events { get; }
+
+    /// <summary>
     /// Gets the current number of active instancings managed by this manager.
     /// </summary>
     int Count { get; }

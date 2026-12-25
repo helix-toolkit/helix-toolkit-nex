@@ -29,7 +29,23 @@ namespace HelixToolkit.Nex.Engine;
 [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
 public sealed class ResourceManager : Initializable, IResourceManager
 {
+    private static int _lastEngineId;
+
+    // The channels of the managers, without duplicates
+    private readonly EventChannel[] _channels;
+    private readonly bool _ownsEvents;
+
     public IContext Context { get; }
+
+    /// <summary>
+    /// The value of <see cref="Engine.Id"/>. It is assigned here because the services may create the
+    /// resource manager, and with it the event channel, before the engine.
+    /// </summary>
+    internal int EngineId { get; } = NextEngineId();
+
+    /// <inheritdoc />
+    public EventChannel Events { get; }
+
     public IPBRMaterialManager PBRMaterialManager { get; }
 
     /// <inheritdoc />
@@ -75,13 +91,17 @@ public sealed class ResourceManager : Initializable, IResourceManager
     public ResourceManager(IServiceProvider services)
     {
         Context = services.GetRequiredService<IContext>();
+        var events = services.GetService<EventChannel>();
+        _ownsEvents = events is null;
+        Events = events ?? EventBus.CreateChannel($"{nameof(Engine)}-{EngineId}");
         PBRPropertyManager =
-            services.GetService<IPBRMaterialPropertyManager>() ?? new PBRMaterialPropertyManager();
+            services.GetService<IPBRMaterialPropertyManager>()
+            ?? new PBRMaterialPropertyManager(Events);
         PBRMaterialManager =
             services.GetService<IPBRMaterialManager>()
             ?? new PBRMaterialManager(Context, PBRPropertyManager);
-        Geometries = services.GetService<IGeometryManager>() ?? new GeometryManager(Context);
-        InstancingManager = services.GetService<IInstancingManager>() ?? new InstancingManager(Context);
+        Geometries = services.GetService<IGeometryManager>() ?? new GeometryManager(Context, Events);
+        InstancingManager = services.GetService<IInstancingManager>() ?? new InstancingManager(Context, Events);
         ShaderRepository =
             services.GetService<IShaderRepository>() ?? new ShaderRepository(Context);
         PointMaterialManager =
@@ -98,10 +118,22 @@ public sealed class ResourceManager : Initializable, IResourceManager
             services.GetService<ITextureRepository>() ?? new TextureRepository(Context);
         FontAtlasRepository =
             services.GetService<IFontAtlasRepository>() ?? new FontAtlasRepository();
+        _channels =
+        [
+            .. new[]
+            {
+                Events,
+                Geometries.Events,
+                PBRPropertyManager.Events,
+                InstancingManager.Events,
+            }.Distinct(),
+        ];
         StaticMeshIndexData = new StaticMeshIndexData(this);
         PBRPropertyData = new PBRPropertyData(this);
         MeshInfoData = new MeshInfoData(this);
     }
+
+    internal static int NextEngineId() => Interlocked.Increment(ref _lastEngineId);
 
     /// <summary>
     /// Gets statistics about resource usage.
@@ -157,7 +189,20 @@ public sealed class ResourceManager : Initializable, IResourceManager
         StaticMeshIndexData.Teardown().CheckResult();
         MeshInfoData.Teardown().CheckResult();
         PBRPropertyData.Teardown().CheckResult();
+        if (_ownsEvents)
+        {
+            Events.Dispose();
+        }
         return ResultCode.Ok;
+    }
+
+    /// <inheritdoc />
+    public void ProcessEvents()
+    {
+        foreach (var channel in _channels)
+        {
+            channel.ProcessEvents();
+        }
     }
 
     public bool Update()

@@ -523,7 +523,7 @@ public partial class Geometry : HxObservableObject, IDisposable
         }
         if (dirty && Valid)
         {
-            EventBus.Instance.PublishAsync(new GeometryUpdatedEvent(Id, GeometryChangeOp.Updated));
+            Manager?.Events.PublishAsync(new GeometryUpdatedEvent(Id, GeometryChangeOp.Updated));
         }
         return ResultCode.Ok;
     }
@@ -885,7 +885,7 @@ public partial class Geometry : HxObservableObject, IDisposable
         {
             BufferDirty &= ~GeometryBufferType.Morph;
         }
-        EventBus.Instance.PublishAsync(new GeometryUpdatedEvent(Id, GeometryChangeOp.Updated));
+        Manager?.Events.PublishAsync(new GeometryUpdatedEvent(Id, GeometryChangeOp.Updated));
     }
 
     /// <summary>

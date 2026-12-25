@@ -157,7 +157,7 @@ internal class DepthPrepassTest(IContext context) : IDisposable
 
     public void Render(int width, int height)
     {
-        EventBus.Instance.ProcessEvents();
+        _resourceManager!.ProcessEvents();
         var aspectRatio = (float)width / height;
         RotateCamera();
         _renderContext!.Update(new Size(width, height), _camera);

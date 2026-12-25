@@ -3,7 +3,6 @@ namespace HelixToolkit.Nex.Engine.Data;
 public sealed class StaticMeshIndexData : Initializable, IStaticMeshIndexData
 {
     public const int InitialBufferSize = 1024 * 10;
-    private static readonly EventBus _eventBus = EventBus.Instance;
     private static readonly ITracer _tracer = TracerFactory.GetTracer(nameof(StaticMeshIndexData));
     private static readonly ILogger _logger = LogManager.Create(nameof(StaticMeshIndexData));
 
@@ -29,7 +28,7 @@ public sealed class StaticMeshIndexData : Initializable, IStaticMeshIndexData
     {
         _context = resourceManager.Context;
         _resourceManager = resourceManager;
-        _sub = _eventBus.Subscribe<GeometryUpdatedEvent>(
+        _sub = _resourceManager.Geometries.Events.Subscribe<GeometryUpdatedEvent>(
             (e) =>
             {
                 var geometry = _resourceManager.Geometries.GetGeometryById(e.GeometryId);

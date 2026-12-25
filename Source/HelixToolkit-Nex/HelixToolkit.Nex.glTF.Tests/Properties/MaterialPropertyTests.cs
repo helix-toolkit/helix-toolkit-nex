@@ -242,6 +242,8 @@ public class MaterialPropertyTests
     /// </summary>
     private sealed class MockPBRMaterialPropertyManager : IPBRMaterialPropertyManager
     {
+        public EventChannel Events { get; } = EventBus.CreateChannel("Mock");
+
         private readonly PBRMaterialPropertyManager _inner = new();
 
         public int Count => _inner.Count;

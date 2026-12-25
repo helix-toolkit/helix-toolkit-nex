@@ -8,7 +8,6 @@ namespace HelixToolkit.Nex.Geometries;
 public sealed class InstancingManager : IInstancingManager
 {
     private static readonly ILogger _logger = LogManager.Create<InstancingManager>();
-    private static readonly EventBus _eventBus = EventBus.Instance;
     private readonly IContext _context;
     private readonly object _lock = new();
 
@@ -24,16 +23,21 @@ public sealed class InstancingManager : IInstancingManager
 
     private bool _dirty = false;
 
+    /// <inheritdoc/>
+    public EventChannel Events { get; }
+
     /// <summary>
     /// Initializes a new instance of the <see cref="InstancingManager"/> class bound to the supplied
     /// graphics context.
     /// </summary>
     /// <param name="context">The graphics context used for GPU buffer creation and uploads.</param>
+    /// <param name="events">The channel for the events of the manager, or <see langword="null"/> to create one.</param>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="context"/> is <see langword="null"/>.</exception>
-    public InstancingManager(IContext context)
+    public InstancingManager(IContext context, EventChannel? events = null)
     {
         // Requirement 1.3 — reject null context so no instance is created.
         _context = context ?? throw new ArgumentNullException(nameof(context));
+        Events = events ?? EventBus.CreateChannel(nameof(InstancingManager));
         // Requirement 1.1 — retain the supplied context; 1.2 — collections start empty (Count == 0).
     }
 
@@ -134,7 +138,7 @@ public sealed class InstancingManager : IInstancingManager
 
             _dirty |= instancing.IsDirty;
             // Requirement 2.4 — publish the Added notification carrying the instancing reference.
-            _eventBus.PublishAsync(
+            Events.PublishAsync(
                 new InstancingUpdatedEvent(instancing, InstancingChangeOp.Added)
             );
             return true;
@@ -149,7 +153,9 @@ public sealed class InstancingManager : IInstancingManager
         }
 
         _dirty = true;
-        _eventBus.PublishAsync(new InstancingUpdatedEvent(instancing, InstancingChangeOp.Updated));
+        Events.PublishAsync(
+            new InstancingUpdatedEvent(instancing, InstancingChangeOp.Updated)
+        );
     }
 
     /// <inheritdoc/>
@@ -202,7 +208,7 @@ public sealed class InstancingManager : IInstancingManager
 
             // Requirement 4.2 — publish the Removed notification carrying the instancing reference
             // exactly once.
-            _eventBus.PublishAsync(
+            Events.PublishAsync(
                 new InstancingUpdatedEvent(instancing, InstancingChangeOp.Removed)
             );
 

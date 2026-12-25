@@ -9,7 +9,6 @@ internal abstract class DrawStreamBase<
         )] COMP_TYPE> : Initializable, IDrawStream<DRAW_TYPE>
     where DRAW_TYPE : unmanaged
 {
-    private static readonly EventBus _eventBus = EventBus.Instance;
     private readonly ILogger _logger;
     private readonly ITracer _tracer;
     public readonly IContext Context;
@@ -19,6 +18,7 @@ internal abstract class DrawStreamBase<
     private RingElementBuffer<DRAW_TYPE>? _buffer;
     private readonly HashSet<Entity> _entities = [];
     private readonly int _initialCapacity;
+    private readonly IResourceManager? _resourceManager;
 
     // CPU-side draw storage grouped by material type for sorted upload
     private readonly Dictionary<MaterialTypeId, FastList<DRAW_TYPE>> _drawsByMaterial = [];
@@ -37,7 +37,7 @@ internal abstract class DrawStreamBase<
     private readonly HashSet<Entity> _pendingUpdates = [];
     private long _lastDataChangeTicks = Stopwatch.GetTimestamp();
     private long _lastBufferUploadTicks = 0;
-    private bool _needsRebuild = true;
+    private volatile bool _needsRebuild = true;
     private IEventSubscription? _instChangeSub;
 
     // Content versions of the GPU ring slots (see RingElementBuffer.CurrentVersion). Each rebuild and
@@ -75,9 +75,11 @@ internal abstract class DrawStreamBase<
         DrawStreamType type,
         DrawStreamName name,
         ILogger logger,
+        IResourceManager? resourceManager = null,
         int initialCapacity = 0
     )
     {
+        _resourceManager = resourceManager;
         _logger = logger;
         Context = context;
         World = world;
@@ -172,7 +174,7 @@ internal abstract class DrawStreamBase<
         );
         if (IsInstancing)
         {
-            _instChangeSub = _eventBus.Subscribe<InstancingUpdatedEvent>(OnInstancingUpdated);
+            _instChangeSub = _resourceManager?.InstancingManager.Events.Subscribe<InstancingUpdatedEvent>(OnInstancingUpdated);
         }
         _needsRebuild = true;
         return ResultCode.Ok;
@@ -205,8 +207,24 @@ internal abstract class DrawStreamBase<
 
         if (_needsRebuild)
         {
+            // Taken before the data is read: any thread may dispatch the events during the rebuild, and a
+            // request made then needs another one.
+            _needsRebuild = false;
+            Interlocked.MemoryBarrier();
             _pendingUpdates.Clear();
-            return Rebuild();
+            var rebuilt = false;
+            try
+            {
+                rebuilt = Rebuild();
+            }
+            finally
+            {
+                if (!rebuilt)
+                {
+                    _needsRebuild = true;
+                }
+            }
+            return rebuilt;
         }
 
         return ApplyIncrementalUpdates();
@@ -227,10 +245,11 @@ internal abstract class DrawStreamBase<
         _materialTypes.Clear();
         Count = 0;
 
+        // Read before the data, like the rebuild flag
+        var dataChangeTicks = _lastDataChangeTicks;
         if (_entities is null || _entities.Count == 0)
         {
-            _needsRebuild = false;
-            _lastBufferUploadTicks = _lastDataChangeTicks;
+            _lastBufferUploadTicks = dataChangeTicks;
             return true;
         }
 
@@ -281,8 +300,7 @@ internal abstract class DrawStreamBase<
         // Upload to GPU
         UploadToGpu();
 
-        _needsRebuild = false;
-        _lastBufferUploadTicks = _lastDataChangeTicks;
+        _lastBufferUploadTicks = dataChangeTicks;
         return true;
     }
 

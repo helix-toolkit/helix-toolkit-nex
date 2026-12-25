@@ -9,8 +9,15 @@ internal sealed class PointDrawStream : DrawStreamBase<PointDraw, PointDrawInfo>
 
     public override uint Stride => PointDraw.SizeInBytes;
 
-    public PointDrawStream(IContext context, World world, DrawStreamType type, DrawStreamName name)
-        : base(context, world, type, name, _logger) { }
+    public PointDrawStream(
+        IContext context,
+        World world,
+        DrawStreamType type,
+        DrawStreamName name,
+        IResourceManager? resourceManager = null
+    )
+        : base(context, world, type, name, _logger, resourceManager)
+    { }
 
     protected override PointDraw CreateDrawInfo(Entity entity)
     {

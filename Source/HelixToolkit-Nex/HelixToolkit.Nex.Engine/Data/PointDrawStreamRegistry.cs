@@ -1,11 +1,16 @@
 namespace HelixToolkit.Nex.Engine.Data;
 
-internal sealed class PointDrawStreamRegistry(IContext context, World world)
+internal sealed class PointDrawStreamRegistry(
+    IContext context,
+    World world,
+    IResourceManager? resourceManager = null
+)
     : Initializable,
         IDrawStreamRegistry<PointDraw>
 {
     private readonly IContext _context = context;
     private readonly World _world = world;
+    private readonly IResourceManager? _resourceManager = resourceManager;
     private readonly FastList<IDrawStream<PointDraw>?> _streams = [];
     private EntityCollection? _collections;
     private readonly IComponents<PointDrawInfo> _pointComponents =
@@ -67,7 +72,8 @@ internal sealed class PointDrawStreamRegistry(IContext context, World world)
                 _context,
                 _world,
                 DrawStreamType.Point,
-                (DrawStreamName)i
+                (DrawStreamName)i,
+                _resourceManager
             );
             var ret = _streams[i]!.Initialize().CheckResult();
             if (ret != ResultCode.Ok)

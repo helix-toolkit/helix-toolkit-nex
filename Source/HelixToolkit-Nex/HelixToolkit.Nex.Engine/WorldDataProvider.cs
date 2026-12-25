@@ -50,9 +50,9 @@ public sealed class WorldDataProvider : IRenderDataProvider, IDisposable
     public WorldDataProvider(IServiceProvider services)
     {
         ResourceManager = services.GetRequiredService<IResourceManager>();
-        _meshDrawStreamRegistry = new MeshDrawStreamRegistry(Context, World);
-        _lineDrawStreamRegistry = new LineDrawStreamRegistry(Context, World);
-        _pointDrawStreamRegistry = new PointDrawStreamRegistry(Context, World);
+        _meshDrawStreamRegistry = new MeshDrawStreamRegistry(Context, World, ResourceManager);
+        _lineDrawStreamRegistry = new LineDrawStreamRegistry(Context, World, ResourceManager);
+        _pointDrawStreamRegistry = new PointDrawStreamRegistry(Context, World, ResourceManager);
         _lightData = new RangeLightData(Context, World);
         _directionalLightData = new DirectionalLightData(Context, World);
         _billboardData = new BillboardData(Context, World);

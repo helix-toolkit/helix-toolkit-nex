@@ -26,6 +26,7 @@ HelixToolkit.Nex is part of the HelixToolkit suite, focusing on providing a robu
 | `Disposer`             | Utility for disposing `IDisposable` objects and setting references to null.         |
 | `DoubleKeyDictionary`  | Dictionary supporting two keys for each value.                                      |
 | `EventBus`             | Thread-safe event bus for publishing and subscribing to events.                     |
+| `EventChannel`         | Isolated, thread-safe stream of events, for example of one engine.                  |
 | `FastList`             | List implementation with direct access to the underlying array.                     |
 | `Handle`               | Type-safe handle with generational versioning to prevent the ABA problem.           |
 | `HxDebug`              | Provides debugging and assertion utilities.                                         |
@@ -101,6 +102,24 @@ eventBus.PublishAsync(new MyEvent());
 // Process async events
 eventBus.ProcessEvents();
 ```
+
+`EventBus.Instance` is shared by the whole process. For independent streams of events, create channels. An event never leaves its channel, and one thread at a time dispatches a channel:
+
+```csharp
+using var channel = EventBus.CreateChannel("My channel");
+using var subscription = channel.Subscribe<MyEvent>(e => Console.WriteLine("Event received!"));
+channel.PublishAsync(new MyEvent());
+channel.ProcessEvents();
+```
+
+By default a handler runs on the thread that publishes or processes the event. With `EventDelivery.SubscriberThread` it runs only on the thread that subscribed: directly if the event comes from that thread, otherwise the event is handed over. A UI thread handles it automatically, any other thread during its next `ProcessEvents`:
+
+```csharp
+// On the UI thread, while the engine renders on its own thread
+engine.Events.Subscribe<GeometryUpdatedEvent>(OnGeometryUpdated, EventDelivery.SubscriberThread);
+```
+
+Every engine has its own channel, `engine.Events`, which carries the changes of its geometries, materials and instancings (`GeometryUpdatedEvent`, `MaterialPropsUpdatedEvent`, `InstancingUpdatedEvent`). They are no longer published to `EventBus.Instance`. `PublishAsync` drops events whose type has no subscriber yet.
 
 ### Tracing
 
