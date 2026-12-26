@@ -99,6 +99,17 @@ else
 
 The check reflects the extension actually enabled on the device, including extensions forced through `VulkanContextConfig.ExtensionsDevice`, not only driver support.
 
+### Discarding a Command Buffer
+
+Use `Discard` to release a primary command buffer acquired with `AcquireCommandBuffer` without submitting it. Passing a secondary command buffer throws `ArgumentException`. Discarding a command buffer that is not recorded by the current thread has no effect.
+
+```csharp
+var commandBuffer = context.AcquireCommandBuffer();
+commandBuffer.BeginEncoding();
+// Decide not to submit the recorded work.
+context.Discard(commandBuffer);
+```
+
 ### Creating a Texture
 
 ```csharp

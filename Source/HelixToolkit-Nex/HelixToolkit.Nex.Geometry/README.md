@@ -140,6 +140,7 @@ var deserializedGeometry = JsonSerializer.Deserialize<Geometry>(json, options);
   - `Geometry.UpdateBuffersAsync` and `WaitForPendingUploadsAsync` return the error of a failed upload, and the render loop uploads the affected buffers again.
   - `Geometry.UpdateBuffers` waits for a pending asynchronous update, whose older data could otherwise overwrite the new data.
 - **Async uploads (issue #184)**: a pending upload is applied exactly once, and changes made while it is in flight stay dirty and are uploaded after it.
+- **Async update errors**: `Geometry.UpdateBuffers` returns the error code of a failed upload instead of always `ResultCode.Ok`. While an async update is pending, `Geometry.UpdateBuffersAsync` returns `ResultCode.InvalidState` and schedules nothing; it no longer cancels the pending update. `Geometry.HasPendingBufferUpdate` reports whether an async update is in flight.
 - **`IGeometryManager.Events`**: new. `GeometryUpdatedEvent` is published to this channel instead of `EventBus.Instance` (issue #185). Custom managers must add it.
 - **TangentGenerator Class**: 
   - New static class for generating tangent vectors for geometries using the Lengyel algorithm.
@@ -155,3 +156,5 @@ var deserializedGeometry = JsonSerializer.Deserialize<Geometry>(json, options);
 - **Second UV Set**:
   - Added `VertexProperties.TexCoord1` (stored in former padding, the struct stays 48 bytes; serialized only when non-zero).
   - `TangentGenerator.ComputeTangents` takes an optional `useSecondUv`, recorded in `Geometry.GeneratedTangentsUseSecondUv`.
+
+```

@@ -20,6 +20,7 @@ The `HelixToolkit.Nex.Graphics.Mock` package is designed to fit seamlessly into 
   - **CopyTextureToBuffer**: Method to simulate copying texture data to a buffer.
   - **SetCullMode**: Method to simulate setting the cull mode.
   - **TransitionToShaderReadOnly**: Methods to simulate transitioning textures to a shader read-only state, with optional extra destination shader stage.
+  - **IsDiscarded**: Property indicating whether the command buffer was discarded instead of submitted. Set by `MockContext.Discard`.
 - **MockContext**: A mock implementation of `IContext` that simulates a graphics context, providing methods to create and manage mock resources such as buffers, textures, and pipelines.
   - **GenerateMipmap**: Method to simulate mipmap generation for a texture.
   - **WaitAll**: Method to simulate waiting for all operations to complete.
@@ -34,6 +35,7 @@ The `HelixToolkit.Nex.Graphics.Mock` package is designed to fit seamlessly into 
   - **GetBufferSubData**: Method to retrieve sub-data from a buffer.
   - **MarkDirty**: Method to mark a buffer as dirty, though no-op in mock context.
   - **MarkHostWrite**: Method to simulate marking a buffer range as written by the host.
+  - **Discard**: Method to discard a `MockCommandBuffer` that has not been submitted. Sets `IsDiscarded` to `true`. Throws `ArgumentException` if the command buffer is not a `MockCommandBuffer`.
 
 ## Usage Examples
 
@@ -154,6 +156,17 @@ commandBuffer.SetCullMode(CullMode.Back);
 context.MarkHostWrite(buffer.Handle, offset: 0, size: 512);
 ```
 
+#### Discard a Command Buffer
+
+```csharp
+var commandBuffer = context.AcquireCommandBuffer();
+commandBuffer.Draw(3);
+context.Discard(commandBuffer);
+
+var mockCommandBuffer = (MockCommandBuffer)commandBuffer;
+Assert.True(mockCommandBuffer.IsDiscarded);
+```
+
 ## Architecture Notes
 
 - **Design Patterns**: The package uses mock objects to simulate the behavior of graphics interfaces, allowing for isolated testing of rendering logic.
@@ -161,6 +174,8 @@ context.MarkHostWrite(buffer.Handle, offset: 0, size: 512);
 - **Integration**: The mock implementations are designed to integrate with the HelixToolkit.Nex engine's ECS and render graph systems, providing a seamless testing environment for developers.
 
 ## Recent Changes
+
+- **Discard**: Added `MockContext.Discard(ICommandBuffer)` and `MockCommandBuffer.IsDiscarded`. Discarding marks an unsubmitted command buffer as discarded; submitted command buffers are not affected.
 
 - **In-flight submits**: `CompleteSubmitsImmediately`, `CompleteSubmit`, `CompleteAllSubmits` and `PendingSubmitCount` let tests keep submits in flight; `IsReady`, `Wait` and `WaitAll` honor them. Implements `IContext.SubmitTimeline`. Submit handles now carry an increasing `SubmitId`.
 

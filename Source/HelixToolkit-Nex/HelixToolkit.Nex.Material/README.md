@@ -80,6 +80,21 @@ materialProperties.BumpScale = 1.0f;
 materialProperties.DisplaceScale = 0.5f;
 ```
 
+### Creating the Material Property Manager with an Event Channel
+
+`PBRMaterialPropertyManager` takes an optional `EventChannel`. When no channel is supplied, the manager creates its own through `EventBus.CreateChannel`. Pass an existing channel, such as the engine's, to publish `MaterialPropsUpdatedEvent` on it.
+
+```csharp
+// The manager creates its own channel and exposes it through Events
+var propertyManager = new PBRMaterialPropertyManager();
+
+// Or publish material property events on a channel shared with the engine
+var sharedPropertyManager = new PBRMaterialPropertyManager(Engine.Events);
+
+// The channel that the manager publishes to
+EventChannel channel = sharedPropertyManager.Events;
+```
+
 ### Selecting the Second UV Set for Texture Slots
 
 `PBRMaterialProperties.SecondUvSlots` selects which texture slots are sampled with the second UV set (`TEXCOORD_1`). Slots that are not included use the first UV set (`TEXCOORD_0`).

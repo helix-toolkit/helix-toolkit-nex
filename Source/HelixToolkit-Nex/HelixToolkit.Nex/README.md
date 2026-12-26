@@ -1,4 +1,3 @@
-```markdown
 # HelixToolkit.Nex
 
 HelixToolkit.Nex is a powerful 3D graphics engine implemented in C# that leverages the Vulkan API. It is designed to provide high-performance rendering capabilities, supporting advanced features such as Reverse-Z projection matrices, Forward Plus light culling, and GPU-based frustum and instance culling. The engine is built on its own custom Entity Component System (ECS) architecture (`HelixToolkit.Nex.ECS`), and it manages rendering through a Render Graph for optimal execution order.
@@ -27,6 +26,7 @@ HelixToolkit.Nex is part of the HelixToolkit suite, focusing on providing a robu
 | `DoubleKeyDictionary`  | Dictionary supporting two keys for each value.                                      |
 | `EventBus`             | Thread-safe event bus for publishing and subscribing to events.                     |
 | `EventChannel`         | Isolated, thread-safe stream of events, for example of one engine.                  |
+| `EventDelivery`        | Enum defining the thread on which an event handler runs.                            |
 | `FastList`             | List implementation with direct access to the underlying array.                     |
 | `Handle`               | Type-safe handle with generational versioning to prevent the ABA problem.           |
 | `HxDebug`              | Provides debugging and assertion utilities.                                         |
@@ -166,4 +166,3 @@ HelixToolkit.Nex is designed to be modular and extensible, making it suitable fo
 ## Target Framework Update
 
 HelixToolkit.Nex now targets .NET 9.0, taking advantage of the latest features and performance improvements available in this version.
-```
