@@ -298,8 +298,8 @@ public sealed class EngineResourceIsolationTests
         host.AddMaterial();
         host.Context.TimeOut = true;
 
-        Assert.ThrowsException<GpuWaitTimeoutException>(host.Frame);
-        Assert.ThrowsException<GpuWaitTimeoutException>(host.Frame);
+        Assert.ThrowsExactly<GpuWaitTimeoutException>(host.Frame);
+        Assert.ThrowsExactly<GpuWaitTimeoutException>(host.Frame);
         host.Context.TimeOut = false;
         host.Frame();
 

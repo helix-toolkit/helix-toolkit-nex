@@ -31,7 +31,7 @@ internal sealed class VulkanTransferQueue : IDisposable
     private static readonly ILogger _logger = LogManager.Create<VulkanTransferQueue>();
 
     private readonly VulkanContext _ctx;
-    private readonly VkDevice _device;
+    private readonly VkDeviceApi _deviceApi;
     private readonly VkQueue _transferQueue;
     private readonly VkCommandPool _commandPool;
     private readonly uint32_t _transferQueueFamilyIndex;
@@ -136,7 +136,7 @@ internal sealed class VulkanTransferQueue : IDisposable
     public VulkanTransferQueue(VulkanContext ctx)
     {
         _ctx = ctx;
-        _device = ctx.VkDevice;
+        _deviceApi = ctx.DeviceApi;
         _graphicsQueueFamilyIndex = ctx.DeviceQueues.GraphicsQueueFamilyIndex;
 
         // Use dedicated transfer queue if available, otherwise fall back to graphics queue
@@ -170,11 +170,11 @@ internal sealed class VulkanTransferQueue : IDisposable
                     | VK.VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
                 queueFamilyIndex = _transferQueueFamilyIndex,
             };
-            VK.vkCreateCommandPool(_device, ci, null, out _commandPool).CheckResult();
+            _deviceApi.vkCreateCommandPool(ci, null, out _commandPool).CheckResult();
 
             if (GraphicsSettings.EnableDebug)
             {
-                _device.SetDebugObjectName(
+                _ctx.SetDebugObjectName(
                     VK.VK_OBJECT_TYPE_COMMAND_POOL,
                     (nuint)_commandPool.Handle,
                     "[Vk.TransferCmdPool]: async uploads"
@@ -191,12 +191,12 @@ internal sealed class VulkanTransferQueue : IDisposable
                     commandBufferCount = 1,
                 };
                 VkCommandBuffer cmdBuf = VkCommandBuffer.Null;
-                VK.vkAllocateCommandBuffers(_device, &ai, &cmdBuf).CheckResult();
+                _deviceApi.vkAllocateCommandBuffers(&ai, &cmdBuf).CheckResult();
 
                 _slots[i] = new TransferSlot
                 {
                     CommandBuffer = cmdBuf,
-                    Fence = _device.CreateFence($"Fence: transfer slot {i}"),
+                    Fence = _ctx.CreateFence($"Fence: transfer slot {i}"),
                     InUse = false,
                 };
             }
@@ -302,9 +302,9 @@ internal sealed class VulkanTransferQueue : IDisposable
                     if (_slots[i].Submitted)
                     {
                         var fence = _slots[i].Fence;
-                        VulkanWait.ForFences(_device, 1, &fence);
-                        VK.vkResetFences(_device, 1, &fence);
-                        VK.vkResetCommandBuffer(
+                        VulkanWait.ForFences(_deviceApi, 1, &fence);
+                        _deviceApi.vkResetFences(1, &fence);
+                        _deviceApi.vkResetCommandBuffer(
                             _slots[i].CommandBuffer,
                             new VkCommandBufferResetFlags()
                         );
@@ -331,7 +331,7 @@ internal sealed class VulkanTransferQueue : IDisposable
                     {
                         // The worker resets the fence, it may be waiting for it as well
                         var fence = _slots[i].Fence;
-                        VulkanWait.ForFences(_device, 1, &fence);
+                        VulkanWait.ForFences(_deviceApi, 1, &fence);
                     }
                 }
             }
@@ -499,12 +499,12 @@ internal sealed class VulkanTransferQueue : IDisposable
         unsafe
         {
             var fence = slot.Fence;
-            VulkanWait.ForFences(_device, 1, &fence);
+            VulkanWait.ForFences(_deviceApi, 1, &fence);
             // Inside the lock, RunWhileIdle may be waiting for the same fence
             lock (_lock)
             {
-                VK.vkResetFences(_device, 1, &fence);
-                VK.vkResetCommandBuffer(slot.CommandBuffer, new VkCommandBufferResetFlags());
+                _deviceApi.vkResetFences(1, &fence);
+                _deviceApi.vkResetCommandBuffer(slot.CommandBuffer, new VkCommandBufferResetFlags());
                 slot.Submitted = false;
                 slot.InUse = false;
             }
@@ -526,7 +526,7 @@ internal sealed class VulkanTransferQueue : IDisposable
             {
                 flags = VK.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
             };
-            VK.vkBeginCommandBuffer(slot.CommandBuffer, &bi).CheckResult();
+            _deviceApi.vkBeginCommandBuffer(slot.CommandBuffer, &bi).CheckResult();
 
             VkBufferCopy copy = new()
             {
@@ -534,7 +534,7 @@ internal sealed class VulkanTransferQueue : IDisposable
                 dstOffset = destOffset,
                 size = dataSize,
             };
-            VK.vkCmdCopyBuffer(
+            _deviceApi.vkCmdCopyBuffer(
                 slot.CommandBuffer,
                 stagingBuf.VkBuffer,
                 destBuffer.VkBuffer,
@@ -562,7 +562,7 @@ internal sealed class VulkanTransferQueue : IDisposable
                     bufferMemoryBarrierCount = 1,
                     pBufferMemoryBarriers = &releaseBarrier,
                 };
-                VK.vkCmdPipelineBarrier2(slot.CommandBuffer, &depInfo);
+                _deviceApi.vkCmdPipelineBarrier2(slot.CommandBuffer, &depInfo);
             }
             else
             {
@@ -584,10 +584,10 @@ internal sealed class VulkanTransferQueue : IDisposable
                     bufferMemoryBarrierCount = 1,
                     pBufferMemoryBarriers = &barrier,
                 };
-                VK.vkCmdPipelineBarrier2(slot.CommandBuffer, &depInfo);
+                _deviceApi.vkCmdPipelineBarrier2(slot.CommandBuffer, &depInfo);
             }
 
-            VK.vkEndCommandBuffer(slot.CommandBuffer).CheckResult();
+            _deviceApi.vkEndCommandBuffer(slot.CommandBuffer).CheckResult();
 
             // Submit
             VkCommandBufferSubmitInfo bufferSI = new() { commandBuffer = slot.CommandBuffer };
@@ -599,7 +599,7 @@ internal sealed class VulkanTransferQueue : IDisposable
 
             lock (_lock)
             {
-                VK.vkQueueSubmit2(_transferQueue, 1, &si, slot.Fence).CheckResult();
+                _deviceApi.vkQueueSubmit2(_transferQueue, 1, &si, slot.Fence).CheckResult();
                 slot.Submitted = true;
             }
         }
@@ -660,12 +660,12 @@ internal sealed class VulkanTransferQueue : IDisposable
                         var fence = _slots[i].Fence;
                         if (
                             _slots[i].Submitted
-                            && VK.vkGetFenceStatus(_device, fence) == VkResult.Success
+                            && _deviceApi.vkGetFenceStatus(fence) == VkResult.Success
                         )
                         {
                             _slots[i].Submitted = false;
-                            VK.vkResetFences(_device, 1, &fence);
-                            VK.vkResetCommandBuffer(
+                            _deviceApi.vkResetFences(1, &fence);
+                            _deviceApi.vkResetCommandBuffer(
                                 _slots[i].CommandBuffer,
                                 new VkCommandBufferResetFlags()
                             );
@@ -692,9 +692,9 @@ internal sealed class VulkanTransferQueue : IDisposable
                 if (_slots[i].Submitted)
                 {
                     var fence = _slots[i].Fence;
-                    VulkanWait.ForFences(_device, 1, &fence);
-                    VK.vkResetFences(_device, 1, &fence);
-                    VK.vkResetCommandBuffer(
+                    VulkanWait.ForFences(_deviceApi, 1, &fence);
+                    _deviceApi.vkResetFences(1, &fence);
+                    _deviceApi.vkResetCommandBuffer(
                         _slots[i].CommandBuffer,
                         new VkCommandBufferResetFlags()
                     );
@@ -770,11 +770,11 @@ internal sealed class VulkanTransferQueue : IDisposable
                     for (int i = 0; i < KMaxInflightTransfers; i++)
                     {
                         var cmdBuf = _slots[i].CommandBuffer;
-                        VK.vkFreeCommandBuffers(_device, _commandPool, 1, &cmdBuf);
-                        VK.vkDestroyFence(_device, _slots[i].Fence, null);
+                        _deviceApi.vkFreeCommandBuffers(_commandPool, 1, &cmdBuf);
+                        _deviceApi.vkDestroyFence(_slots[i].Fence, null);
                     }
 
-                    VK.vkDestroyCommandPool(_device, _commandPool, null);
+                    _deviceApi.vkDestroyCommandPool(_commandPool, null);
                 }
 
                 _stagingBuffer.Dispose();

@@ -114,7 +114,7 @@ public sealed class CommandBufferDiscardTests
         });
         context.DeferredTask(() => ++last);
 
-        Assert.ThrowsException<InvalidOperationException>(context.WaitDeferredTasks);
+        Assert.ThrowsExactly<InvalidOperationException>(context.WaitDeferredTasks);
         context.WaitDeferredTasks();
 
         Assert.AreEqual((1, 1, 1), (first, failing, last));

@@ -246,10 +246,10 @@ internal sealed class MaterialConverter
     /// </summary>
     private static MaterialMetadata ExtractMetadata(glTFLoader.Schema.Material gltfMaterial)
     {
-        var alphaMode = gltfMaterial.AlphaMode switch
+        var alphaMode = gltfMaterial.AlphaMode.Value switch
         {
-            glTFLoader.Schema.Material.AlphaModeEnum.BLEND => AlphaMode.Blend,
-            glTFLoader.Schema.Material.AlphaModeEnum.MASK => AlphaMode.Mask,
+            nameof(glTFLoader.Schema.Material.AlphaModeEnum.BLEND) => AlphaMode.Blend,
+            nameof(glTFLoader.Schema.Material.AlphaModeEnum.MASK) => AlphaMode.Mask,
             _ => AlphaMode.Opaque,
         };
 

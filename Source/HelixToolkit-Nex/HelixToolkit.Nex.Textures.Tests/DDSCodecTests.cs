@@ -270,7 +270,7 @@ public class DDSCodecTests
     public void Load_DX10Header_ArraySizeZero_ThrowsInvalidOperationException()
     {
         var data = BuildDx10Dds(4, 4, DXGI_FORMAT_R8G8B8A8_UNORM, D3D10_RESOURCE_DIMENSION_TEXTURE2D, arraySize: 0);
-        Assert.ThrowsException<InvalidOperationException>(() => LoadFromBytes(data));
+        Assert.ThrowsExactly<InvalidOperationException>(() => LoadFromBytes(data));
     }
 
     [TestMethod]
@@ -289,7 +289,7 @@ public class DDSCodecTests
         data[caps2Offset + 1] = (byte)((caps2 >> 8) & 0xff);
         data[caps2Offset + 2] = (byte)((caps2 >> 16) & 0xff);
         data[caps2Offset + 3] = (byte)((caps2 >> 24) & 0xff);
-        Assert.ThrowsException<InvalidOperationException>(() => LoadFromBytes(data));
+        Assert.ThrowsExactly<InvalidOperationException>(() => LoadFromBytes(data));
     }
 
     [TestMethod]
@@ -311,7 +311,7 @@ public class DDSCodecTests
         data[depthOffset + 1] = 0;
         data[depthOffset + 2] = 0;
         data[depthOffset + 3] = 0;
-        Assert.ThrowsException<InvalidOperationException>(() => LoadFromBytes(data));
+        Assert.ThrowsExactly<InvalidOperationException>(() => LoadFromBytes(data));
     }
 
     // -------------------------------------------------------------------------

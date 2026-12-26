@@ -209,7 +209,7 @@ public class ImageLoadTests
     [TestMethod]
     public void Register_BothDelegatesNull_ThrowsArgumentNullException()
     {
-        Assert.ThrowsException<ArgumentNullException>(() =>
+        Assert.ThrowsExactly<ArgumentNullException>(() =>
             Image.Register(ImageFileType.Tga, null, null)
         );
     }

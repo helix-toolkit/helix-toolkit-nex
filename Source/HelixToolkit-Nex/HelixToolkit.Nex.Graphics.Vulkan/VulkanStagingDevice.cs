@@ -94,7 +94,7 @@ internal sealed class VulkanStagingDevice : IDisposable
                 var cmdBuf = _ctx.UploadImmediate!.Acquire();
                 unsafe
                 {
-                    VK.vkCmdCopyBuffer(
+                    _ctx.DeviceApi.vkCmdCopyBuffer(
                         cmdBuf.CmdBuffer,
                         stagingBuffer.VkBuffer,
                         buffer.VkBuffer,
@@ -147,7 +147,7 @@ internal sealed class VulkanStagingDevice : IDisposable
                         dstMask |= VK.VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
                         barrier.dstAccessMask |= VK.VK_ACCESS_MEMORY_READ_BIT;
                     }
-                    VK.vkCmdPipelineBarrier(
+                    _ctx.DeviceApi.vkCmdPipelineBarrier(
                         cmdBuf.CmdBuffer,
                         VK.VK_PIPELINE_STAGE_TRANSFER_BIT,
                         dstMask,
@@ -296,7 +296,8 @@ internal sealed class VulkanStagingDevice : IDisposable
                     HxDebug.Assert(currentLayer < image.NumLayers);
 
                     // 1. Transition initial image layout into TRANSFER_DST_OPTIMAL
-                    cmdBuf.CmdBuffer.ImageMemoryBarrier2(
+                    _ctx.ImageMemoryBarrier2(
+                        cmdBuf.CmdBuffer,
                         image.Image,
                         new StageAccess2
                         {
@@ -368,7 +369,7 @@ internal sealed class VulkanStagingDevice : IDisposable
                         };
                         unsafe
                         {
-                            VK.vkCmdCopyBufferToImage(
+                            _ctx.DeviceApi.vkCmdCopyBufferToImage(
                                 cmdBuf.CmdBuffer,
                                 stagingBuffer.VkBuffer,
                                 image.Image,
@@ -386,7 +387,8 @@ internal sealed class VulkanStagingDevice : IDisposable
                     }
 
                     // 3. Transition TRANSFER_DST_OPTIMAL into SHADER_READ_ONLY_OPTIMAL
-                    cmdBuf.CmdBuffer.ImageMemoryBarrier2(
+                    _ctx.ImageMemoryBarrier2(
+                        cmdBuf.CmdBuffer,
                         image.Image,
                         new StageAccess2
                         {
@@ -485,7 +487,8 @@ internal sealed class VulkanStagingDevice : IDisposable
                 if (remainingSlices == extent.depth)
                 {
                     // For the first batch, we need to transition the image layout before copying any data
-                    cmdBuf.CmdBuffer.ImageMemoryBarrier2(
+                    _ctx.ImageMemoryBarrier2(
+                        cmdBuf.CmdBuffer,
                         image.Image,
                         new StageAccess2
                         {
@@ -537,12 +540,13 @@ internal sealed class VulkanStagingDevice : IDisposable
                         regionCount = 1,
                         pRegions = &copy,
                     };
-                    VK.vkCmdCopyBufferToImage2(cmdBuf.CmdBuffer, &copyInfo);
+                    _ctx.DeviceApi.vkCmdCopyBufferToImage2(cmdBuf.CmdBuffer, &copyInfo);
                 }
 
                 if (remainingSlices == batchSlices)
                 {
-                    cmdBuf.CmdBuffer.ImageMemoryBarrier2(
+                    _ctx.ImageMemoryBarrier2(
+                        cmdBuf.CmdBuffer,
                         image.Image,
                         new StageAccess2
                         {
@@ -608,7 +612,8 @@ internal sealed class VulkanStagingDevice : IDisposable
             var cmdBuf = _ctx.UploadImmediate!.Acquire();
 
             // 1. Transition to VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
-            cmdBuf.CmdBuffer.BufferBarrier2(
+            _ctx.BufferBarrier2(
+                cmdBuf.CmdBuffer,
                 buffer,
                 VkPipelineStageFlags2.AllCommands,
                 VkPipelineStageFlags2.Transfer
@@ -623,7 +628,7 @@ internal sealed class VulkanStagingDevice : IDisposable
 
             unsafe
             {
-                VK.vkCmdCopyBuffer(
+                _ctx.DeviceApi.vkCmdCopyBuffer(
                     cmdBuf.CmdBuffer,
                     buffer.VkBuffer,
                     stagingBuffer!.VkBuffer,
@@ -633,7 +638,8 @@ internal sealed class VulkanStagingDevice : IDisposable
             }
 
             // Waiting for the fence does not make the copied data visible to the CPU
-            cmdBuf.CmdBuffer.BufferBarrier2Explicit(
+            _ctx.BufferBarrier2Explicit(
+                cmdBuf.CmdBuffer,
                 stagingBuffer!,
                 VkPipelineStageFlags2.Transfer,
                 VkPipelineStageFlags2.Host,
@@ -663,7 +669,8 @@ internal sealed class VulkanStagingDevice : IDisposable
             // 4. Transition back to the initial image layout
             var cmdBuf2 = _ctx.UploadImmediate!.Acquire();
 
-            cmdBuf2.CmdBuffer.BufferBarrier2(
+            _ctx.BufferBarrier2(
+                cmdBuf2.CmdBuffer,
                 buffer,
                 VkPipelineStageFlags2.Transfer,
                 VkPipelineStageFlags2.AllCommands
@@ -722,7 +729,8 @@ internal sealed class VulkanStagingDevice : IDisposable
             var cmdBuf = _ctx.UploadImmediate!.Acquire();
 
             // 1. Transition to VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
-            cmdBuf.CmdBuffer.ImageMemoryBarrier2(
+            _ctx.ImageMemoryBarrier2(
+                cmdBuf.CmdBuffer,
                 image.Image,
                 new StageAccess2
                 {
@@ -757,7 +765,7 @@ internal sealed class VulkanStagingDevice : IDisposable
             };
             unsafe
             {
-                VK.vkCmdCopyImageToBuffer(
+                _ctx.DeviceApi.vkCmdCopyImageToBuffer(
                     cmdBuf.CmdBuffer,
                     image.Image,
                     VK.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -768,7 +776,8 @@ internal sealed class VulkanStagingDevice : IDisposable
             }
 
             // Waiting for the fence does not make the copied data visible to the CPU
-            cmdBuf.CmdBuffer.BufferBarrier2Explicit(
+            _ctx.BufferBarrier2Explicit(
+                cmdBuf.CmdBuffer,
                 stagingBuffer!,
                 VkPipelineStageFlags2.Transfer,
                 VkPipelineStageFlags2.Host,
@@ -798,7 +807,8 @@ internal sealed class VulkanStagingDevice : IDisposable
             // 4. Transition back to the initial image layout
             var cmdBuf2 = _ctx.UploadImmediate!.Acquire();
 
-            cmdBuf2.CmdBuffer.ImageMemoryBarrier2(
+            _ctx.ImageMemoryBarrier2(
+                cmdBuf2.CmdBuffer,
                 image.Image,
                 new StageAccess2
                 {

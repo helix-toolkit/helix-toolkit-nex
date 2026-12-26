@@ -21,7 +21,7 @@ public sealed class VulkanImmediateCommandsSubmitResultTests
     [DataRow(VkResult.ErrorOutOfDeviceMemory)]
     public void ThrowIfSubmitFailed_NonSuccessResult_ThrowsVkException(VkResult result)
     {
-        var ex = Assert.ThrowsException<VkException>(() =>
+        var ex = Assert.ThrowsExactly<VkException>(() =>
             VulkanImmediateCommands.ThrowIfSubmitFailed(result)
         );
         Assert.AreEqual(result, ex.Result);

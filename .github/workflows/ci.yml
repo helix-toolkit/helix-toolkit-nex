@@ -36,7 +36,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Intall Vulkan SDK
         uses: humbletim/setup-vulkan-sdk@v1.2.1
@@ -63,11 +63,12 @@ jobs:
       - name: Restore dependencies
         run: dotnet restore Source/HelixToolkit-Nex/HelixToolkit.Nex.slnx
 
-      - name: Check code formatting
-        run: dotnet format Source/HelixToolkit-Nex/HelixToolkit.Nex.slnx --verify-no-changes --verbosity diagnostic
-
       - name: Build Debug
         run: dotnet build Source/HelixToolkit-Nex/HelixToolkit.Nex.slnx --configuration Debug --no-restore /p:Version=${{ steps.version_step.outputs.SemVer }} /p:AssemblyVersion=${{ steps.version_step.outputs.assemblySemVer }}
+
+      # Needs the build output: without the generated code the check reports compiler errors
+      - name: Check code formatting
+        run: dotnet format Source/HelixToolkit-Nex/HelixToolkit.Nex.slnx --verify-no-changes --verbosity diagnostic
 
       - name: Build Release
         run: dotnet build Source/HelixToolkit-Nex/HelixToolkit.Nex.slnx --configuration Release --no-restore /p:Version=${{ steps.version_step.outputs.SemVer }} /p:AssemblyVersion=${{ steps.version_step.outputs.assemblySemVer }}
@@ -103,7 +104,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Install Vulkan SDK
         uses: humbletim/setup-vulkan-sdk@v1.2.1
@@ -153,7 +154,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 9.0.x
+          dotnet-version: 10.0.x
           
       - name: Download artifacts
         uses: actions/download-artifact@v4

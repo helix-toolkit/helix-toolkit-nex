@@ -368,11 +368,11 @@ internal sealed partial class VulkanContext : Initializable, IContext
             };
 
             VkQueryPool pool = VkQueryPool.Null;
-            VK.vkCreateQueryPool(_vkDevice, &createInfo, null, &pool).CheckResult();
+            DeviceApi.vkCreateQueryPool(&createInfo, null, &pool).CheckResult();
 
             if (!string.IsNullOrEmpty(debugName))
             {
-                _vkDevice.SetDebugObjectName(
+                this.SetDebugObjectName(
                     VK.VK_OBJECT_TYPE_QUERY_POOL,
                     (nuint)pool,
                     $"[Vk.QueryPool]: {debugName}"
@@ -568,7 +568,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
         switch (desc.DataType)
         {
             case ShaderDataType.Spirv:
-                result = _vkDevice.CreateShaderModuleFromSPIRV(
+                result = this.CreateShaderModuleFromSPIRV(
                     desc.Data,
                     desc.DataSize,
                     out sm,
@@ -576,7 +576,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
                 );
                 break;
             case ShaderDataType.Glsl:
-                result = _vkDevice.CreateShaderModuleFromGLSL(
+                result = this.CreateShaderModuleFromGLSL(
                     desc.Stage,
                     desc.GlslSource,
                     desc.Defines,
@@ -855,7 +855,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
             VkFormatProperties2 props = new();
             unsafe
             {
-                VK.vkGetPhysicalDeviceFormatProperties2(VkPhysicalDevice, vkFormat, &props);
+                InstanceApi.vkGetPhysicalDeviceFormatProperties2(VkPhysicalDevice, vkFormat, &props);
                 isDisjoint = props.formatProperties.optimalTilingFeatures.HasAllFlags(
                     VK.VK_FORMAT_FEATURE_DISJOINT_BIT
                 );
@@ -1008,7 +1008,6 @@ internal sealed partial class VulkanContext : Initializable, IContext
         HxDebug.Assert(image.ImageFormat.GetNumImagePlanes() == 1, "Unsupported multiplanar image");
 
         image.ImageView = image.CreateImageView(
-            _vkDevice,
             vkImageViewType,
             image.ImageFormat,
             aspect,
@@ -1033,7 +1032,6 @@ internal sealed partial class VulkanContext : Initializable, IContext
             {
                 // use identity swizzle for storage images
                 image.ImageViewStorage = image.CreateImageView(
-                    _vkDevice,
                     vkImageViewType,
                     image.ImageFormat,
                     aspect,
@@ -1303,8 +1301,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
         var vkPool = QueriesPool.Get(pool);
         unsafe
         {
-            VK.vkGetQueryPoolResults(
-                    _vkDevice,
+            DeviceApi.vkGetQueryPoolResults(
                     vkPool,
                     firstQuery,
                     queryCount,

@@ -44,8 +44,7 @@ public class ImportedVulkanTextureDisposalPropertyTests
         uint height
     )
     {
-        var device = ctx.VkDevice;
-        var physicalDevice = ctx.VkPhysicalDevice;
+        var deviceApi = ctx.DeviceApi;
         var format = VkFormat.B8G8R8A8Unorm;
 
         // Create a VkImage
@@ -68,28 +67,28 @@ public class ImportedVulkanTextureDisposalPropertyTests
         };
 
         VkImage image;
-        VK.vkCreateImage(device, &imageCreateInfo, null, &image)
+        deviceApi.vkCreateImage(&imageCreateInfo, null, &image)
             .CheckResult("Failed to create test image");
 
         // Get memory requirements and allocate
         VkMemoryRequirements memRequirements;
-        VK.vkGetImageMemoryRequirements(device, image, &memRequirements);
+        deviceApi.vkGetImageMemoryRequirements(image, &memRequirements);
 
         VkMemoryAllocateInfo memoryAllocateInfo = new()
         {
             allocationSize = memRequirements.size,
             memoryTypeIndex = HxVkUtils.FindMemoryType(
-                physicalDevice,
+                ctx,
                 memRequirements.memoryTypeBits,
                 VkMemoryPropertyFlags.DeviceLocal
             ),
         };
 
         VkDeviceMemory memory;
-        VK.vkAllocateMemory(device, &memoryAllocateInfo, null, &memory)
+        deviceApi.vkAllocateMemory(&memoryAllocateInfo, null, &memory)
             .CheckResult("Failed to allocate test memory");
 
-        VK.vkBindImageMemory(device, image, memory, 0)
+        deviceApi.vkBindImageMemory(image, memory, 0)
             .CheckResult("Failed to bind test memory to image");
 
         // Wrap in VulkanImage and register in TexturesPool
@@ -106,7 +105,7 @@ public class ImportedVulkanTextureDisposalPropertyTests
             isOwningVkImage: false,
             debugName: "Test Imported Texture"
         );
-        var imageView = vulkanImage.CreateImageView(device, VkImageViewType.Image2D, format, VkImageAspectFlags.Color, 0);
+        var imageView = vulkanImage.CreateImageView(VkImageViewType.Image2D, format, VkImageAspectFlags.Color, 0);
 
         TextureHandle textureHandle = ctx.TexturesPool.Create(vulkanImage);
         ctx.AwaitingCreation = true;

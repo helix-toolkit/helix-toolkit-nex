@@ -138,7 +138,7 @@ public class TextureLoaderSessionTests
         var samplerRepo = new KeyCapturingSamplerRepository();
         var model = new Gltf();
 
-        Assert.ThrowsException<ArgumentException>(() =>
+        Assert.ThrowsExactly<ArgumentException>(() =>
             new TextureLoader(
                 textureRepo,
                 samplerRepo,
@@ -159,7 +159,7 @@ public class TextureLoaderSessionTests
         var samplerRepo = new KeyCapturingSamplerRepository();
         var model = new Gltf();
 
-        Assert.ThrowsException<ArgumentException>(() =>
+        Assert.ThrowsExactly<ArgumentException>(() =>
             new TextureLoader(
                 textureRepo,
                 samplerRepo,

@@ -141,5 +141,5 @@ README; the glTF importer is its primary consumer.
 
 ## Compatibility
 
-- **Target Framework**: The package now targets .NET 9.0, ensuring compatibility with the latest features and performance improvements.
+- **Target Framework**: The package now targets .NET 10.0, ensuring compatibility with the latest features and performance improvements.
 ```

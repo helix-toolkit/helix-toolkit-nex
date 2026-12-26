@@ -62,7 +62,7 @@ public sealed class ImportedVulkanTexture : IDisposable
             return;
         _disposed = true;
 
-        var device = _ctx.VkDevice;
+        var deviceApi = _ctx.DeviceApi;
 
         // Destroy the texture handle in the pool first (this disposes the VulkanImage wrapper,
         // which only destroys its own image views since isOwningVkImage = false).
@@ -84,17 +84,17 @@ public sealed class ImportedVulkanTexture : IDisposable
             {
                 if (imageView.IsNotNull)
                 {
-                    VK.vkDestroyImageView(device, imageView, null);
+                    deviceApi.vkDestroyImageView(imageView, null);
                 }
 
                 if (image.IsNotNull)
                 {
-                    VK.vkDestroyImage(device, image, null);
+                    deviceApi.vkDestroyImage(image, null);
                 }
 
                 if (memory.IsNotNull)
                 {
-                    VK.vkFreeMemory(device, memory, null);
+                    deviceApi.vkFreeMemory(memory, null);
                 }
             }
         });

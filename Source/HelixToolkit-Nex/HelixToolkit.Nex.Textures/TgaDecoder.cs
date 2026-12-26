@@ -33,7 +33,7 @@ public sealed class TgaDecoder : IImageDecoder
         try
         {
             using var stream = new UnmanagedMemoryStream((byte*)dataPointer, dataSize);
-            var image = StbImageNext.Decoders.TgaDecoder.Load(stream, ColorComponents.RedGreenBlueAlpha);
+            var image = StbImageNext.Decoders.TgaDecoder.Decode(stream, ColorComponents.RedGreenBlueAlpha);
 
             return ConvertToImage(image);
         }

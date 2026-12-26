@@ -102,8 +102,8 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         };
         IsSecondary = isSecondary;
         _commandPool = commandPool;
-        Fence = context.VkDevice.CreateFence($"CmdFence_{index}");
-        Semaphore = context.VkDevice.CreateSemaphore($"CmdSemaphore_{index}");
+        Fence = _ctx.CreateFence($"CmdFence_{index}");
+        Semaphore = _ctx.CreateSemaphore($"CmdSemaphore_{index}");
         unsafe
         {
             VkCommandBufferAllocateInfo ai = new()
@@ -115,7 +115,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                 commandBufferCount = 1,
             };
             VkCommandBuffer cmdBuf = VkCommandBuffer.Null;
-            VK.vkAllocateCommandBuffers(context.VkDevice, &ai, &cmdBuf);
+            _ctx.DeviceApi.vkAllocateCommandBuffers(&ai, &cmdBuf);
             _cmdBufAllocated = cmdBuf;
         }
     }
@@ -153,7 +153,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                 bi.flags |= VK.VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
                 bi.pInheritanceInfo = &inheritanceInfo;
             }
-            VK.vkBeginCommandBuffer(CmdBuffer, &bi).CheckResult();
+            _ctx.DeviceApi.vkBeginCommandBuffer(CmdBuffer, &bi).CheckResult();
         }
         return true;
     }
@@ -165,7 +165,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             throw new InvalidOperationException("Command buffer is not acquired.");
         }
         IsEncoding = false;
-        VK.vkEndCommandBuffer(CmdBuffer).CheckResult();
+        _ctx.DeviceApi.vkEndCommandBuffer(CmdBuffer).CheckResult();
         return true;
     }
 
@@ -187,12 +187,12 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             throw new InvalidOperationException("Command buffer is currently acquired.");
         }
         _imageLayoutTracker.Commit();
-        VK.vkResetCommandBuffer(CmdBuffer, 0);
+        _ctx.DeviceApi.vkResetCommandBuffer(CmdBuffer, 0);
         CmdBuffer = VkCommandBuffer.Null;
         unsafe
         {
             var fence = Fence;
-            VK.vkResetFences(_ctx.VkDevice, 1, &fence).CheckResult();
+            _ctx.DeviceApi.vkResetFences(1, &fence).CheckResult();
         }
         return true;
     }
@@ -646,7 +646,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
 
             _ctx.CheckAndUpdateDescriptorSets();
 
-            VK.vkCmdBeginRendering(CmdBuffer, &renderingInfo);
+            _ctx.DeviceApi.vkCmdBeginRendering(CmdBuffer, &renderingInfo);
         }
     }
 
@@ -672,7 +672,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         if (LastPipelineBound != pipeline)
         {
             LastPipelineBound = pipeline;
-            VK.vkCmdBindPipeline(CmdBuffer, VK.VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+            _ctx.DeviceApi.vkCmdBindPipeline(CmdBuffer, VK.VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
             _ctx.CheckAndUpdateDescriptorSets();
             _ctx.BindDefaultDescriptorSets(
                 CmdBuffer,
@@ -686,11 +686,11 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
     public void BindDepthState(DepthState desc)
     {
         var op = desc.CompareOp.ToVk();
-        VK.vkCmdSetDepthWriteEnable(
+        _ctx.DeviceApi.vkCmdSetDepthWriteEnable(
             CmdBuffer,
             desc.IsDepthWriteEnabled ? VK_BOOL.True : VK_BOOL.False
         );
-        VK.vkCmdSetDepthTestEnable(
+        _ctx.DeviceApi.vkCmdSetDepthTestEnable(
             CmdBuffer,
             (op != VK.VK_COMPARE_OP_ALWAYS || desc.IsDepthWriteEnabled)
                 ? VK_BOOL.True
@@ -706,14 +706,14 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             return;
         }
 #endif
-        VK.vkCmdSetDepthCompareOp(CmdBuffer, op);
-        VK.vkCmdSetDepthBiasEnable(
+        _ctx.DeviceApi.vkCmdSetDepthCompareOp(CmdBuffer, op);
+        _ctx.DeviceApi.vkCmdSetDepthBiasEnable(
             CmdBuffer,
             desc.IsDepthBiasEnabled ? VK_BOOL.True : VK_BOOL.False
         );
         if (desc.IsDepthBiasEnabled)
         {
-            VK.vkCmdSetDepthBias(
+            _ctx.DeviceApi.vkCmdSetDepthBias(
                 CmdBuffer,
                 desc.DepthBiasConstantFactor,
                 desc.DepthBiasClamp,
@@ -741,7 +741,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         );
 
         var type = indexFormat.ToVk();
-        VK.vkCmdBindIndexBuffer(CmdBuffer, buf!.VkBuffer, indexBufferOffset, type);
+        _ctx.DeviceApi.vkCmdBindIndexBuffer(CmdBuffer, buf!.VkBuffer, indexBufferOffset, type);
     }
 
     /// <inheritdoc/>
@@ -779,13 +779,13 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         if (LastPipelineBound != pipeline)
         {
             LastPipelineBound = pipeline;
-            VK.vkCmdBindPipeline(CmdBuffer, VK.VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+            _ctx.DeviceApi.vkCmdBindPipeline(CmdBuffer, VK.VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
             _ctx.BindDefaultDescriptorSets(
                 CmdBuffer,
                 VK.VK_PIPELINE_BIND_POINT_GRAPHICS,
                 rps.PipelineLayout
             );
-            VK.vkCmdSetCullMode(CmdBuffer, rps.Desc.CullMode.ToVk());
+            _ctx.DeviceApi.vkCmdSetCullMode(CmdBuffer, rps.Desc.CullMode.ToVk());
             unsafe
             {
                 if (_inputAttachments.Count > 0)
@@ -804,7 +804,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                             pImageInfo = &((VkDescriptorImageInfo*)pImageInfos.Pointer)[i],
                         };
                     }
-                    VK.vkCmdPushDescriptorSetKHR(
+                    _ctx.DeviceApi.vkCmdPushDescriptorSetKHR(
                         CmdBuffer,
                         VK.VK_PIPELINE_BIND_POINT_GRAPHICS,
                         rps.PipelineLayout,
@@ -821,7 +821,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                     {
                         attachmentWrites[i] = colorWrites[i] ? VK_BOOL.True : VK_BOOL.False;
                     }
-                    VK.vkCmdSetColorWriteEnableEXT(
+                    _ctx.DeviceApi.vkCmdSetColorWriteEnableEXT(
                         CmdBuffer,
                         Math.Max(numOutputAttachments, 1), // avoid validation error when numOutputAttachments is 0
                         attachmentWrites
@@ -845,7 +845,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         );
         unsafe
         {
-            VK.vkCmdSetScissor(CmdBuffer, 0, 1, &scissor);
+            _ctx.DeviceApi.vkCmdSetScissor(CmdBuffer, 0, 1, &scissor);
         }
     }
 
@@ -872,7 +872,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         {
             var vkBuffer = buf.VkBuffer;
             ulong offset = bufferOffset; // Vulkan uses ulong for offsets
-            VK.vkCmdBindVertexBuffers2(CmdBuffer, index, 1, &vkBuffer, &offset, null, null);
+            _ctx.DeviceApi.vkCmdBindVertexBuffers2(CmdBuffer, index, 1, &vkBuffer, &offset, null, null);
         }
     }
 
@@ -891,14 +891,14 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         };
         unsafe
         {
-            VK.vkCmdSetViewport(CmdBuffer, 0, 1, &vp);
+            _ctx.DeviceApi.vkCmdSetViewport(CmdBuffer, 0, 1, &vp);
         }
     }
 
     /// <inheritdoc/>
     public void SetCullMode(CullMode mode)
     {
-        VK.vkCmdSetCullMode(CmdBuffer, mode.ToVk());
+        _ctx.DeviceApi.vkCmdSetCullMode(CmdBuffer, mode.ToVk());
     }
 
     /// <inheritdoc/>
@@ -925,7 +925,8 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             layerCount = layers.NumLayers,
         };
 
-        CmdBuffer.ImageMemoryBarrier2(
+        _ctx.ImageMemoryBarrier2(
+            CmdBuffer,
             img.Image,
             new StageAccess2
             {
@@ -945,7 +946,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         var vkClearValue = value.ToVk();
         unsafe
         {
-            VK.vkCmdClearColorImage(
+            _ctx.DeviceApi.vkCmdClearColorImage(
                 CmdBuffer,
                 img.Image,
                 VK.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -964,7 +965,8 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                 )
                 : img.ImageLayout;
 
-        CmdBuffer.ImageMemoryBarrier2(
+        _ctx.ImageMemoryBarrier2(
+            CmdBuffer,
             img.Image,
             new StageAccess2()
             {
@@ -1003,7 +1005,8 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             layerCount = 1,
         };
 
-        CmdBuffer.ImageMemoryBarrier2(
+        _ctx.ImageMemoryBarrier2(
+            CmdBuffer,
             img.Image,
             new StageAccess2
             {
@@ -1023,7 +1026,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         unsafe
         {
             VkClearDepthStencilValue vkClearValue = new(depth, stencil);
-            VK.vkCmdClearDepthStencilImage(
+            _ctx.DeviceApi.vkCmdClearDepthStencilImage(
                 CmdBuffer,
                 img.Image,
                 VK.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -1042,7 +1045,8 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                 )
                 : img.ImageLayout;
 
-        CmdBuffer.ImageMemoryBarrier2(
+        _ctx.ImageMemoryBarrier2(
+            CmdBuffer,
             img.Image,
             new StageAccess2()
             {
@@ -1116,7 +1120,8 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
 
         HxDebug.Assert(coversFullDstImage || imgDst.ImageLayout != VK.VK_IMAGE_LAYOUT_UNDEFINED);
 
-        CmdBuffer.ImageMemoryBarrier2(
+        _ctx.ImageMemoryBarrier2(
+            CmdBuffer,
             imgSrc.Image,
             new StageAccess2
             {
@@ -1132,7 +1137,8 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             VK.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
             rangeSrc
         );
-        CmdBuffer.ImageMemoryBarrier2(
+        _ctx.ImageMemoryBarrier2(
+            CmdBuffer,
             imgDst.Image,
             new StageAccess2
             {
@@ -1208,7 +1214,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         {
             unsafe
             {
-                VK.vkCmdCopyImage(
+                _ctx.DeviceApi.vkCmdCopyImage(
                     CmdBuffer,
                     imgSrc.Image,
                     VK.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -1223,7 +1229,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         {
             unsafe
             {
-                VK.vkCmdBlitImage(
+                _ctx.DeviceApi.vkCmdBlitImage(
                     CmdBuffer,
                     imgSrc.Image,
                     VK.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -1235,7 +1241,8 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                 );
             }
         }
-        CmdBuffer.ImageMemoryBarrier2(
+        _ctx.ImageMemoryBarrier2(
+            CmdBuffer,
             imgSrc.Image,
             new StageAccess2()
             {
@@ -1262,7 +1269,8 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                 )
                 : imgDst.ImageLayout;
 
-        CmdBuffer.ImageMemoryBarrier2(
+        _ctx.ImageMemoryBarrier2(
+            CmdBuffer,
             imgDst.Image,
             new StageAccess2()
             {
@@ -1294,7 +1302,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         }
         Barrier(deps.BufferSpan, false);
 
-        VK.vkCmdDispatch(
+        _ctx.DeviceApi.vkCmdDispatch(
             CmdBuffer,
             threadgroupCount.Width,
             threadgroupCount.Height,
@@ -1325,7 +1333,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             return;
         }
 
-        VK.vkCmdDraw(CmdBuffer, vertexCount, CmdBufferCount, firstVertex, baseCmdBuffer);
+        _ctx.DeviceApi.vkCmdDraw(CmdBuffer, vertexCount, CmdBufferCount, firstVertex, baseCmdBuffer);
         ++DrawCallCount;
     }
 
@@ -1344,7 +1352,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             return;
         }
 
-        VK.vkCmdDrawIndexed(
+        _ctx.DeviceApi.vkCmdDrawIndexed(
             CmdBuffer,
             indexCount,
             CmdBufferCount,
@@ -1368,7 +1376,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         HxDebug.Assert(bufIndirect);
         unsafe
         {
-            VK.vkCmdDrawIndexedIndirect(
+            _ctx.DeviceApi.vkCmdDrawIndexedIndirect(
                 CmdBuffer,
                 bufIndirect!.VkBuffer,
                 indirectBufferOffset,
@@ -1396,7 +1404,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         HxDebug.Assert(bufCount);
         unsafe
         {
-            VK.vkCmdDrawIndexedIndirectCount(
+            _ctx.DeviceApi.vkCmdDrawIndexedIndirectCount(
                 CmdBuffer,
                 bufIndirect!.VkBuffer,
                 indirectBufferOffset,
@@ -1422,7 +1430,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         HxDebug.Assert(bufIndirect);
         unsafe
         {
-            VK.vkCmdDrawIndirect(
+            _ctx.DeviceApi.vkCmdDrawIndirect(
                 CmdBuffer,
                 bufIndirect!.VkBuffer,
                 indirectBufferOffset,
@@ -1436,7 +1444,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
     /// <inheritdoc/>
     public void DrawMeshTasks(Dimensions threadgroupCount)
     {
-        VK.vkCmdDrawMeshTasksEXT(
+        _ctx.DeviceApi.vkCmdDrawMeshTasksEXT(
             CmdBuffer,
             threadgroupCount.Width,
             threadgroupCount.Height,
@@ -1458,7 +1466,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         HxDebug.Assert(bufIndirect);
         unsafe
         {
-            VK.vkCmdDrawMeshTasksIndirectEXT(
+            _ctx.DeviceApi.vkCmdDrawMeshTasksIndirectEXT(
                 CmdBuffer,
                 bufIndirect!.VkBuffer,
                 indirectBufferOffset,
@@ -1486,7 +1494,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         HxDebug.Assert(bufCount);
         unsafe
         {
-            VK.vkCmdDrawMeshTasksIndirectCountEXT(
+            _ctx.DeviceApi.vkCmdDrawMeshTasksIndirectCountEXT(
                 CmdBuffer,
                 bufIndirect!.VkBuffer,
                 indirectBufferOffset,
@@ -1504,7 +1512,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
     {
         IsRendering = false;
 
-        VK.vkCmdEndRendering(CmdBuffer);
+        _ctx.DeviceApi.vkCmdEndRendering(CmdBuffer);
 
         Framebuffer = Framebuffer.Null;
     }
@@ -1561,7 +1569,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
 
             if (validCount > 0)
             {
-                VK.vkCmdExecuteCommands(CmdBuffer, (uint)validCount, vkBuffers);
+                _ctx.DeviceApi.vkCmdExecuteCommands(CmdBuffer, (uint)validCount, vkBuffers);
             }
         }
     }
@@ -1594,7 +1602,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                 pMemoryBarriers = &memoryBarrier,
             };
 
-            VK.vkCmdPipelineBarrier2(CmdBuffer, &dependencyInfo);
+            _ctx.DeviceApi.vkCmdPipelineBarrier2(CmdBuffer, &dependencyInfo);
         }
     }
 
@@ -1616,13 +1624,14 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             return;
         }
 
-        CmdBuffer.BufferBarrier2(
+        _ctx.BufferBarrier2(
+            CmdBuffer,
             buf,
             VkPipelineStageFlags2.AllCommands,
             VkPipelineStageFlags2.Transfer
         );
 
-        VK.vkCmdFillBuffer(CmdBuffer, buf!.VkBuffer, bufferOffset, size, data);
+        _ctx.DeviceApi.vkCmdFillBuffer(CmdBuffer, buf!.VkBuffer, bufferOffset, size, data);
 
         var dstStage = VkPipelineStageFlags2.VertexShader;
 
@@ -1635,7 +1644,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             dstStage |= VkPipelineStageFlags2.VertexInput;
         }
 
-        CmdBuffer.BufferBarrier2(buf, VkPipelineStageFlags2.Transfer, dstStage);
+        _ctx.BufferBarrier2(CmdBuffer, buf, VkPipelineStageFlags2.Transfer, dstStage);
         buf.ClearDirty();
     }
 
@@ -1668,12 +1677,14 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         var dstBuf = _ctx.BuffersPool.Get(dst);
         HxDebug.Assert(srcBuf != null && srcBuf.Valid);
         HxDebug.Assert(dstBuf != null && dstBuf.Valid);
-        CmdBuffer.BufferBarrier2(
+        _ctx.BufferBarrier2(
+            CmdBuffer,
             srcBuf!,
             VkPipelineStageFlags2.AllCommands,
             VkPipelineStageFlags2.Transfer
         );
-        CmdBuffer.BufferBarrier2(
+        _ctx.BufferBarrier2(
+            CmdBuffer,
             dstBuf!,
             VkPipelineStageFlags2.AllCommands,
             VkPipelineStageFlags2.Transfer
@@ -1697,7 +1708,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                 pRegions = &copyRegion,
             };
 
-            VK.vkCmdCopyBuffer2(CmdBuffer, &copyInfo);
+            _ctx.DeviceApi.vkCmdCopyBuffer2(CmdBuffer, &copyInfo);
 
             var srcStage = VkPipelineStageFlags2.VertexShader;
 
@@ -1721,8 +1732,8 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                 dstStage |= VkPipelineStageFlags2.VertexInput;
             }
 
-            CmdBuffer.BufferBarrier2(srcBuf!, VkPipelineStageFlags2.Transfer, srcStage);
-            CmdBuffer.BufferBarrier2(dstBuf!, VkPipelineStageFlags2.Transfer, dstStage);
+            _ctx.BufferBarrier2(CmdBuffer, srcBuf!, VkPipelineStageFlags2.Transfer, srcStage);
+            _ctx.BufferBarrier2(CmdBuffer, dstBuf!, VkPipelineStageFlags2.Transfer, dstStage);
         }
         dstBuf?.ClearDirty();
     }
@@ -1771,7 +1782,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             {
                 VkDebugUtilsLabelEXT utilsLabel = new() { pNext = null, pLabelName = pLabel };
                 color.CopyTo(utilsLabel.color, 4);
-                VK.vkCmdInsertDebugUtilsLabelEXT(CmdBuffer, &utilsLabel);
+                _ctx.InstanceApi.vkCmdInsertDebugUtilsLabelEXT(CmdBuffer, &utilsLabel);
             }
         }
     }
@@ -1815,7 +1826,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             : VK.VK_SHADER_STAGE_COMPUTE_BIT;
         unsafe
         {
-            VK.vkCmdPushConstants(CmdBuffer, layout, shaderStageFlags, offset, size, (void*)data);
+            _ctx.DeviceApi.vkCmdPushConstants(CmdBuffer, layout, shaderStageFlags, offset, size, (void*)data);
         }
     }
 
@@ -1838,7 +1849,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             {
                 VkDebugUtilsLabelEXT utilsLabel = new() { pNext = null, pLabelName = pLabel };
                 color.CopyTo(utilsLabel.color, 4);
-                VK.vkCmdBeginDebugUtilsLabelEXT(CmdBuffer, &utilsLabel);
+                _ctx.InstanceApi.vkCmdBeginDebugUtilsLabelEXT(CmdBuffer, &utilsLabel);
             }
         }
     }
@@ -1846,7 +1857,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
     /// <inheritdoc/>
     public void PopDebugGroupLabel()
     {
-        VK.vkCmdEndDebugUtilsLabelEXT(CmdBuffer);
+        _ctx.InstanceApi.vkCmdEndDebugUtilsLabelEXT(CmdBuffer);
     }
 
     /// <inheritdoc/>
@@ -1854,25 +1865,31 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
     {
         var vkPool = _ctx.QueriesPool.Get(pool);
         HxDebug.Assert(vkPool is not null, "Query pool is null or not valid.");
-        VK.vkCmdResetQueryPool(CmdBuffer, vkPool, firstQuery, queryCount);
+        _ctx.DeviceApi.vkCmdResetQueryPool(CmdBuffer, vkPool, firstQuery, queryCount);
     }
 
     /// <inheritdoc/>
     public void SetBlendColor(Color4 color)
     {
-        VK.vkCmdSetBlendConstants(CmdBuffer, color);
+        _ctx.DeviceApi.vkCmdSetBlendConstants(
+            CmdBuffer,
+            color.Red,
+            color.Green,
+            color.Blue,
+            color.Alpha
+        );
     }
 
     /// <inheritdoc/>
     public void SetDepthBias(float constantFactor, float slopeFactor, float clamp)
     {
-        VK.vkCmdSetDepthBias(CmdBuffer, constantFactor, clamp, slopeFactor);
+        _ctx.DeviceApi.vkCmdSetDepthBias(CmdBuffer, constantFactor, clamp, slopeFactor);
     }
 
     /// <inheritdoc/>
     public void SetDepthBiasEnable(bool enable)
     {
-        VK.vkCmdSetDepthBiasEnable(CmdBuffer, enable ? VK_BOOL.True : VK_BOOL.False);
+        _ctx.DeviceApi.vkCmdSetDepthBiasEnable(CmdBuffer, enable ? VK_BOOL.True : VK_BOOL.False);
     }
 
     /// <inheritdoc/>
@@ -2098,7 +2115,8 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         var newLayout = VulkanBarrierMapping.MapLayout(targetLayout);
         var aspect = img.GetImageAspectFlags();
 
-        CmdBuffer.ImageMemoryBarrier2(
+        _ctx.ImageMemoryBarrier2(
+            CmdBuffer,
             img.Image,
             new StageAccess2 { Stage = mapped.SrcStage, Access = mapped.SrcAccess },
             new StageAccess2 { Stage = mapped.DstStage, Access = mapped.DstAccess },
@@ -2135,14 +2153,15 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             return ResultCode.InvalidState;
         }
 
-        CmdBuffer.BufferBarrier2(
+        _ctx.BufferBarrier2(
+            CmdBuffer,
             buf,
             VkPipelineStageFlags2.AllCommands,
             VkPipelineStageFlags2.Transfer
         );
         unsafe
         {
-            VK.vkCmdUpdateBuffer(CmdBuffer, buf!.VkBuffer, bufferOffset, size, (void*)data);
+            _ctx.DeviceApi.vkCmdUpdateBuffer(CmdBuffer, buf!.VkBuffer, bufferOffset, size, (void*)data);
         }
 
         var dstStage = VkPipelineStageFlags2.VertexShader | VkPipelineStageFlags2.ComputeShader;
@@ -2156,7 +2175,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             dstStage |= VkPipelineStageFlags2.VertexInput;
         }
 
-        CmdBuffer.BufferBarrier2(buf, VkPipelineStageFlags2.Transfer, dstStage);
+        _ctx.BufferBarrier2(CmdBuffer, buf, VkPipelineStageFlags2.Transfer, dstStage);
         buf.ClearDirty();
         return ResultCode.Ok;
     }
@@ -2166,7 +2185,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
     {
         var vkPool = _ctx.QueriesPool.Get(pool);
         HxDebug.Assert(vkPool is not null, "Query pool is null or not valid.");
-        VK.vkCmdWriteTimestamp(CmdBuffer, VK.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, vkPool, query);
+        _ctx.DeviceApi.vkCmdWriteTimestamp(CmdBuffer, VK.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, vkPool, query);
     }
 
     /// <inheritdoc/>
@@ -2261,7 +2280,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                 memoryBarrierCount = 1,
                 pMemoryBarriers = &barrier,
             };
-            VK.vkCmdPipelineBarrier2(CmdBuffer, &depInfo);
+            _ctx.DeviceApi.vkCmdPipelineBarrier2(CmdBuffer, &depInfo);
         }
         return true;
     }
@@ -2484,7 +2503,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                 pMemoryBarriers = &barrier,
             };
 
-            VK.vkCmdPipelineBarrier2(CmdBuffer, &depInfo);
+            _ctx.DeviceApi.vkCmdPipelineBarrier2(CmdBuffer, &depInfo);
         }
 
         return succ;
@@ -2500,7 +2519,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             {
                 enabled[i] = colorAttachmentStates[i] ? VK_BOOL.True : VK_BOOL.False;
             }
-            VK.vkCmdSetColorWriteEnableEXT(
+            _ctx.DeviceApi.vkCmdSetColorWriteEnableEXT(
                 CmdBuffer,
                 (uint)Math.Min(colorAttachmentStates.Length, Constants.MAX_COLOR_ATTACHMENTS),
                 enabled
@@ -2541,7 +2560,8 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             layerCount = layers.NumLayers,
         };
 
-        CmdBuffer.ImageMemoryBarrier2(
+        _ctx.ImageMemoryBarrier2(
+            CmdBuffer,
             img.Image,
             new StageAccess2
             {
@@ -2560,7 +2580,8 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
 
         // Order the upcoming transfer write after any prior use of the destination buffer
         // (avoids WAR/WAW hazards with earlier reads/writes).
-        CmdBuffer.BufferBarrier2Explicit(
+        _ctx.BufferBarrier2Explicit(
+            CmdBuffer,
             buf,
             VkPipelineStageFlags2.AllCommands,
             VkPipelineStageFlags2.Transfer,
@@ -2586,7 +2607,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                 imageExtent = new VkExtent3D(extent.Width, extent.Height, extent.Depth),
             };
 
-            VK.vkCmdCopyImageToBuffer(
+            _ctx.DeviceApi.vkCmdCopyImageToBuffer(
                 CmdBuffer,
                 img.Image,
                 VK.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -2596,7 +2617,8 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
             );
         }
 
-        CmdBuffer.ImageMemoryBarrier2(
+        _ctx.ImageMemoryBarrier2(
+            CmdBuffer,
             img.Image,
             new StageAccess2
             {
@@ -2617,7 +2639,8 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         // For HostVisible readback this must reach the Host stage with HostRead access, otherwise
         // a subsequent CPU map can observe stale data. AllCommands/MemoryRead also covers any
         // later GPU read of the buffer.
-        CmdBuffer.BufferBarrier2Explicit(
+        _ctx.BufferBarrier2Explicit(
+            CmdBuffer,
             buf,
             VkPipelineStageFlags2.Transfer,
             VkPipelineStageFlags2.Host | VkPipelineStageFlags2.AllCommands,
@@ -2639,7 +2662,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                     c2 ? VK_BOOL.True : VK_BOOL.False,
                     c3 ? VK_BOOL.True : VK_BOOL.False,
                 };
-            VK.vkCmdSetColorWriteEnableEXT(CmdBuffer, 4, enabled);
+            _ctx.DeviceApi.vkCmdSetColorWriteEnableEXT(CmdBuffer, 4, enabled);
         }
     }
 
@@ -2662,7 +2685,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                 pNext = null,
                 pLabelName = new VkUtf8ReadOnlyString(label),
             };
-            VK.vkCmdSetCheckpointNV(CmdBuffer, &utilsLabel);
+            _ctx.DeviceApi.vkCmdSetCheckpointNV(CmdBuffer, &utilsLabel);
         }
     }
 
@@ -2685,10 +2708,10 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                 unsafe
                 {
                     // lifetimes of all VkFence objects are managed explicitly we do not use deferredTask() for them
-                    VK.vkDestroyFence(_ctx.VkDevice, Fence, null);
-                    VK.vkDestroySemaphore(_ctx.VkDevice, Semaphore, null);
+                    _ctx.DeviceApi.vkDestroyFence(Fence, null);
+                    _ctx.DeviceApi.vkDestroySemaphore(Semaphore, null);
                     var cmdBuf = _cmdBufAllocated;
-                    VK.vkFreeCommandBuffers(_ctx.VkDevice, _commandPool, 1, &cmdBuf);
+                    _ctx.DeviceApi.vkFreeCommandBuffers(_commandPool, 1, &cmdBuf);
                 }
             }
 

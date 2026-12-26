@@ -183,7 +183,7 @@ public sealed class TiffDecoder : IImageDecoder
         // need to be converted to straight alpha.
         if (img.Alpha == ExtraSample.ASSOCALPHA)
         {
-            PremultipliedToStraight(MemoryMarshal.Cast<int, Rgba8Pixel>(raster));
+            PremultipliedToStraight(MemoryMarshal.Cast<int, Rgba8Pixel>(raster.AsSpan()));
         }
 
         return raster;

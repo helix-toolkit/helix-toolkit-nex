@@ -238,7 +238,6 @@ public class Vector4Tests
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
-    [ExpectedException(typeof(ArgumentOutOfRangeException))]
     public void MinMax_StartAndCountExceedLength_ThrowsException(bool fastList)
     {
         IList<Vector4> vectors = fastList
@@ -253,7 +252,9 @@ public class Vector4Tests
                 new Vector4(5.0f, 6.0f, 7.0f, 8.0f),
             };
 
-        Vector4Helper.MinMax(vectors, 1, 5, out _, out _);
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
+            Vector4Helper.MinMax(vectors, 1, 5, out _, out _)
+        );
     }
 
     [TestMethod]
@@ -515,7 +516,6 @@ public class Vector4Tests
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
-    [ExpectedException(typeof(ArgumentOutOfRangeException))]
     public void GetCentroid_StartAndCountExceedLength_ThrowsException(bool fastList)
     {
         IList<Vector4> vectors = fastList
@@ -530,7 +530,9 @@ public class Vector4Tests
                 new Vector4(5.0f, 6.0f, 7.0f, 8.0f),
             };
 
-        Vector4Helper.GetCentroid(vectors, 1, 5);
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
+            Vector4Helper.GetCentroid(vectors, 1, 5)
+        );
     }
 
     [TestMethod]

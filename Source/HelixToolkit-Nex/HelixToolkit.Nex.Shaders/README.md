@@ -120,4 +120,4 @@ if (!cache.TryGet(cacheKey, out var entry))
 
 ## Compatibility
 
-- **Target Framework**: Updated to .NET 9.0 to leverage the latest language features and performance improvements.
+- **Target Framework**: Updated to .NET 10.0 to leverage the latest language features and performance improvements.

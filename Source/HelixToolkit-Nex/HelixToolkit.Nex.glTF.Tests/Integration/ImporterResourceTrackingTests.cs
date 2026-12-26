@@ -565,7 +565,7 @@ public class ImporterResourceTrackingTests
         int materialCountBefore = worldData.ResourceManager.PBRPropertyManager.Count;
 
         // Act & Assert
-        await Assert.ThrowsExceptionAsync<OperationCanceledException>(() =>
+        await Assert.ThrowsExactlyAsync<OperationCanceledException>(() =>
             _importer.ImportAsync(filePath, worldData, cancellationToken: cts.Token)
         );
 

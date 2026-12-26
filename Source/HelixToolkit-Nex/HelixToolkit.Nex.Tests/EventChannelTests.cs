@@ -105,8 +105,8 @@ public sealed class EventChannelTests
         subscription.Dispose();
 
         Assert.AreEqual(0, channel.GetSubscriberCount<Number>());
-        Assert.ThrowsException<ObjectDisposedException>(() => channel.Publish(new Number(0, 1)));
-        Assert.ThrowsException<ObjectDisposedException>(channel.ProcessEvents);
+        Assert.ThrowsExactly<ObjectDisposedException>(() => channel.Publish(new Number(0, 1)));
+        Assert.ThrowsExactly<ObjectDisposedException>(channel.ProcessEvents);
     }
 
     [TestMethod]

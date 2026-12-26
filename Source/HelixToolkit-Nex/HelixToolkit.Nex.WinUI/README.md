@@ -70,7 +70,7 @@ viewport.PointerPressed += (sender, e) =>
 - **Project Reference Update**: Added a project reference to `HelixToolkit.Nex.Interop` to facilitate interop functionalities.
 - **Interop Enhancements**: Introduced `Microsoft.Windows.CsWin32` for improved COM interop, replacing manual COM interface definitions with generated interop code.
 - **Swap Chain Detachment**: The swap chain is now detached from the `SwapChainPanel` before releasing it to manage COM references properly.
-- **Target Framework Update**: Updated the target framework to `net9.0` for both Windows and Linux platforms.
+- **Target Framework Update**: Updated the target framework to `net10.0` for both Windows and Linux platforms.
 - **Viewport Lifecycle Management**: Introduced `ViewportLifecycle<TSession>` to manage the lifecycle of viewport sessions, ensuring proper resource management and error handling.
 - **Viewport Session Management**: Added `ViewportSession` to encapsulate the native resources used by a loaded viewport surface, improving resource management and synchronization.
 
@@ -86,8 +86,8 @@ When the GPU hangs (see `GraphicsSettings.GpuWaitTimeout`) or the device is lost
 
 ## Platform Support
 
-- **Windows**: The package targets `net9.0-windows10.0.22621.0` for Windows platforms, utilizing the Microsoft Windows App SDK.
-- **Linux**: The package now includes conditional support for Linux platforms targeting `net9.0`, although DirectX interop features are not available on Linux.
+- **Windows**: The package targets `net10.0-windows10.0.22621.0` for Windows platforms, utilizing the Microsoft Windows App SDK.
+- **Linux**: The package now includes conditional support for Linux platforms targeting `net10.0`, although DirectX interop features are not available on Linux.
 
 HelixToolkit.Nex.WinUI is designed to be flexible and powerful, providing developers with the tools needed to create immersive 3D applications in the WinUI ecosystem.
 ```

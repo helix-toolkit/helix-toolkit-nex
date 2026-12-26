@@ -44,7 +44,7 @@ public class ECSEventBusTest
     {
         var handler = new ECSEventBus.SubscriptionHandler<TestEvent>();
 
-        Assert.ThrowsException<ArgumentNullException>(() => handler.Subscribe(null!));
+        Assert.ThrowsExactly<ArgumentNullException>(() => handler.Subscribe(null!));
     }
 
     [TestMethod]
@@ -130,7 +130,7 @@ public class ECSEventBusTest
         var testEvent = new TestEvent { Value = 42 };
         handler.Publish(world, testEvent);
 
-        Assert.AreEqual(world, receivedWorld);
+        Assert.AreSame(world, receivedWorld);
         Assert.AreEqual(42, receivedMessage.Value);
     }
 
@@ -229,7 +229,7 @@ public class ECSEventBusTest
 
         Assert.IsNotNull(receivedEvent);
         Assert.AreEqual(123, receivedEvent.Value.Value);
-        Assert.AreEqual(world, receivedWorld);
+        Assert.AreSame(world, receivedWorld);
     }
 
     [TestMethod]

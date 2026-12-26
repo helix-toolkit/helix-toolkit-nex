@@ -109,7 +109,7 @@ public class Buffer
         buffer.Dispose(); // Clean up the buffer after the test
     }
 
-    [DataTestMethod]
+    [TestMethod]
     [DataRow(10)]
     [DataRow(1024)]
     [DataRow(1024 * 100)]
@@ -158,7 +158,7 @@ public class Buffer
         buffer.Dispose(); // Clean up the buffer after the test
     }
 
-    [DataTestMethod]
+    [TestMethod]
     [DataRow(10)]
     [DataRow(1024)]
     [DataRow(1024 * 100)]

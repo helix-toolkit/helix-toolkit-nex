@@ -47,7 +47,7 @@ public class PixelBufferTests
     [TestMethod]
     public void Constructor_IntPtrZero_ThrowsArgumentException()
     {
-        Assert.ThrowsException<ArgumentException>(() =>
+        Assert.ThrowsExactly<ArgumentException>(() =>
             new PixelBuffer(4, 4, TestFormat, 16, 64, IntPtr.Zero)
         );
     }
@@ -64,7 +64,7 @@ public class PixelBufferTests
                     {
                         var srcBuf = new PixelBuffer(2, 2, TestFormat, 8, 16, src);
                         var dstBuf = new PixelBuffer(4, 2, TestFormat, 16, 32, dst);
-                        Assert.ThrowsException<ArgumentException>(() => srcBuf.CopyTo(dstBuf));
+                        Assert.ThrowsExactly<ArgumentException>(() => srcBuf.CopyTo(dstBuf));
                     }
                 )
         );
@@ -82,7 +82,7 @@ public class PixelBufferTests
                     {
                         var srcBuf = new PixelBuffer(2, 2, TestFormat, 8, 16, src);
                         var dstBuf = new PixelBuffer(2, 4, TestFormat, 8, 32, dst);
-                        Assert.ThrowsException<ArgumentException>(() => srcBuf.CopyTo(dstBuf));
+                        Assert.ThrowsExactly<ArgumentException>(() => srcBuf.CopyTo(dstBuf));
                     }
                 )
         );
@@ -97,7 +97,7 @@ public class PixelBufferTests
             {
                 var buf = new PixelBuffer(2, 2, Format.RGBA_UN8, 8, 16, ptr);
                 // R_UN8 is 1 byte per pixel vs 4 bytes for RGBA_UN8
-                Assert.ThrowsException<ArgumentException>(() => buf.Format = Format.R_UN8);
+                Assert.ThrowsExactly<ArgumentException>(() => buf.Format = Format.R_UN8);
             }
         );
     }

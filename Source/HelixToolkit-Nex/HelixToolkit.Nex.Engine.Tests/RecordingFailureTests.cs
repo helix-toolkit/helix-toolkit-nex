@@ -36,7 +36,7 @@ public sealed class RecordingFailureTests
         var data = DispatchProxy.Create<IRenderDataProvider, FailingData>();
         var commandBuffer = ownCommandBuffer ? context.AcquireCommandBuffer() : null;
 
-        Assert.ThrowsException<InvalidOperationException>(() =>
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
             engine.RenderOffscreen(renderContext, data, TextureHandle.Null, commandBuffer)
         );
 
@@ -60,7 +60,7 @@ public sealed class RecordingFailureTests
         using var renderContext = engine.CreateRenderContext();
         var commandBuffer = context.AcquireCommandBuffer();
 
-        Assert.ThrowsException<InvalidOperationException>(() =>
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
             engine.RenderOffscreen(renderContext, null!, "Missing", commandBuffer)
         );
 
@@ -103,7 +103,7 @@ public sealed class RecordingFailureTests
         if (recordingFails)
         {
             var data = DispatchProxy.Create<IRenderDataProvider, FailingData>();
-            Assert.ThrowsException<InvalidOperationException>(() =>
+            Assert.ThrowsExactly<InvalidOperationException>(() =>
                 engine.RenderOffscreen(otherViewport, data, TextureHandle.Null, discarded)
             );
         }

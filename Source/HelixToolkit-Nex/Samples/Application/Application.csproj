@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
       <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -10,7 +10,7 @@
   </PropertyGroup>
     <ItemGroup>
         <PackageReference Include="Alimer.Bindings.SDL" Version="3.9.8" />
-        <PackageReference Include="Vortice.Vulkan" Version="2.2.0" />
+        <PackageReference Include="Vortice.Vulkan" Version="3.4.0" />
     </ItemGroup>
     <ItemGroup>
       <ProjectReference Include="..\..\HelixToolkit.Nex\HelixToolkit.Nex.csproj" />

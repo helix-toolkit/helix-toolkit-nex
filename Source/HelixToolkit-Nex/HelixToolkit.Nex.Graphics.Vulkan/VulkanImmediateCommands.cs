@@ -31,7 +31,7 @@ internal sealed class VulkanImmediateCommands : IDisposable
     private static readonly ILogger _logger = LogManager.Create<VulkanImmediateCommands>();
 
     private readonly VulkanContext _context;
-    private readonly VkDevice _device = VkDevice.Null;
+    private readonly VkDeviceApi _deviceApi;
     private readonly VkQueue _queue = VkQueue.Null;
     private readonly VkCommandPool _commandPool = VkCommandPool.Null;
     private readonly VkCommandPool _secondaryCommandPool = VkCommandPool.Null;
@@ -122,14 +122,14 @@ internal sealed class VulkanImmediateCommands : IDisposable
     )
     {
         _context = context;
-        _device = context.GetVkDevice();
+        _deviceApi = context.DeviceApi;
         _queueFamilyIndex = queueFamilyIndex;
         _hasExtDeviceFault = hasEXTDeviceFault;
         _queueSubmitLock = queueSubmitLock ?? new object();
         _maxCommandBuffers = Math.Max(1u, maxCommandBuffers);
         _buffers = new CommandBuffer[_maxCommandBuffers];
 
-        VK.vkGetDeviceQueue(_device, queueFamilyIndex, 0, out _queue);
+        _deviceApi.vkGetDeviceQueue(queueFamilyIndex, 0, out _queue);
 
         VkCommandPoolCreateInfo ci = new()
         {
@@ -140,23 +140,23 @@ internal sealed class VulkanImmediateCommands : IDisposable
         };
         unsafe
         {
-            VK.vkCreateCommandPool(_device, ci, null, out _commandPool).CheckResult();
+            _deviceApi.vkCreateCommandPool(ci, null, out _commandPool).CheckResult();
         }
 
         ci.flags = VK.VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         unsafe
         {
-            VK.vkCreateCommandPool(_device, ci, null, out _secondaryCommandPool).CheckResult();
+            _deviceApi.vkCreateCommandPool(ci, null, out _secondaryCommandPool).CheckResult();
         }
 
         if (GraphicsSettings.EnableDebug)
         {
-            _device.SetDebugObjectName(
+            _context.SetDebugObjectName(
                 VK.VK_OBJECT_TYPE_COMMAND_POOL,
                 (nuint)_commandPool.Handle,
                 "ImmediateCmdPool"
             );
-            _device.SetDebugObjectName(
+            _context.SetDebugObjectName(
                 VK.VK_OBJECT_TYPE_COMMAND_POOL,
                 (nuint)_secondaryCommandPool.Handle,
                 "SecondaryCmdPool"
@@ -256,7 +256,7 @@ internal sealed class VulkanImmediateCommands : IDisposable
                 }
 
                 var fence = buf.Fence;
-                if (VK.vkWaitForFences(_device, 1, &fence, VkBool32.True, 0) == VkResult.Success)
+                if (_deviceApi.vkWaitForFences(1, &fence, VkBool32.True, 0) == VkResult.Success)
                 {
                     buf.Reset();
                     _inFlightQueue.Dequeue();
@@ -293,7 +293,7 @@ internal sealed class VulkanImmediateCommands : IDisposable
         {
             var fence = buf.Fence;
             // Stays in flight when this throws
-            VulkanWait.ForFences(_device, 1, &fence);
+            VulkanWait.ForFences(_deviceApi, 1, &fence);
         }
         _inFlightQueue.Dequeue();
         buf.Reset();
@@ -364,7 +364,7 @@ internal sealed class VulkanImmediateCommands : IDisposable
                 VkResult result;
                 lock (_queueSubmitLock)
                 {
-                    result = VK.vkQueueSubmit2(_queue, 1u, &si, cmdBuf.Fence);
+                    result = _deviceApi.vkQueueSubmit2(_queue, 1u, &si, cmdBuf.Fence);
                 }
 
                 // A successful submit has handed the command buffer to the queue. A device-loss
@@ -524,7 +524,7 @@ internal sealed class VulkanImmediateCommands : IDisposable
             VkResult result;
             lock (_queueSubmitLock)
             {
-                result = VK.vkQueueSubmit(_queue, 1u, &si, cmdBuf.Fence);
+                result = _deviceApi.vkQueueSubmit(_queue, 1u, &si, cmdBuf.Fence);
             }
 
             // A successful submit has handed the command buffer to the queue. A device-loss result
@@ -794,7 +794,7 @@ internal sealed class VulkanImmediateCommands : IDisposable
             unsafe
             {
                 var fence = buf.Fence;
-                return VK.vkWaitForFences(_device, 1, &fence, VkBool32.True, 0) == VkResult.Success;
+                return _deviceApi.vkWaitForFences(1, &fence, VkBool32.True, 0) == VkResult.Success;
             }
         }
     }
@@ -865,7 +865,7 @@ internal sealed class VulkanImmediateCommands : IDisposable
             unsafe
             {
                 var fence = buf.Fence;
-                VulkanWait.ForFences(_device, 1, &fence);
+                VulkanWait.ForFences(_deviceApi, 1, &fence);
             }
 
             if (reset)
@@ -899,7 +899,7 @@ internal sealed class VulkanImmediateCommands : IDisposable
 
                 if (numFences > 0)
                 {
-                    VulkanWait.ForFences(_device, numFences, fences);
+                    VulkanWait.ForFences(_deviceApi, numFences, fences);
                 }
             }
 
@@ -1014,9 +1014,9 @@ internal sealed class VulkanImmediateCommands : IDisposable
     private unsafe void ReportDeviceFault()
     {
         VkDeviceFaultCountsEXT count = new();
-        VK.vkGetDeviceFaultInfoEXT(_device, &count, null);
-        FastList<VkDeviceFaultAddressInfoEXT> addressInfo = new((int)count.addressInfoCount);
-        FastList<VkDeviceFaultVendorInfoEXT> vendorInfo = new((int)count.vendorInfoCount);
+        _deviceApi.vkGetDeviceFaultInfoEXT(&count, null);
+        FastList<VkDeviceFaultAddressInfoKHR> addressInfo = new((int)count.addressInfoCount);
+        FastList<VkDeviceFaultVendorInfoKHR> vendorInfo = new((int)count.vendorInfoCount);
         FastList<uint8_t> binary = new((int)count.vendorBinarySize);
         VkDeviceFaultInfoEXT info = new();
 
@@ -1024,10 +1024,10 @@ internal sealed class VulkanImmediateCommands : IDisposable
         using var pVenderInfo = vendorInfo.GetInternalArray().Pin();
         using var pBinary = binary.GetInternalArray().Pin();
 
-        info.pAddressInfos = (VkDeviceFaultAddressInfoEXT*)pAddressInfos.Pointer;
-        info.pVendorInfos = (VkDeviceFaultVendorInfoEXT*)pVenderInfo.Pointer;
+        info.pAddressInfos = (VkDeviceFaultAddressInfoKHR*)pAddressInfos.Pointer;
+        info.pVendorInfos = (VkDeviceFaultVendorInfoKHR*)pVenderInfo.Pointer;
         info.pVendorBinaryData = (uint8_t*)pBinary.Pointer;
-        VK.vkGetDeviceFaultInfoEXT(_device, &count, &info);
+        _deviceApi.vkGetDeviceFaultInfoEXT(&count, &info);
 
         _logger.LogWarning(
             "VK_ERROR_DEVICE_LOST: {DESCRIPTION}",
@@ -1057,10 +1057,10 @@ internal sealed class VulkanImmediateCommands : IDisposable
 
         if (
             info.pVendorBinaryData != null
-            && binarySize >= (ulong)sizeof(VkDeviceFaultVendorBinaryHeaderVersionOneEXT)
+            && binarySize >= (ulong)sizeof(VkDeviceFaultVendorBinaryHeaderVersionOneKHR)
         )
         {
-            var header = (VkDeviceFaultVendorBinaryHeaderVersionOneEXT*)info.pVendorBinaryData;
+            var header = (VkDeviceFaultVendorBinaryHeaderVersionOneKHR*)info.pVendorBinaryData;
 
             var hexDigits =
                 stackalloc char[] {
@@ -1159,8 +1159,8 @@ internal sealed class VulkanImmediateCommands : IDisposable
                     }
                     _secondaryBuffers.Clear();
 
-                    VK.vkDestroyCommandPool(_device, _commandPool, null);
-                    VK.vkDestroyCommandPool(_device, _secondaryCommandPool, null);
+                    _deviceApi.vkDestroyCommandPool(_commandPool, null);
+                    _deviceApi.vkDestroyCommandPool(_secondaryCommandPool, null);
                 }
             }
             _disposedValue = true;

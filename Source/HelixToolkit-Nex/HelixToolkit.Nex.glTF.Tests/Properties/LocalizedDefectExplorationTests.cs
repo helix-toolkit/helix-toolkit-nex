@@ -123,7 +123,7 @@ public class LocalizedDefectExplorationTests
         var diagnostics = new List<ImportDiagnostic>();
         var (mesh, material, light) = BuildConverters(world, diagnostics);
 
-        var ex = Assert.ThrowsException<ArgumentNullException>(() =>
+        var ex = Assert.ThrowsExactly<ArgumentNullException>(() =>
             _ = new SceneBuilder(world, mesh, material, light, diagnostics, config: null!)
         );
 

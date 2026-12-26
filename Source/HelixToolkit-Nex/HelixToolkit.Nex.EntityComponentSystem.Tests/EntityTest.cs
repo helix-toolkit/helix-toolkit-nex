@@ -20,7 +20,7 @@ public class EntityTests
     public void CreateEntityTest1()
     {
         var entity = _world!.CreateEntity();
-        Assert.AreEqual(_world, entity.World);
+        Assert.AreSame(_world, entity.World);
         Assert.IsTrue(_world.HasEntity(entity));
         Assert.IsTrue(entity.Enabled);
 
@@ -39,7 +39,7 @@ public class EntityTests
         for (int i = 0; i < loop; ++i)
         {
             var entity = _world!.CreateEntity();
-            Assert.AreEqual(_world, entity.World);
+            Assert.AreSame(_world, entity.World);
             Assert.IsTrue(_world.HasEntity(entity));
             Assert.IsTrue(entity.Enabled);
 
@@ -62,7 +62,7 @@ public class EntityTests
             for (int i = 0; i < inner; ++i)
             {
                 var entity = _world!.CreateEntity();
-                Assert.AreEqual(_world, entity.World);
+                Assert.AreSame(_world, entity.World);
                 Assert.IsTrue(_world.HasEntity(entity));
                 Assert.IsTrue(entity.Enabled);
                 entities.Add(entity);
@@ -89,7 +89,7 @@ public class EntityTests
         for (int i = 0; i < loop; ++i)
         {
             var entity = _world!.CreateEntity();
-            Assert.AreEqual(_world, entity.World);
+            Assert.AreSame(_world, entity.World);
             Assert.IsTrue(_world.HasEntity(entity));
             Assert.IsTrue(entity.Enabled);
             entities.Add(entity);

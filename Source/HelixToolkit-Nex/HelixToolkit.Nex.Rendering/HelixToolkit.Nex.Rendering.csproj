@@ -1,6 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
-        <TargetFramework>net9.0</TargetFramework>
+        <TargetFramework>net10.0</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -51,6 +51,6 @@
         <EmbeddedResource Include="Assets\SMAA\*.dds" />
     </ItemGroup>
     <ItemGroup>
-      <PackageReference Include="ZLinq" Version="1.5.6" />
+      <PackageReference Include="ZLinq" Version="1.6.1" />
     </ItemGroup>
 </Project>

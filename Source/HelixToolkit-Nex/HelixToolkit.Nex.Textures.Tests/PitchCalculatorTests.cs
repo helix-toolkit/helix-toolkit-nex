@@ -264,7 +264,7 @@ public class PitchCalculatorTests
     [TestMethod]
     public void CalculateMipLevels_3D_NonPow2_WithMultipleMips_Throws()
     {
-        Assert.ThrowsException<InvalidOperationException>(() =>
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
             PitchCalculator.CalculateMipLevels(3, 4, 4, new MipMapCount(2))
         );
     }
@@ -272,7 +272,7 @@ public class PitchCalculatorTests
     [TestMethod]
     public void CalculateMipLevels_3D_NonPow2_AutoMips_Throws()
     {
-        Assert.ThrowsException<InvalidOperationException>(() =>
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
             PitchCalculator.CalculateMipLevels(3, 4, 4, MipMapCount.Auto)
         );
     }
@@ -287,7 +287,7 @@ public class PitchCalculatorTests
     [TestMethod]
     public void CalculateMipLevels_2D_ExceedsMax_Throws()
     {
-        Assert.ThrowsException<InvalidOperationException>(() =>
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
             PitchCalculator.CalculateMipLevels(4, 4, new MipMapCount(10))
         );
     }

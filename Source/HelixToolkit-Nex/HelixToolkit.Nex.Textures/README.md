@@ -168,4 +168,4 @@ These configurations allow for building and testing the package on Linux environ
 
 ## Target Framework
 
-The package now targets `.NET 9.0`, ensuring compatibility with the latest features and improvements in the .NET ecosystem.
+The package now targets `.NET 10.0`, ensuring compatibility with the latest features and improvements in the .NET ecosystem.

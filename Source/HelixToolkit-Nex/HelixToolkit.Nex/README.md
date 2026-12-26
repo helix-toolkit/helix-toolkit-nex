@@ -165,4 +165,4 @@ HelixToolkit.Nex is designed to be modular and extensible, making it suitable fo
 
 ## Target Framework Update
 
-HelixToolkit.Nex now targets .NET 9.0, taking advantage of the latest features and performance improvements available in this version.
+HelixToolkit.Nex now targets .NET 10.0, taking advantage of the latest features and performance improvements available in this version.
