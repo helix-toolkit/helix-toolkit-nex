@@ -10,7 +10,7 @@ This package is designed to bridge the gap between DirectX and Vulkan by managin
 
 | Type Name                | Description                                                                 |
 |--------------------------|-----------------------------------------------------------------------------|
-| `D3D11DeviceManager`     | Manages the D3D11 device. By default selects the adapter with the most dedicated video memory; can be pinned to an 8-byte LUID to target an integrated or discrete GPU. |
+| `D3D11DeviceManager`     | Manages the D3D11 device. By default selects the adapter with the most dedicated video memory; can be pinned to an 8-byte LUID to target an integrated or discrete GPU. Use `IsDeviceRemoved` to detect when the device has been removed (for example after a GPU reset or driver update). |
 | `D3D9AdapterInfo`        | Queries the 8-byte LUID of the D3D9Ex adapter used by WPF's `D3DImage`.     |
 | `KeyedMutexInterop`      | Raw `IDXGIKeyedMutex` acquire/release calls that return the HRESULT unchanged, so `WAIT_TIMEOUT` and `WAIT_ABANDONED` can be distinguished from success. |
 | `LuidUtils`              | Converts and compares DXGI/D3D9 LUIDs in the 8-byte format used by Vulkan. |

@@ -45,6 +45,7 @@ HelixToolkit.Nex.Graphics is a core component of the HelixToolkit.Nex engine, re
 | `ImageTransition`      | Enum for named image/texture layout transitions.                           |
 | `KeyedMutexSyncInfo`   | Struct for keyed mutex synchronization, including new semaphore handles.   |
 | `ColorWriteMask`       | Flags enum of color channels a pipeline may write, used by `ColorAttachment.WriteMask`. |
+| `GpuWaitTimeoutException` | Thrown by `IContext.Wait` and `IContext.WaitAll` when the GPU does not finish within `GraphicsSettings.GpuWaitTimeout`. |
 
 ## Usage Examples
 
@@ -84,6 +85,27 @@ commandBuffer.BeginRendering(renderPass, framebuffer, dependencies);
 commandBuffer.BindRenderPipeline(renderPipeline.Handle);
 commandBuffer.Draw(3);
 commandBuffer.EndRendering();
+context.Submit(commandBuffer);
+```
+
+### Discarding a Command Buffer When Recording Fails
+
+`IContext.Discard` abandons a command buffer returned by `AcquireCommandBuffer` without executing it. Use it instead of `Submit` when recording fails. Other threads cannot acquire a command buffer until the acquiring thread submits or discards it.
+
+```csharp
+var commandBuffer = context.AcquireCommandBuffer();
+try
+{
+    commandBuffer.BeginRendering(renderPass, framebuffer, dependencies);
+    commandBuffer.BindRenderPipeline(renderPipeline.Handle);
+    commandBuffer.Draw(3);
+    commandBuffer.EndRendering();
+}
+catch
+{
+    context.Discard(commandBuffer);
+    throw;
+}
 context.Submit(commandBuffer);
 ```
 
@@ -212,6 +234,25 @@ var submitHandle = context.Submit(commandBuffer);
 context.Wait(submitHandle, reset: true);
 ```
 
+### Handling GPU Wait Timeouts
+
+`IContext.Wait` and `IContext.WaitAll` throw `GpuWaitTimeoutException` when the GPU does not finish within `GraphicsSettings.GpuWaitTimeout` (default 10 seconds). Raise the timeout for longer submits, or set it to `Timeout.InfiniteTimeSpan` to wait without a limit. The timeout must be positive or `Timeout.InfiniteTimeSpan`; other values throw `ArgumentOutOfRangeException`.
+
+```csharp
+GraphicsSettings.GpuWaitTimeout = TimeSpan.FromSeconds(30);
+
+try
+{
+    context.WaitAll();
+}
+catch (GpuWaitTimeoutException ex)
+{
+    // The GPU may still be running, so its resources were not recycled.
+    // The context usually has to be replaced.
+    Console.Error.WriteLine(ex.Message);
+}
+```
+
 ### Monitoring Draw and Dispatch Calls
 
 ```csharp
@@ -315,3 +356,5 @@ commandBuffer.CopyTextureToBuffer(
 - **Reverse-Z**: The engine uses reverse-Z for projection matrices to improve depth buffer precision.
 
 HelixToolkit.Nex.Graphics is designed to provide a flexible and high-performance graphics framework for C# developers, enabling the creation of sophisticated 3D applications with ease.
+
+```
