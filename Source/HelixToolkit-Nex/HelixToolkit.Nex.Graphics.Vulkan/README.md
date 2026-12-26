@@ -82,6 +82,10 @@ context.Submit(commandBuffer, presentTexture, syncInfo);
 
 `Submit` with a `KeyedMutexSyncType.D3D11SharedFence` sync type throws `NotSupportedException` when `VK_KHR_win32_keyed_mutex` is not enabled on the Vulkan device. Create the context with `EnableExternalMemoryWin32 = true` on a driver that supports this extension.
 
+`Submit` with a `KeyedMutexSyncType.ExternalSemaphore` sync type serializes the engine's writes against the external consumer using binary semaphores instead of a keyed mutex. Set `WaitSemaphoreHandle` to make the engine wait on the consumer's read-finished semaphore before writing the shared image, and set `SignalSemaphoreHandle` to signal the render-finished semaphore the consumer waits on. The signal value is ignored because the semaphores are binary. A handle value of zero skips the corresponding wait or signal.
+
+If `Submit` throws, the command buffer is discarded before the exception propagates, so the caller does not need to call `Discard` afterward.
+
 ### Checking Win32 Keyed-Mutex Support
 
 Use `VulkanContextInterop.HasWin32KeyedMutex` to check whether `VK_KHR_win32_keyed_mutex` is enabled on the context's Vulkan device before submitting a `D3D11SharedFence` sync:
