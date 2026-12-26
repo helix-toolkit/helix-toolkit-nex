@@ -40,7 +40,7 @@ public class ResourceManifestSessionTests
     [TestMethod]
     public void Constructor_WithNullSessionId_ThrowsArgumentNullException()
     {
-        Assert.ThrowsException<ArgumentNullException>(() => new ResourceManifest(null!));
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ResourceManifest(null!));
     }
 
     // =========================================================================

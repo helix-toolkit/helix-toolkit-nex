@@ -556,8 +556,8 @@ public class MockVariantPreservationPropertyTests
 
         // Objects / GetEnumerator throw NotImplementedException (geometry manager edge behavior).
         using var m = new MinimalGeometryManager();
-        Assert.ThrowsException<NotImplementedException>(() => _ = m.Objects);
-        Assert.ThrowsException<NotImplementedException>(() => m.GetEnumerator());
+        Assert.ThrowsExactly<NotImplementedException>(() => _ = m.Objects);
+        Assert.ThrowsExactly<NotImplementedException>(() => m.GetEnumerator());
     }
 
     // =========================================================================

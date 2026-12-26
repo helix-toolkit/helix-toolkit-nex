@@ -281,7 +281,7 @@ public sealed class GeometryPendingUploadTests
         async Task<bool> AddAsync() =>
             async ? (await manager.AddAsync(geometry)).Success : manager.Add(geometry).Valid;
 
-        await Assert.ThrowsExceptionAsync<GpuWaitTimeoutException>(AddAsync);
+        await Assert.ThrowsExactlyAsync<GpuWaitTimeoutException>(AddAsync);
 
         Assert.AreEqual(0, manager.Count);
         Assert.AreEqual(0, manager.TotalStaticIndexCount);

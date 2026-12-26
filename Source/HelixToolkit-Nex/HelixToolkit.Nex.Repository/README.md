@@ -134,5 +134,5 @@ These configurations allow for building and testing the repository package on Li
 
 ## Target Framework
 
-The repository now targets .NET 9.0, ensuring compatibility with the latest features and improvements in the .NET ecosystem.
+The repository now targets .NET 10.0, ensuring compatibility with the latest features and improvements in the .NET ecosystem.
 ```

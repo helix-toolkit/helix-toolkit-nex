@@ -6,7 +6,7 @@ namespace HelixToolkit.Nex.Tests.Scene;
 [TestClass]
 public sealed class SceneSortingTests
 {
-    [DataTestMethod]
+    [TestMethod]
     [DataRow(10)]
     [DataRow(1024)]
     public void FlattenSceneSingleChildren(int nodeCount)
@@ -40,7 +40,7 @@ public sealed class SceneSortingTests
         }
     }
 
-    [DataTestMethod]
+    [TestMethod]
     [DataRow(4, 4)]
     [DataRow(3, 10)]
     public void FlattenSceneMultiple(int childCount, int level)
@@ -70,7 +70,7 @@ public sealed class SceneSortingTests
         }
     }
 
-    [DataTestMethod]
+    [TestMethod]
     [DataRow(4, 4)]
     public void TransformUpdate(int childCount, int level)
     {
@@ -118,7 +118,7 @@ public sealed class SceneSortingTests
         }
     }
 
-    [DataTestMethod]
+    [TestMethod]
     [DataRow(4, 4)]
     public void TransformUpdateWithComponentSorting(int childCount, int level)
     {

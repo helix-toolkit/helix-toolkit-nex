@@ -45,7 +45,7 @@ public class PickingContextReadbackBoundaryUnitTests
         var outOfBoundsOffset = BufferSizeBytes;
         picking.SetReadbackLocationForTest(requestId, frameSlot: 0, byteOffset: outOfBoundsOffset);
 
-        Assert.ThrowsException<ArgumentOutOfRangeException>(() => picking.ReadResult(requestId));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => picking.ReadResult(requestId));
     }
 
     /// <summary>
@@ -64,7 +64,7 @@ public class PickingContextReadbackBoundaryUnitTests
         var overhangingOffset = BufferSizeBytes - 1;
         picking.SetReadbackLocationForTest(requestId, frameSlot: 0, byteOffset: overhangingOffset);
 
-        Assert.ThrowsException<ArgumentOutOfRangeException>(() => picking.ReadResult(requestId));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => picking.ReadResult(requestId));
     }
 
     /// <summary>

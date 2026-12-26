@@ -802,7 +802,8 @@ internal static class HxVkExtensions
     }
 
     public static void ImageMemoryBarrier2(
-        this VkCommandBuffer buffer,
+        this VulkanContext ctx,
+        VkCommandBuffer buffer,
         VkImage image,
         StageAccess2 src,
         StageAccess2 dst,
@@ -832,7 +833,7 @@ internal static class HxVkExtensions
                 imageMemoryBarrierCount = 1,
                 pImageMemoryBarriers = &barrier,
             };
-            VK.vkCmdPipelineBarrier2(buffer, &depInfo);
+            ctx.DeviceApi.vkCmdPipelineBarrier2(buffer, &depInfo);
         }
     }
 
@@ -850,7 +851,8 @@ internal static class HxVkExtensions
     }
 
     public static void BufferBarrier2(
-        this VkCommandBuffer cmdbuffer,
+        this VulkanContext ctx,
+        VkCommandBuffer cmdbuffer,
         in VulkanBuffer buf,
         VkPipelineStageFlags2 srcStage,
         VkPipelineStageFlags2 dstStage,
@@ -912,19 +914,20 @@ internal static class HxVkExtensions
                 pBufferMemoryBarriers = &barrier,
             };
 
-            VK.vkCmdPipelineBarrier2(cmdbuffer, &depInfo);
+            ctx.DeviceApi.vkCmdPipelineBarrier2(cmdbuffer, &depInfo);
         }
     }
 
     /// <summary>
     /// Emits a single buffer memory barrier using the caller-supplied access masks verbatim,
     /// i.e. the source/destination access flags are taken exactly as provided and are NOT
-    /// re-derived from the pipeline stages (unlike <see cref="BufferBarrier2(VkCommandBuffer, in VulkanBuffer, VkPipelineStageFlags2, VkPipelineStageFlags2, VkDeviceSize, VkDeviceSize)"/>).
+    /// re-derived from the pipeline stages (unlike <see cref="BufferBarrier2(VulkanContext, VkCommandBuffer, in VulkanBuffer, VkPipelineStageFlags2, VkPipelineStageFlags2, VkDeviceSize, VkDeviceSize)"/>).
     /// Used by the preset/custom-descriptor barrier paths where access masks come from a
     /// <c>BarrierDescriptor</c>.
     /// </summary>
     public static void BufferBarrier2Explicit(
-        this VkCommandBuffer cmd,
+        this VulkanContext ctx,
+        VkCommandBuffer cmd,
         in VulkanBuffer buf,
         VkPipelineStageFlags2 srcStage,
         VkPipelineStageFlags2 dstStage,
@@ -954,12 +957,13 @@ internal static class HxVkExtensions
                 pBufferMemoryBarriers = &barrier,
             };
 
-            VK.vkCmdPipelineBarrier2(cmd, &depInfo);
+            ctx.DeviceApi.vkCmdPipelineBarrier2(cmd, &depInfo);
         }
     }
 
     public static void BufferBarrier2(
-        this VkCommandBuffer cmdbuffer,
+        this VulkanContext ctx,
+        VkCommandBuffer cmdbuffer,
         ReadOnlySpan<VulkanBuffer> buf,
         VkPipelineStageFlags2 srcStage,
         VkPipelineStageFlags2 dstStage,
@@ -1023,7 +1027,7 @@ internal static class HxVkExtensions
                 bufferMemoryBarrierCount = (uint)buf.Length,
                 pBufferMemoryBarriers = barriers,
             };
-            VK.vkCmdPipelineBarrier2(cmdbuffer, &depInfo);
+            ctx.DeviceApi.vkCmdPipelineBarrier2(cmdbuffer, &depInfo);
         }
     }
 
@@ -1054,16 +1058,16 @@ internal static class HxVkExtensions
         );
     }
 
-    public static VkSemaphore CreateSemaphore(this VkDevice device, string? debugName = null)
+    public static VkSemaphore CreateSemaphore(this VulkanContext ctx, string? debugName = null)
     {
         unsafe
         {
-            VK.vkCreateSemaphore(device, new VkSemaphoreCreateInfo(), null, out var semaphore)
+            ctx.DeviceApi.vkCreateSemaphore(new VkSemaphoreCreateInfo(), null, out var semaphore)
                 .CheckResult();
             if (debugName != null)
             {
-                VK.vkSetDebugUtilsObjectNameEXT(
-                        device,
+                ctx.InstanceApi.vkSetDebugUtilsObjectNameEXT(
+                        ctx.VkDevice,
                         VkObjectType.Semaphore,
                         semaphore.Handle,
                         debugName
@@ -1075,7 +1079,7 @@ internal static class HxVkExtensions
     }
 
     public static VkSemaphore CreateSemaphoreTimeline(
-        this VkDevice device,
+        this VulkanContext ctx,
         ulong initialValue,
         string? debugName = null
     )
@@ -1088,11 +1092,11 @@ internal static class HxVkExtensions
         unsafe
         {
             var createInfo = new VkSemaphoreCreateInfo() { pNext = &semaphoreInfo };
-            VK.vkCreateSemaphore(device, &createInfo, null, out var semaphore).CheckResult();
+            ctx.DeviceApi.vkCreateSemaphore(&createInfo, null, out var semaphore).CheckResult();
             if (GraphicsSettings.EnableDebug && !string.IsNullOrEmpty(debugName))
             {
-                VK.vkSetDebugUtilsObjectNameEXT(
-                        device,
+                ctx.InstanceApi.vkSetDebugUtilsObjectNameEXT(
+                        ctx.VkDevice,
                         VkObjectType.Semaphore,
                         semaphore,
                         debugName
@@ -1103,14 +1107,14 @@ internal static class HxVkExtensions
         }
     }
 
-    public static VkFence CreateFence(this VkDevice device, string? debugName = null)
+    public static VkFence CreateFence(this VulkanContext ctx, string? debugName = null)
     {
         unsafe
         {
-            VK.vkCreateFence(device, new VkFenceCreateInfo(), null, out var fence).CheckResult();
+            ctx.DeviceApi.vkCreateFence(new VkFenceCreateInfo(), null, out var fence).CheckResult();
             if (GraphicsSettings.EnableDebug && !string.IsNullOrEmpty(debugName))
             {
-                VK.vkSetDebugUtilsObjectNameEXT(device, VkObjectType.Fence, fence, debugName)
+                ctx.InstanceApi.vkSetDebugUtilsObjectNameEXT(ctx.VkDevice, VkObjectType.Fence, fence, debugName)
                     .CheckResult("Failed to set debug name for fence.");
             }
             return fence;
@@ -1118,7 +1122,7 @@ internal static class HxVkExtensions
     }
 
     public static unsafe VkResult SetDebugObjectName(
-        this VkDevice device,
+        this VulkanContext ctx,
         VkObjectType type,
         nuint handle,
         VkUtf8ReadOnlyString name
@@ -1130,36 +1134,36 @@ internal static class HxVkExtensions
             objectHandle = handle,
             pObjectName = name,
         };
-        return VK.vkSetDebugUtilsObjectNameEXT(device, &ni);
+        return ctx.InstanceApi.vkSetDebugUtilsObjectNameEXT(ctx.VkDevice, &ni);
     }
 
     public static unsafe VkResult SetDebugObjectName(
-        this VkDevice device,
+        this VulkanContext ctx,
         VkObjectType type,
         nuint handle,
         string? name
     )
     {
-        return VK.vkSetDebugUtilsObjectNameEXT(device, type, handle, name);
+        return ctx.InstanceApi.vkSetDebugUtilsObjectNameEXT(ctx.VkDevice, type, handle, name);
     }
 
     public static unsafe VkResult SetDebugObjectName(
-        this VkDevice device,
+        this VulkanContext ctx,
         VkObjectType type,
         nuint handle,
         ReadOnlySpan<byte> name
     )
     {
-        return VK.vkSetDebugUtilsObjectNameEXT(device, type, handle, name);
+        return ctx.InstanceApi.vkSetDebugUtilsObjectNameEXT(ctx.VkDevice, type, handle, name);
     }
 
     public static unsafe VkResult SetDebugObjectName(
-        this VkDevice device,
+        this VulkanContext ctx,
         VkObjectType type,
         nuint handle,
         ReadOnlySpan<char> name
     )
     {
-        return VK.vkSetDebugUtilsObjectNameEXT(device, type, handle, name);
+        return ctx.InstanceApi.vkSetDebugUtilsObjectNameEXT(ctx.VkDevice, type, handle, name);
     }
 }

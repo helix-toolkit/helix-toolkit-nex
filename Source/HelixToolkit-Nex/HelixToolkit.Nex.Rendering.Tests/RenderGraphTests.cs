@@ -377,7 +377,6 @@ public class RenderGraphTests
 
     [TestMethod]
     [TestCategory("RenderGraph")]
-    [ExpectedException(typeof(InvalidOperationException))]
     public void Compile_DirectCycle_ThrowsInvalidOperationException()
     {
         // PassA -> PassB -> PassA (2-node cycle)
@@ -397,7 +396,7 @@ public class RenderGraphTests
             [new RenderResource("TexB", ResourceType.Texture)]
         );
 
-        graph.Compile(); // must throw
+        Assert.ThrowsExactly<InvalidOperationException>(() => graph.Compile());
     }
 
     [TestMethod]
@@ -420,7 +419,7 @@ public class RenderGraphTests
             [new RenderResource("TexB", ResourceType.Texture)]
         );
 
-        var ex = Assert.ThrowsException<InvalidOperationException>(() => graph.Compile());
+        var ex = Assert.ThrowsExactly<InvalidOperationException>(() => graph.Compile());
         Assert.IsTrue(
             ex.Message.Contains("CyclePassA") || ex.Message.Contains("CyclePassB"),
             $"Expected cyclic pass names in exception message, got: {ex.Message}"
@@ -429,7 +428,6 @@ public class RenderGraphTests
 
     [TestMethod]
     [TestCategory("RenderGraph")]
-    [ExpectedException(typeof(InvalidOperationException))]
     public void Compile_ThreeNodeCycle_ThrowsInvalidOperationException()
     {
         // A -> B -> C -> A
@@ -456,7 +454,7 @@ public class RenderGraphTests
             [new RenderResource("TexC", ResourceType.Texture)]
         );
 
-        graph.Compile();
+        Assert.ThrowsExactly<InvalidOperationException>(() => graph.Compile());
     }
 
     // -----------------------------------------------------------------------
@@ -511,12 +509,13 @@ public class RenderGraphTests
 
     [TestMethod]
     [TestCategory("RenderGraph")]
-    [ExpectedException(typeof(InvalidOperationException))]
     public void AddPass_DuplicateName_ThrowsInvalidOperationException()
     {
         var graph = new RenderGraph();
         AddPass(graph, RenderStage.Opaque, "DupPass", [], []);
-        AddPass(graph, RenderStage.Opaque, "DupPass", [], []); // must throw
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
+            AddPass(graph, RenderStage.Opaque, "DupPass", [], [])
+        );
     }
 
     [TestMethod]
@@ -539,7 +538,6 @@ public class RenderGraphTests
 
     [TestMethod]
     [TestCategory("RenderGraph")]
-    [ExpectedException(typeof(InvalidOperationException))]
     public void AddTexture_DuplicateName_ThrowsInvalidOperation()
     {
         var graph = new RenderGraph();
@@ -550,18 +548,19 @@ public class RenderGraphTests
                 return Graphics.TextureResource.Null;
             }
         );
-        graph.AddTexture(
-            "TexA",
-            (res) =>
-            {
-                return Graphics.TextureResource.Null;
-            }
-        ); // must throw
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
+            graph.AddTexture(
+                "TexA",
+                (res) =>
+                {
+                    return Graphics.TextureResource.Null;
+                }
+            )
+        );
     }
 
     [TestMethod]
     [TestCategory("RenderGraph")]
-    [ExpectedException(typeof(InvalidOperationException))]
     public void AddBuffer_DuplicateName_ThrowsInvalidOperation()
     {
         var graph = new RenderGraph();
@@ -572,13 +571,15 @@ public class RenderGraphTests
                 return Graphics.BufferResource.Null;
             }
         );
-        graph.AddBuffer(
-            "BufA",
-            (res) =>
-            {
-                return Graphics.BufferResource.Null;
-            }
-        ); // must throw
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
+            graph.AddBuffer(
+                "BufA",
+                (res) =>
+                {
+                    return Graphics.BufferResource.Null;
+                }
+            )
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -851,7 +852,6 @@ public class RenderGraphTests
 
     [TestMethod]
     [TestCategory("RenderGraph")]
-    [ExpectedException(typeof(InvalidOperationException))]
     public void Compile_SelfLoop_ThrowsInvalidOperationException()
     {
         var graph = new RenderGraph();
@@ -864,7 +864,7 @@ public class RenderGraphTests
             [new RenderResource("TexA", ResourceType.Texture)]
         );
 
-        graph.Compile(); // must throw due to cycle
+        Assert.ThrowsExactly<InvalidOperationException>(() => graph.Compile());
     }
 
     // -----------------------------------------------------------------------
@@ -1030,7 +1030,6 @@ public class RenderGraphTests
 
     [TestMethod]
     [TestCategory("RenderGraph")]
-    [ExpectedException(typeof(InvalidOperationException))]
     public void Compile_ExplicitAfter_CreatesCycle_ThrowsInvalidOperationException()
     {
         // PassA after PassB, PassB after PassA — explicit cycle.
@@ -1038,7 +1037,7 @@ public class RenderGraphTests
         graph.AddPass(RenderStage.Opaque, "PassA", [], [], after: ["PassB"]);
         graph.AddPass(RenderStage.Opaque, "PassB", [], [], after: ["PassA"]);
 
-        graph.Compile(); // must throw
+        Assert.ThrowsExactly<InvalidOperationException>(() => graph.Compile());
     }
 
     // -----------------------------------------------------------------------

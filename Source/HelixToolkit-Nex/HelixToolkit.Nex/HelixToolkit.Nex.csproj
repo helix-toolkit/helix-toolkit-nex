@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-        <TargetFramework>net9.0</TargetFramework>
+        <TargetFramework>net10.0</TargetFramework>
         <RootNamespace>HelixToolkit.Nex</RootNamespace>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
@@ -27,7 +27,7 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.5" />
-        <PackageReference Include="ZLinq" Version="1.5.6" />
+        <PackageReference Include="Microsoft.Extensions.Logging" Version="11.0.1" />
+        <PackageReference Include="ZLinq" Version="1.6.1" />
     </ItemGroup>
 </Project>

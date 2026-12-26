@@ -238,4 +238,4 @@ if (buffer.TryGetMaterializedNode(handle, out MyCustomNode? node) == ResultCode.
 
 ## Compatibility
 
-- **Target Framework**: Updated to .NET 9.0.
+- **Target Framework**: Updated to .NET 10.0.

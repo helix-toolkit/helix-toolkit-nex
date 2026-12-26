@@ -105,6 +105,19 @@ internal sealed class AnimationConverter(AccessorReader reader, List<ImportDiagn
                 }
                 continue;
             }
+            // The loader accepts any string as a path
+            if (
+                channel.Target.Path != GltfChannelPath.translation
+                && channel.Target.Path != GltfChannelPath.rotation
+                && channel.Target.Path != GltfChannelPath.scale
+            )
+            {
+                Warn(
+                    animationIndex,
+                    $"Animation '{name}' has a channel with the unknown path '{channel.Target.Path}'. The channel is skipped."
+                );
+                continue;
+            }
             if (!samplers.TryGetValue(channel.Sampler, out var sampler))
             {
                 sampler = ConvertSampler(animation, channel.Sampler, channel.Target.Path, name, animationIndex);
@@ -114,10 +127,10 @@ internal sealed class AnimationConverter(AccessorReader reader, List<ImportDiagn
             {
                 continue;
             }
-            var path = channel.Target.Path switch
+            var path = channel.Target.Path.Value switch
             {
-                GltfChannelPath.translation => AnimationPath.Translation,
-                GltfChannelPath.rotation => AnimationPath.Rotation,
+                nameof(GltfChannelPath.translation) => AnimationPath.Translation,
+                nameof(GltfChannelPath.rotation) => AnimationPath.Rotation,
                 _ => AnimationPath.Scale,
             };
             channels.Add(new SceneAnimationChannel(null, path, sampler));
@@ -166,10 +179,10 @@ internal sealed class AnimationConverter(AccessorReader reader, List<ImportDiagn
             Warn(animationIndex, $"Animation '{name}' sampler {samplerIndex} is skipped: {error}");
             return null;
         }
-        var interpolation = gltfSampler.Interpolation switch
+        var interpolation = gltfSampler.Interpolation.Value switch
         {
-            GltfInterpolation.STEP => AnimationInterpolation.Step,
-            GltfInterpolation.CUBICSPLINE => AnimationInterpolation.CubicSpline,
+            nameof(GltfInterpolation.STEP) => AnimationInterpolation.Step,
+            nameof(GltfInterpolation.CUBICSPLINE) => AnimationInterpolation.CubicSpline,
             _ => AnimationInterpolation.Linear,
         };
         try
@@ -209,10 +222,10 @@ internal sealed class AnimationConverter(AccessorReader reader, List<ImportDiagn
             Warn(animationIndex, $"Animation '{name}' sampler {samplerIndex} is skipped: {error}");
             return null;
         }
-        var interpolation = gltfSampler.Interpolation switch
+        var interpolation = gltfSampler.Interpolation.Value switch
         {
-            GltfInterpolation.STEP => AnimationInterpolation.Step,
-            GltfInterpolation.CUBICSPLINE => AnimationInterpolation.CubicSpline,
+            nameof(GltfInterpolation.STEP) => AnimationInterpolation.Step,
+            nameof(GltfInterpolation.CUBICSPLINE) => AnimationInterpolation.CubicSpline,
             _ => AnimationInterpolation.Linear,
         };
         var elementCount = interpolation == AnimationInterpolation.CubicSpline ? times.Length * 3 : times.Length;

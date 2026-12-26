@@ -145,7 +145,7 @@ public class TextureCreatorTests
         {
             using var invalidImage = Image.New(invalidDesc);
             // If we get here, the image was created. Now TextureCreator should throw.
-            Assert.ThrowsException<InvalidOperationException>(() =>
+            Assert.ThrowsExactly<InvalidOperationException>(() =>
                 TextureCreator.CreateTexture(_context, invalidImage)
             );
         }
@@ -204,7 +204,7 @@ public class TextureCreatorTests
         try
         {
             using var invalidImage = Image.New(invalidDesc);
-            Assert.ThrowsException<InvalidOperationException>(() =>
+            Assert.ThrowsExactly<InvalidOperationException>(() =>
                 TextureCreator.CreateTextureAsync(_context, invalidImage)
             );
         }

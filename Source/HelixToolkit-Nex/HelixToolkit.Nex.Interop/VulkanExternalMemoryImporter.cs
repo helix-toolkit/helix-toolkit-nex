@@ -36,12 +36,11 @@ public static class VulkanExternalMemoryImporter
         if (context is not VulkanContext ctx)
             throw new InvalidOperationException("Import requires a VulkanContext instance.");
 
-        var device = ctx.VkDevice;
-        var physicalDevice = ctx.VkPhysicalDevice;
+        var deviceApi = ctx.DeviceApi;
 
         // 1. Query external memory properties for the format/handle type
         VkResult queryResult = QueryExternalMemoryFeatures(
-            physicalDevice,
+            ctx,
             format,
             handleType,
             out VkExternalMemoryFeatureFlags externalMemoryFeatures
@@ -81,12 +80,12 @@ public static class VulkanExternalMemoryImporter
         };
 
         VkImage image;
-        VK.vkCreateImage(device, &imageCreateInfo, null, &image)
+        deviceApi.vkCreateImage(&imageCreateInfo, null, &image)
             .CheckResult("Failed to create external memory image");
 
         // 3. Get memory requirements
         VkMemoryRequirements memRequirements;
-        VK.vkGetImageMemoryRequirements(device, image, &memRequirements);
+        deviceApi.vkGetImageMemoryRequirements(image, &memRequirements);
 
         // 4. Allocate memory with ImportMemoryWin32HandleInfoKHR
         VkImportMemoryWin32HandleInfoKHR importMemoryInfo = new()
@@ -109,18 +108,18 @@ public static class VulkanExternalMemoryImporter
             pNext = &importMemoryInfo,
             allocationSize = memRequirements.size,
             memoryTypeIndex = HxVkUtils.FindMemoryType(
-                physicalDevice,
+                ctx,
                 memRequirements.memoryTypeBits,
                 VkMemoryPropertyFlags.DeviceLocal
             ),
         };
 
         VkDeviceMemory memory;
-        VK.vkAllocateMemory(device, &memoryAllocateInfo, null, &memory)
+        deviceApi.vkAllocateMemory(&memoryAllocateInfo, null, &memory)
             .CheckResult("Failed to allocate imported external memory");
 
         // 5. Bind memory to image
-        VK.vkBindImageMemory(device, image, memory, 0)
+        deviceApi.vkBindImageMemory(image, memory, 0)
             .CheckResult("Failed to bind imported memory to image");
 
         // 6. Create image view
@@ -146,7 +145,7 @@ public static class VulkanExternalMemoryImporter
         };
 
         VkImageView imageView;
-        VK.vkCreateImageView(device, &imageViewCreateInfo, null, &imageView)
+        deviceApi.vkCreateImageView(&imageViewCreateInfo, null, &imageView)
             .CheckResult("Failed to create image view for imported texture");
 
         // 7. Wrap in VulkanImage (isOwningVkImage = false — we manage the VkImage ourselves)
@@ -191,7 +190,7 @@ public static class VulkanExternalMemoryImporter
         }
 
         VkResult result = QueryExternalMemoryFeatures(
-            ctx.VkPhysicalDevice,
+            ctx,
             format,
             handleType,
             out VkExternalMemoryFeatureFlags features
@@ -211,7 +210,7 @@ public static class VulkanExternalMemoryImporter
     /// Queries external memory feature flags for the given format and handle type.
     /// </summary>
     internal static unsafe VkResult QueryExternalMemoryFeatures(
-        VkPhysicalDevice physicalDevice,
+        VulkanContext ctx,
         VkFormat format,
         VkExternalMemoryHandleTypeFlags handleType,
         out VkExternalMemoryFeatureFlags features
@@ -239,8 +238,8 @@ public static class VulkanExternalMemoryImporter
         VkExternalImageFormatProperties externalFormatProperties = new();
         VkImageFormatProperties2 formatProperties = new() { pNext = &externalFormatProperties };
 
-        VkResult result = VK.vkGetPhysicalDeviceImageFormatProperties2(
-            physicalDevice,
+        VkResult result = ctx.InstanceApi.vkGetPhysicalDeviceImageFormatProperties2(
+            ctx.VkPhysicalDevice,
             &formatInfo,
             &formatProperties
         );

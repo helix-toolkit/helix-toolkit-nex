@@ -156,7 +156,7 @@ internal static class ShaderExtensions
     }
 
     public static ResultCode CreateShaderModuleFromSPIRV(
-        this VkDevice vkDevice,
+        this VulkanContext ctx,
         nint spirv,
         size_t numBytes,
         out ShaderModuleState moduleOut,
@@ -173,7 +173,7 @@ internal static class ShaderExtensions
         {
             VkShaderModuleCreateInfo ci = new() { codeSize = numBytes, pCode = (uint32_t*)spirv };
             {
-                VkResult result = VK.vkCreateShaderModule(vkDevice, &ci, null, out vkShaderModule);
+                VkResult result = ctx.DeviceApi.vkCreateShaderModule(&ci, null, out vkShaderModule);
                 if (result != VK.VK_SUCCESS)
                 {
                     return ResultCode.InvalidState;
@@ -181,7 +181,7 @@ internal static class ShaderExtensions
             }
             if (GraphicsSettings.EnableDebug && !string.IsNullOrEmpty(debugName))
             {
-                vkDevice.SetDebugObjectName(
+                ctx.SetDebugObjectName(
                     VK.VK_OBJECT_TYPE_SHADER_MODULE,
                     (nuint)vkShaderModule.Handle,
                     $"[Vk.Shader]: {debugName}"
@@ -200,7 +200,7 @@ internal static class ShaderExtensions
                     pushConstantsSize = Math.Max(pushConstantsSize, block.offset + block.size);
                 }
                 spvReflectDestroyShaderModule(&mdl);
-                moduleOut = new ShaderModuleState(vkDevice)
+                moduleOut = new ShaderModuleState(ctx)
                 {
                     ShaderModule = vkShaderModule,
                     PushConstantsSize = pushConstantsSize,
@@ -211,7 +211,7 @@ internal static class ShaderExtensions
     }
 
     public static ResultCode CreateShaderModuleFromGLSL(
-        this VkDevice vkDevice,
+        this VulkanContext ctx,
         ShaderStage stage,
         string source,
         ShaderDefine[]? defines,
@@ -252,7 +252,7 @@ internal static class ShaderExtensions
         unsafe
         {
             using var pSpirv = spirv.Pin();
-            return vkDevice.CreateShaderModuleFromSPIRV(
+            return ctx.CreateShaderModuleFromSPIRV(
                 (nint)pSpirv.Pointer,
                 (size_t)(spirv.Length * sizeof(uint)),
                 out shaderModule,

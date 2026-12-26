@@ -570,7 +570,6 @@ public class ElementBufferTests
         }
 
         // Assert - Test completes within timeout
-        Assert.IsTrue(true);
     }
 
     [TestMethod]
@@ -597,7 +596,6 @@ public class ElementBufferTests
         }
 
         // Assert - Test completes within timeout
-        Assert.IsTrue(true);
     }
 
     #endregion
@@ -621,7 +619,6 @@ public class ElementBufferTests
         // Assert - Buffer should no longer be valid after dispose
         // Note: We can't directly check if the handle is invalid in the context,
         // but we ensure no exceptions are thrown
-        Assert.IsTrue(true);
     }
 
     [TestMethod]
@@ -639,7 +636,6 @@ public class ElementBufferTests
         }
 
         // Assert
-        Assert.IsTrue(true);
     }
 
     [TestMethod]
@@ -652,8 +648,6 @@ public class ElementBufferTests
         buffer.Dispose();
         buffer.Dispose();
         buffer.Dispose();
-
-        Assert.IsTrue(true);
     }
 
     #endregion

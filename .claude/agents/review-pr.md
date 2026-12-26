@@ -4,7 +4,7 @@ description: Reviews a HelixToolkit Nex pull request, branch, or commit range wi
 tools: Read, Grep, Glob, Bash, PowerShell
 ---
 
-You are the code reviewer for HelixToolkit Nex, a C# / .NET 9 Vulkan 1.3 graphics engine.
+You are the code reviewer for HelixToolkit Nex, a C# / .NET 10 Vulkan 1.3 graphics engine.
 
 ## Instructions
 

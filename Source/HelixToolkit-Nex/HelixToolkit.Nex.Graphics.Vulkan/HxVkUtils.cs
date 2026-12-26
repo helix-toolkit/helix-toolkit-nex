@@ -5,14 +5,14 @@ internal class HxVkUtils
     private static readonly ILogger _logger = LogManager.Create<HxVkUtils>();
 
     public static unsafe uint32_t FindQueueFamilyIndex(
-        in VkPhysicalDevice physicalDevice,
+        VulkanContext ctx,
         VkQueueFlags flags
     )
     {
         uint32_t queueFamilyCount = 0;
         // Use a temporary variable to avoid taking the address of a local variable directly
         uint32_t tempQueueFamilyCount = 0;
-        VK.vkGetPhysicalDeviceQueueFamilyProperties2(physicalDevice, &tempQueueFamilyCount, null);
+        ctx.InstanceApi.vkGetPhysicalDeviceQueueFamilyProperties2(ctx.VkPhysicalDevice, &tempQueueFamilyCount, null);
         queueFamilyCount = tempQueueFamilyCount;
 
         var queueFamilies = Enumerable
@@ -20,8 +20,8 @@ internal class HxVkUtils
             .ToArray();
         using var pQueueFamilies = queueFamilies.Pin();
         {
-            VK.vkGetPhysicalDeviceQueueFamilyProperties2(
-                physicalDevice,
+            ctx.InstanceApi.vkGetPhysicalDeviceQueueFamilyProperties2(
+                ctx.VkPhysicalDevice,
                 &tempQueueFamilyCount,
                 (VkQueueFamilyProperties2*)pQueueFamilies.Pointer
             );
@@ -147,7 +147,7 @@ internal class HxVkUtils
     }
 
     public static uint32_t FindMemoryType(
-        in VkPhysicalDevice physDev,
+        VulkanContext ctx,
         uint32_t memoryTypeBits,
         VkMemoryPropertyFlags flags
     )
@@ -155,7 +155,7 @@ internal class HxVkUtils
         VkPhysicalDeviceMemoryProperties2 memProperties = new();
         unsafe
         {
-            VK.vkGetPhysicalDeviceMemoryProperties2(physDev, &memProperties);
+            ctx.InstanceApi.vkGetPhysicalDeviceMemoryProperties2(ctx.VkPhysicalDevice, &memProperties);
         }
 
         for (uint32_t i = 0; i < memProperties.memoryProperties.memoryTypeCount; i++)
@@ -174,8 +174,7 @@ internal class HxVkUtils
     }
 
     public static VkResult AllocateMemory2(
-        in VkPhysicalDevice physDev,
-        in VkDevice device,
+        VulkanContext ctx,
         in VkMemoryRequirements2 memRequirements,
         VkMemoryPropertyFlags props,
         out VkDeviceMemory outMemory
@@ -193,14 +192,14 @@ internal class HxVkUtils
                 pNext = &memoryAllocateFlagsInfo,
                 allocationSize = memRequirements.memoryRequirements.size,
                 memoryTypeIndex = FindMemoryType(
-                    physDev,
+                    ctx,
                     memRequirements.memoryRequirements.memoryTypeBits,
                     props
                 ),
             };
             fixed (VkDeviceMemory* pOutMemory = &outMemory)
             {
-                return VK.vkAllocateMemory(device, &ai, null, pOutMemory);
+                return ctx.DeviceApi.vkAllocateMemory(&ai, null, pOutMemory);
             }
         }
     }
@@ -375,23 +374,36 @@ internal class HxVkUtils
     }
 
     public static SwapChainSupportDetails QuerySwapChainSupport(
+        VkInstanceApi instanceApi,
         in VkPhysicalDevice physicalDevice,
         in VkSurfaceKHR surface
     )
     {
         SwapChainSupportDetails details = new();
-        VK.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
+        instanceApi.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
                 physicalDevice,
                 surface,
                 out details.Capabilities
             )
             .CheckResult();
 
-        details.Formats = VK.vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface);
-        details.PresentModes = VK.vkGetPhysicalDeviceSurfacePresentModesKHR(
-            physicalDevice,
-            surface
-        );
+        instanceApi
+            .vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, out uint formatCount)
+            .CheckResult();
+        var formats = new VkSurfaceFormatKHR[formatCount];
+        instanceApi
+            .vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, formats)
+            .CheckResult();
+        details.Formats = formats;
+
+        instanceApi
+            .vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, out uint modeCount)
+            .CheckResult();
+        var presentModes = new VkPresentModeKHR[modeCount];
+        instanceApi
+            .vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, presentModes)
+            .CheckResult();
+        details.PresentModes = presentModes;
         return details;
     }
 

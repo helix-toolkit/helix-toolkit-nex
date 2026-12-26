@@ -305,6 +305,6 @@ groundNode.CastShadow = false; // receives shadows only
 
 ### Codebase Updates
 
-- Updated target framework to .NET 9.0 for improved performance and feature set.
+- Updated target framework to .NET 10.0 for improved performance and feature set.
 - Simplified ECS component updates using lambda expressions for `Entity.Update<T>()` calls.
 ```

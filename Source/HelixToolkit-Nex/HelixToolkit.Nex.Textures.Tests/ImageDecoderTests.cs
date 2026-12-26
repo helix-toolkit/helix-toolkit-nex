@@ -137,17 +137,17 @@ public class ImageDecoderTests
     ];
 
     [TestMethod]
-    [DynamicData(nameof(SkiaFormats), DynamicDataSourceType.Property)]
+    [DynamicData(nameof(SkiaFormats))]
     public void RoundTrip_Png_LosslessPreservesPixels(Format format) =>
         AssertRoundTrip(ImageFileType.Png, format, lossless: true);
 
     [TestMethod]
-    [DynamicData(nameof(DefaultFormats), DynamicDataSourceType.Property)]
+    [DynamicData(nameof(DefaultFormats))]
     public void RoundTrip_Bmp_LosslessPreservesPixels(Format format) =>
         AssertRoundTrip(ImageFileType.Bmp, format, lossless: true);
 
     [TestMethod]
-    [DynamicData(nameof(TiffFormats), DynamicDataSourceType.Property)]
+    [DynamicData(nameof(TiffFormats))]
     public void RoundTrip_Tiff_LosslessPreservesPixels(Format format) =>
         AssertRoundTrip(ImageFileType.Tiff, format, lossless: true);
 
@@ -157,7 +157,7 @@ public class ImageDecoderTests
     //    AssertRoundTrip(ImageFileType.Gif, lossless: true);
 
     [TestMethod]
-    [DynamicData(nameof(DefaultFormats), DynamicDataSourceType.Property)]
+    [DynamicData(nameof(DefaultFormats))]
     public void RoundTrip_Tga_LosslessPreservesPixels(Format format) =>
         AssertRoundTrip(ImageFileType.Tga, format, lossless: true);
 
@@ -166,13 +166,13 @@ public class ImageDecoderTests
     // JPEG encoder also does not currently preserve the original colors exactly.
     // See https://github.com/mono/SkiaSharp/issues/931
     [TestMethod]
-    [DynamicData(nameof(SkiaFormats), DynamicDataSourceType.Property)]
+    [DynamicData(nameof(SkiaFormats))]
     public void RoundTrip_Jpg_LoadsWithCorrectDimensions(Format format) =>
         AssertRoundTrip(ImageFileType.Jpg, format, lossless: false, opaque: true);
 
     // WebP — SkiaSharp encoder is lossless when quality is set to 100
     [TestMethod]
-    [DynamicData(nameof(SkiaFormats), DynamicDataSourceType.Property)]
+    [DynamicData(nameof(SkiaFormats))]
     public void RoundTrip_Webp_LosslessPreservesPixels(Format format) =>
         AssertRoundTrip(ImageFileType.Webp, format, lossless: true);
 
@@ -247,7 +247,7 @@ public class ImageDecoderTests
     ];
 
     [TestMethod]
-    [DynamicData(nameof(PremultipliedColors), DynamicDataSourceType.Property)]
+    [DynamicData(nameof(PremultipliedColors))]
     public void Load_Tiff_AssociatedAlphaConvertsToStraight(Color premul, Color expected)
     {
         // Create an image with multiple pixels of the same color with premultiplied alpha.

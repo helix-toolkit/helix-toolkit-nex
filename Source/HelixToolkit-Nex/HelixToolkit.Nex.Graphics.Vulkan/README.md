@@ -222,4 +222,4 @@ Dependencies:
 
 ## Compatibility
 
-- Updated to target .NET 9.0 for improved performance and feature support.
+- Updated to target .NET 10.0 for improved performance and feature support.

@@ -1,8 +1,8 @@
 namespace HelixToolkit.Nex.Graphics.Vulkan;
 
-internal sealed class ShaderModuleState(VkDevice? device) : IDisposable
+internal sealed class ShaderModuleState(VulkanContext? context) : IDisposable
 {
-    public readonly VkDevice? Device = device;
+    public readonly VulkanContext? Context = context;
     public VkShaderModule ShaderModule = VkShaderModule.Null;
     public uint32_t PushConstantsSize = 0;
     private bool _disposedValue;
@@ -22,7 +22,7 @@ internal sealed class ShaderModuleState(VkDevice? device) : IDisposable
             {
                 unsafe
                 {
-                    VK.vkDestroyShaderModule(Device ?? VkDevice.Null, ShaderModule, null);
+                    Context?.DeviceApi.vkDestroyShaderModule(ShaderModule, null);
                 }
                 // TODO: dispose managed state (managed objects)
             }
@@ -94,8 +94,8 @@ internal sealed class ComputePipelineState : IDisposable
                     {
                         unsafe
                         {
-                            VK.vkDestroyPipeline(Context.VkDevice, Pipeline, null);
-                            VK.vkDestroyPipelineLayout(Context.VkDevice, PipelineLayout, null);
+                            Context.DeviceApi.vkDestroyPipeline(Pipeline, null);
+                            Context.DeviceApi.vkDestroyPipelineLayout(PipelineLayout, null);
                         }
                     },
                     SubmitHandle.Null
@@ -208,8 +208,8 @@ internal sealed class RenderPipelineState : IDisposable
                     {
                         unsafe
                         {
-                            VK.vkDestroyPipeline(Context.VkDevice, Pipeline, null);
-                            VK.vkDestroyPipelineLayout(Context.VkDevice, PipelineLayout, null);
+                            Context.DeviceApi.vkDestroyPipeline(Pipeline, null);
+                            Context.DeviceApi.vkDestroyPipelineLayout(PipelineLayout, null);
                         }
                     },
                     SubmitHandle.Null
@@ -262,7 +262,7 @@ internal sealed class SamplerState(VulkanContext? context, VkSampler Sampler) : 
                     {
                         unsafe
                         {
-                            VK.vkDestroySampler(Context.VkDevice, Sampler, null);
+                            Context.DeviceApi.vkDestroySampler(Sampler, null);
                         }
                     },
                     SubmitHandle.Null
@@ -312,7 +312,7 @@ internal sealed class QueryPoolState(VulkanContext? context, VkQueryPool QueryPo
                     {
                         unsafe
                         {
-                            VK.vkDestroyQueryPool(Context.VkDevice, QueryPool, null);
+                            Context.DeviceApi.vkDestroyQueryPool(QueryPool, null);
                         }
                     },
                     SubmitHandle.Null

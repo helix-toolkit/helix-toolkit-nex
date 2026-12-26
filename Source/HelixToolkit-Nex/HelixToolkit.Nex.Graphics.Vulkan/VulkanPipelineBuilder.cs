@@ -232,7 +232,7 @@ internal sealed class VulkanPipelineBuilder
     }
 
     public VkResult Build(
-        in VkDevice device,
+        VulkanContext ctx,
         in VkPipelineCache pipelineCache,
         in VkPipelineLayout pipelineLayout,
         out VkPipeline outPipeline,
@@ -307,7 +307,7 @@ internal sealed class VulkanPipelineBuilder
             };
 
             VkPipeline pipeline = VkPipeline.Null;
-            VK.vkCreateGraphicsPipelines(device, pipelineCache, 1, &ci, null, &pipeline)
+            ctx.DeviceApi.vkCreateGraphicsPipelines(pipelineCache, 1, &ci, null, &pipeline)
                 .CheckResult();
             outPipeline = pipeline;
             Interlocked.Increment(ref _numPipelinesCreated);
@@ -315,7 +315,7 @@ internal sealed class VulkanPipelineBuilder
             // set debug name
             if (GraphicsSettings.EnableDebug && !string.IsNullOrEmpty(debugName))
             {
-                device.SetDebugObjectName(
+                ctx.SetDebugObjectName(
                     VK.VK_OBJECT_TYPE_PIPELINE,
                     (nuint)outPipeline,
                     $"[Vk.Pipeline]: {debugName}"

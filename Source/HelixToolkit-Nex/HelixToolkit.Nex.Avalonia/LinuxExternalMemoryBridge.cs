@@ -17,7 +17,7 @@ namespace HelixToolkit.Nex.Avalonia;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The bridge is compiled into the single cross-platform <c>net9.0</c> assembly alongside the Windows
+/// The bridge is compiled into the single cross-platform <c>net10.0</c> assembly alongside the Windows
 /// bridge; the concrete implementation is chosen at runtime via <see cref="OperatingSystem.IsWindows"/>.
 /// It has no DirectX dependency and only uses Vulkan symbols (through <c>Vortice.Vulkan</c>). The external-memory-fd
 /// device functions it calls (for example <c>vkGetMemoryFdKHR</c>) exist only at runtime on Linux
@@ -302,13 +302,12 @@ internal sealed class LinuxExternalMemoryBridge : IEngineOutputBridge
             height
         );
 
-        var device = _ctx.VkDevice;
-        var physicalDevice = _ctx.VkPhysicalDevice;
+        var deviceApi = _ctx.DeviceApi;
 
         // 1. Query external-memory features for the format/handle type to decide on dedicated
         //    allocation, and to fail fast (NotSupportedException) on unsupported formats.
         var externalMemoryFeatures = QueryExternalMemoryFeatures(
-            physicalDevice,
+            _ctx,
             Format,
             ExportHandleType
         );
@@ -339,12 +338,12 @@ internal sealed class LinuxExternalMemoryBridge : IEngineOutputBridge
         };
 
         VkImage image;
-        VK.vkCreateImage(device, &imageCreateInfo, null, &image)
+        deviceApi.vkCreateImage(&imageCreateInfo, null, &image)
             .CheckResult("Failed to create exportable external-memory image");
 
         // 3. Query memory requirements.
         VkMemoryRequirements memRequirements;
-        VK.vkGetImageMemoryRequirements(device, image, &memRequirements);
+        deviceApi.vkGetImageMemoryRequirements(image, &memRequirements);
 
         // 4. Allocate exportable device-local memory. The allocation is made exportable through
         //    VkExportMemoryAllocateInfo, optionally chained with a dedicated allocation.
@@ -365,18 +364,18 @@ internal sealed class LinuxExternalMemoryBridge : IEngineOutputBridge
             pNext = &exportAllocateInfo,
             allocationSize = memRequirements.size,
             memoryTypeIndex = HxVkUtils.FindMemoryType(
-                physicalDevice,
+                _ctx,
                 memRequirements.memoryTypeBits,
                 VkMemoryPropertyFlags.DeviceLocal
             ),
         };
 
         VkDeviceMemory memory;
-        VK.vkAllocateMemory(device, &memoryAllocateInfo, null, &memory)
+        deviceApi.vkAllocateMemory(&memoryAllocateInfo, null, &memory)
             .CheckResult("Failed to allocate exportable external memory");
 
         // 5. Bind memory to image.
-        VK.vkBindImageMemory(device, image, memory, 0)
+        deviceApi.vkBindImageMemory(image, memory, 0)
             .CheckResult("Failed to bind exportable memory to image");
 
         // 6. Export the memory as a POSIX file descriptor for the compositor import.
@@ -387,7 +386,7 @@ internal sealed class LinuxExternalMemoryBridge : IEngineOutputBridge
         };
 
         int fd = -1;
-        VK.vkGetMemoryFdKHR(device, &getFdInfo, &fd)
+        deviceApi.vkGetMemoryFdKHR(&getFdInfo, &fd)
             .CheckResult("Failed to export device memory as a POSIX file descriptor");
 
         // 8. Wrap in a VulkanImage (isOwningVkImage = false — this bridge owns the VkImage/memory and
@@ -418,14 +417,14 @@ internal sealed class LinuxExternalMemoryBridge : IEngineOutputBridge
         //     compositor read; the read-finished semaphore is signaled by the compositor read and
         //     awaited by the next engine write.
         (VkSemaphore renderFinishedSemaphore, SafeFileHandle renderFinishedFd) =
-            CreateExportableSemaphore(device, "render-finished");
+            CreateExportableSemaphore(deviceApi, "render-finished");
 
         VkSemaphore readFinishedSemaphore;
         SafeFileHandle readFinishedFd;
         try
         {
             (readFinishedSemaphore, readFinishedFd) = CreateExportableSemaphore(
-                device,
+                deviceApi,
                 "read-finished"
             );
         }
@@ -435,7 +434,7 @@ internal sealed class LinuxExternalMemoryBridge : IEngineOutputBridge
             renderFinishedFd.Dispose();
             if (renderFinishedSemaphore.IsNotNull)
             {
-                VK.vkDestroySemaphore(device, renderFinishedSemaphore, null);
+                deviceApi.vkDestroySemaphore(renderFinishedSemaphore, null);
             }
             throw;
         }
@@ -489,7 +488,7 @@ internal sealed class LinuxExternalMemoryBridge : IEngineOutputBridge
 
         lock (_ctx.GraphicsQueueLock)
         {
-            VK.vkQueueSubmit2(_ctx.GraphicsQueue.GraphicsQueue, 1, &submitInfo, VkFence.Null)
+            _ctx.DeviceApi.vkQueueSubmit2(_ctx.GraphicsQueue.GraphicsQueue, 1, &submitInfo, VkFence.Null)
                 .CheckResult("Failed to pre-signal the read-finished semaphore");
         }
     }
@@ -499,14 +498,14 @@ internal sealed class LinuxExternalMemoryBridge : IEngineOutputBridge
     /// (<see cref="VkExportSemaphoreCreateInfo"/> with the opaque-fd handle type) and exports its
     /// backing POSIX file descriptor via <c>vkGetSemaphoreFdKHR</c>.
     /// </summary>
-    /// <param name="device">The Vulkan device the semaphore is created on.</param>
+    /// <param name="deviceApi">The functions of the Vulkan device the semaphore is created on.</param>
     /// <param name="role">A short role label used in error messages (for diagnostics only).</param>
     /// <returns>
     /// The created semaphore together with its exported file descriptor wrapped in a
     /// <see cref="SafeFileHandle"/> that owns and closes it.
     /// </returns>
     private static unsafe (VkSemaphore Semaphore, SafeFileHandle Fd) CreateExportableSemaphore(
-        VkDevice device,
+        VkDeviceApi deviceApi,
         string role
     )
     {
@@ -518,7 +517,7 @@ internal sealed class LinuxExternalMemoryBridge : IEngineOutputBridge
         VkSemaphoreCreateInfo semaphoreCreateInfo = new() { pNext = &exportSemaphoreInfo };
 
         VkSemaphore semaphore;
-        VK.vkCreateSemaphore(device, &semaphoreCreateInfo, null, &semaphore)
+        deviceApi.vkCreateSemaphore(&semaphoreCreateInfo, null, &semaphore)
             .CheckResult($"Failed to create exportable {role} semaphore");
 
         VkSemaphoreGetFdInfoKHR getFdInfo = new()
@@ -528,10 +527,10 @@ internal sealed class LinuxExternalMemoryBridge : IEngineOutputBridge
         };
 
         int fd = -1;
-        VkResult result = VK.vkGetSemaphoreFdKHR(device, &getFdInfo, &fd);
+        VkResult result = deviceApi.vkGetSemaphoreFdKHR(&getFdInfo, &fd);
         if (result != VkResult.Success)
         {
-            VK.vkDestroySemaphore(device, semaphore, null);
+            deviceApi.vkDestroySemaphore(semaphore, null);
             result.CheckResult($"Failed to export {role} semaphore as a POSIX file descriptor");
         }
 
@@ -559,7 +558,7 @@ internal sealed class LinuxExternalMemoryBridge : IEngineOutputBridge
             _ = surfaceSync.DisposeAsync().AsTask();
         }
 
-        var device = _ctx.VkDevice;
+        var deviceApi = _ctx.DeviceApi;
 
         // Destroy the texture handle in the pool first (disposes the VulkanImage wrapper, which only
         // destroys its own image views since isOwningVkImage = false).
@@ -571,13 +570,13 @@ internal sealed class LinuxExternalMemoryBridge : IEngineOutputBridge
 
         if (_image.IsNotNull)
         {
-            VK.vkDestroyImage(device, _image, null);
+            deviceApi.vkDestroyImage(_image, null);
             _image = VkImage.Null;
         }
 
         if (_memory.IsNotNull)
         {
-            VK.vkFreeMemory(device, _memory, null);
+            deviceApi.vkFreeMemory(_memory, null);
             _memory = VkDeviceMemory.Null;
         }
 
@@ -605,13 +604,13 @@ internal sealed class LinuxExternalMemoryBridge : IEngineOutputBridge
 
         if (_renderFinishedSemaphore.IsNotNull)
         {
-            VK.vkDestroySemaphore(device, _renderFinishedSemaphore, null);
+            deviceApi.vkDestroySemaphore(_renderFinishedSemaphore, null);
             _renderFinishedSemaphore = VkSemaphore.Null;
         }
 
         if (_readFinishedSemaphore.IsNotNull)
         {
-            VK.vkDestroySemaphore(device, _readFinishedSemaphore, null);
+            deviceApi.vkDestroySemaphore(_readFinishedSemaphore, null);
             _readFinishedSemaphore = VkSemaphore.Null;
         }
 
@@ -647,7 +646,7 @@ internal sealed class LinuxExternalMemoryBridge : IEngineOutputBridge
     /// <see cref="NotSupportedException"/> when the format cannot be exported with that handle type.
     /// </summary>
     private static unsafe VkExternalMemoryFeatureFlags QueryExternalMemoryFeatures(
-        VkPhysicalDevice physicalDevice,
+        VulkanContext ctx,
         VkFormat format,
         VkExternalMemoryHandleTypeFlags handleType
     )
@@ -673,8 +672,8 @@ internal sealed class LinuxExternalMemoryBridge : IEngineOutputBridge
         VkExternalImageFormatProperties externalFormatProperties = new();
         VkImageFormatProperties2 formatProperties = new() { pNext = &externalFormatProperties };
 
-        VkResult result = VK.vkGetPhysicalDeviceImageFormatProperties2(
-            physicalDevice,
+        VkResult result = ctx.InstanceApi.vkGetPhysicalDeviceImageFormatProperties2(
+            ctx.VkPhysicalDevice,
             &formatInfo,
             &formatProperties
         );

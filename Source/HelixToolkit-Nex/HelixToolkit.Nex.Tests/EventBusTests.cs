@@ -108,12 +108,12 @@ public sealed class EventBusTests
         Assert.IsNotNull(_eventBus);
         _eventBus.Dispose();
 
-        Assert.ThrowsException<ObjectDisposedException>(() =>
+        Assert.ThrowsExactly<ObjectDisposedException>(() =>
         {
             _eventBus.Publish(new TestEvent());
         });
 
-        Assert.ThrowsException<ObjectDisposedException>(() =>
+        Assert.ThrowsExactly<ObjectDisposedException>(() =>
         {
             _eventBus.Subscribe<TestEvent>(e => { });
         });
@@ -123,7 +123,7 @@ public sealed class EventBusTests
     public void Subscribe_NullHandler_ShouldThrowArgumentNullException()
     {
         Assert.IsNotNull(_eventBus);
-        Assert.ThrowsException<ArgumentNullException>(() =>
+        Assert.ThrowsExactly<ArgumentNullException>(() =>
         {
             _eventBus.Subscribe<TestEvent>(null!);
         });
@@ -133,7 +133,7 @@ public sealed class EventBusTests
     public void Publish_NullEvent_ShouldThrowArgumentNullException()
     {
         Assert.IsNotNull(_eventBus);
-        Assert.ThrowsException<ArgumentNullException>(() =>
+        Assert.ThrowsExactly<ArgumentNullException>(() =>
         {
             _eventBus.Publish<TestEvent>(null!);
         });

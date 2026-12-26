@@ -108,5 +108,5 @@ This change affects how tangents are stored and should be considered when interf
 
 ### Target Framework Update
 
-- The target framework for the `HelixToolkit.Nex.Geometries.Builders` package has been updated from `net8.0` to `net9.0`. This change may require updates to your development environment to ensure compatibility with the latest .NET features and improvements.
+- The target framework for the `HelixToolkit.Nex.Geometries.Builders` package has been updated from `net9.0` to `net10.0`. This change may require updates to your development environment to ensure compatibility with the latest .NET features and improvements.
 ```

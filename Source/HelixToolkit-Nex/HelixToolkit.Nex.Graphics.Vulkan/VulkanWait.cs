@@ -24,10 +24,10 @@ internal static class VulkanWait
     /// </summary>
     /// <exception cref="GpuWaitTimeoutException">The fences were not signaled in time.</exception>
     /// <exception cref="VkException">The wait failed, for example because the device was lost.</exception>
-    public static unsafe void ForFences(VkDevice device, uint count, VkFence* fences)
+    public static unsafe void ForFences(VkDeviceApi deviceApi, uint count, VkFence* fences)
     {
         ThrowIfFailed(
-            VK.vkWaitForFences(device, count, fences, VkBool32.True, TimeoutNanoseconds)
+            deviceApi.vkWaitForFences(count, fences, VkBool32.True, TimeoutNanoseconds)
         );
     }
 

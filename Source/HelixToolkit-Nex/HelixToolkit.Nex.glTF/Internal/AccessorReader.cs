@@ -198,15 +198,15 @@ internal sealed class AccessorReader
     /// <returns>The number of components per element.</returns>
     public static int GetTypeCount(Accessor.TypeEnum type)
     {
-        return type switch
+        return type.Value switch
         {
-            Accessor.TypeEnum.SCALAR => 1,
-            Accessor.TypeEnum.VEC2 => 2,
-            Accessor.TypeEnum.VEC3 => 3,
-            Accessor.TypeEnum.VEC4 => 4,
-            Accessor.TypeEnum.MAT2 => 4,
-            Accessor.TypeEnum.MAT3 => 9,
-            Accessor.TypeEnum.MAT4 => 16,
+            nameof(Accessor.TypeEnum.SCALAR) => 1,
+            nameof(Accessor.TypeEnum.VEC2) => 2,
+            nameof(Accessor.TypeEnum.VEC3) => 3,
+            nameof(Accessor.TypeEnum.VEC4) => 4,
+            nameof(Accessor.TypeEnum.MAT2) => 4,
+            nameof(Accessor.TypeEnum.MAT3) => 9,
+            nameof(Accessor.TypeEnum.MAT4) => 16,
             _ => throw new ArgumentOutOfRangeException(
                 nameof(type),
                 type,

@@ -15,12 +15,12 @@ public sealed class VulkanWaitTests
     {
         VulkanWait.ThrowIfFailed(VkResult.Success);
 
-        var timeout = Assert.ThrowsException<GpuWaitTimeoutException>(() =>
+        var timeout = Assert.ThrowsExactly<GpuWaitTimeoutException>(() =>
             VulkanWait.ThrowIfFailed(VkResult.Timeout)
         );
         Assert.IsTrue(VulkanFault.IsFatal(timeout));
 
-        var lost = Assert.ThrowsException<VkException>(() =>
+        var lost = Assert.ThrowsExactly<VkException>(() =>
             VulkanWait.ThrowIfFailed(VkResult.ErrorDeviceLost)
         );
         Assert.AreEqual(VkResult.ErrorDeviceLost, lost.Result);
@@ -34,10 +34,10 @@ public sealed class VulkanWaitTests
     public void GpuWaitTimeout_RejectsNonPositiveValues()
     {
         Assert.AreEqual(TimeSpan.FromSeconds(10), GraphicsSettings.GpuWaitTimeout);
-        Assert.ThrowsException<ArgumentOutOfRangeException>(() =>
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
             GraphicsSettings.GpuWaitTimeout = TimeSpan.Zero
         );
-        Assert.ThrowsException<ArgumentOutOfRangeException>(() =>
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
             GraphicsSettings.GpuWaitTimeout = TimeSpan.FromSeconds(-5)
         );
     }
@@ -47,10 +47,10 @@ public sealed class VulkanWaitTests
     public unsafe void ForFences_NeverSignaled_TimesOut()
     {
         using var context = VulkanBuilder.CreateHeadless(new VulkanContextConfig());
-        var device = ((VulkanContext)context).GetVkDevice();
+        var deviceApi = ((VulkanContext)context).DeviceApi;
         VkFenceCreateInfo info = new();
         VkFence fence;
-        VK.vkCreateFence(device, &info, null, &fence).CheckResult();
+        deviceApi.vkCreateFence(&info, null, &fence).CheckResult();
         var previous = GraphicsSettings.GpuWaitTimeout;
         try
         {
@@ -58,7 +58,7 @@ public sealed class VulkanWaitTests
             GpuWaitTimeoutException? thrown = null;
             try
             {
-                VulkanWait.ForFences(device, 1, &fence);
+                VulkanWait.ForFences(deviceApi, 1, &fence);
             }
             catch (GpuWaitTimeoutException ex)
             {
@@ -69,7 +69,7 @@ public sealed class VulkanWaitTests
         finally
         {
             GraphicsSettings.GpuWaitTimeout = previous;
-            VK.vkDestroyFence(device, fence, null);
+            deviceApi.vkDestroyFence(fence, null);
         }
     }
 }

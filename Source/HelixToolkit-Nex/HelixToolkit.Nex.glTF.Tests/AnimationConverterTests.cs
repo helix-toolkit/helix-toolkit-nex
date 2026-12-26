@@ -49,13 +49,13 @@ public class AnimationConverterTests
     private static GltfSampler Sampler(
         int input,
         int output,
-        GltfSampler.InterpolationEnum interpolation = GltfSampler.InterpolationEnum.LINEAR
+        GltfSampler.InterpolationEnum? interpolation = null
     ) =>
         new()
         {
             Input = input,
             Output = output,
-            Interpolation = interpolation,
+            Interpolation = interpolation ?? GltfSampler.InterpolationEnum.LINEAR,
         };
 
     [TestMethod]
@@ -193,6 +193,7 @@ public class AnimationConverterTests
                     Channel(0, null, GltfPath.translation),
                     Channel(0, 7, GltfPath.translation),
                     Channel(5, 0, GltfPath.translation),
+                    Channel(0, 0, new GltfPath("unknown")),
                 ],
             },
             new Animation
@@ -212,6 +213,7 @@ public class AnimationConverterTests
         Assert.IsTrue(diagnostics.All(d => d.Severity == DiagnosticSeverity.Warning));
         Assert.IsTrue(diagnostics.Any(d => d.Message.Contains("has no morph targets")));
         Assert.IsTrue(diagnostics.Any(d => d.Message.Contains("missing sampler 5")));
+        Assert.IsTrue(diagnostics.Any(d => d.Message.Contains("unknown path 'unknown'")));
         Assert.IsTrue(diagnostics.Any(d => d.Message.Contains("'MorphOnly' has no supported channels")));
     }
 

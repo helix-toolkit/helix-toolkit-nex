@@ -20,7 +20,7 @@ public class Image
         _vkContext?.Dispose();
     }
 
-    [DataTestMethod]
+    [TestMethod]
     [DataRow(1, 1, Format.RGBA_F32)]
     [DataRow(1024, 1, Format.RGBA_F32)]
     [DataRow(1, 1024, Format.RGBA_F32)]
@@ -80,7 +80,7 @@ public class Image
         image.Dispose();
     }
 
-    [DataTestMethod]
+    [TestMethod]
     [DataRow(1, 1, Format.Z_F32)]
     [DataRow(1024, 1, Format.Z_F32)]
     [DataRow(1, 1024, Format.Z_F32)]

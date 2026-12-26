@@ -103,9 +103,9 @@ internal sealed class VulkanBuffer : IDisposable
                 VkMemoryRequirements requirements = new();
                 unsafe
                 {
-                    VK.vkCreateBuffer(_ctx!.VkDevice, &ci, null, out _vkBuffer).CheckResult();
-                    VK.vkGetBufferMemoryRequirements(_ctx!.VkDevice, _vkBuffer, &requirements);
-                    VK.vkDestroyBuffer(_ctx!.VkDevice, _vkBuffer, null);
+                    _ctx!.DeviceApi.vkCreateBuffer(&ci, null, out _vkBuffer).CheckResult();
+                    _ctx!.DeviceApi.vkGetBufferMemoryRequirements(_vkBuffer, &requirements);
+                    _ctx!.DeviceApi.vkDestroyBuffer(_vkBuffer, null);
                 }
 
                 _vkBuffer = VkBuffer.Null;
@@ -146,13 +146,13 @@ internal sealed class VulkanBuffer : IDisposable
         {
             unsafe
             {
-                VK.vkCreateBuffer(_ctx!.VkDevice, &ci, null, out _vkBuffer);
+                _ctx!.DeviceApi.vkCreateBuffer(&ci, null, out _vkBuffer);
 
                 // back the buffer with some memory
                 {
                     VkBufferMemoryRequirementsInfo2 ri = new() { buffer = _vkBuffer };
                     VkMemoryRequirements2 requirements = new();
-                    VK.vkGetBufferMemoryRequirements2(_ctx!.VkDevice, &ri, &requirements);
+                    _ctx!.DeviceApi.vkGetBufferMemoryRequirements2(&ri, &requirements);
                     if (
                         (
                             requirements.memoryRequirements.memoryTypeBits
@@ -164,8 +164,7 @@ internal sealed class VulkanBuffer : IDisposable
                     }
 
                     var ret = HxVkUtils.AllocateMemory2(
-                        _ctx!.VkPhysicalDevice,
-                        _ctx!.VkDevice,
+                        _ctx!,
                         requirements,
                         VkMemFlags,
                         out _vkMemory
@@ -175,14 +174,14 @@ internal sealed class VulkanBuffer : IDisposable
                         _logger.LogError("Failed to allocate memory for buffer: {REASON}", ret);
                         return ResultCode.RuntimeError;
                     }
-                    VK.vkBindBufferMemory(_ctx!.VkDevice, _vkBuffer, _vkMemory, 0).CheckResult();
+                    _ctx!.DeviceApi.vkBindBufferMemory(_vkBuffer, _vkMemory, 0).CheckResult();
                 }
 
                 // handle memory-mapped buffers
                 if (VkMemFlags.HasAllFlags(VK.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
                 {
                     void* mappedPtr;
-                    VK.vkMapMemory(_ctx!.VkDevice, _vkMemory, 0, BufferSize, 0, &mappedPtr)
+                    _ctx!.DeviceApi.vkMapMemory(_vkMemory, 0, BufferSize, 0, &mappedPtr)
                         .CheckResult();
                     this._mappedPtr = (nint)mappedPtr;
                 }
@@ -193,7 +192,7 @@ internal sealed class VulkanBuffer : IDisposable
         if (GraphicsSettings.EnableDebug && !string.IsNullOrEmpty(debugName))
         {
             // set debug name
-            _ctx!.VkDevice.SetDebugObjectName(
+            _ctx!.SetDebugObjectName(
                 VK.VK_OBJECT_TYPE_BUFFER,
                 (nuint)_vkBuffer,
                 $"[Vk.Buf]: {debugName}"
@@ -206,7 +205,7 @@ internal sealed class VulkanBuffer : IDisposable
             VkBufferDeviceAddressInfo ai = new() { buffer = _vkBuffer };
             unsafe
             {
-                _vkDeviceAddress = VK.vkGetBufferDeviceAddress(_ctx!.VkDevice, &ai);
+                _vkDeviceAddress = _ctx!.DeviceApi.vkGetBufferDeviceAddress(&ai);
             }
 
             HxDebug.Assert(_vkDeviceAddress != 0);
@@ -296,7 +295,7 @@ internal sealed class VulkanBuffer : IDisposable
                     offset = offset,
                     size = size,
                 };
-                VK.vkFlushMappedMemoryRanges(_ctx!.GetVkDevice(), 1, &range);
+                _ctx!.DeviceApi.vkFlushMappedMemoryRanges(1, &range);
             }
         }
     }
@@ -324,7 +323,7 @@ internal sealed class VulkanBuffer : IDisposable
                     offset = offset,
                     size = size,
                 };
-                VK.vkInvalidateMappedMemoryRanges(_ctx!.GetVkDevice(), 1, &range);
+                _ctx!.DeviceApi.vkInvalidateMappedMemoryRanges(1, &range);
             }
         }
     }
@@ -426,7 +425,7 @@ internal sealed class VulkanBuffer : IDisposable
                 {
                     if (_mappedPtr.Valid())
                     {
-                        VK.vkUnmapMemory(_ctx!.VkDevice, _vkMemory);
+                        _ctx!.DeviceApi.vkUnmapMemory(_vkMemory);
                     }
                     var buf = _vkBuffer;
                     var mem = _vkMemory;
@@ -436,8 +435,8 @@ internal sealed class VulkanBuffer : IDisposable
                         {
                             unsafe
                             {
-                                VK.vkDestroyBuffer(_ctx!.VkDevice, buf, null);
-                                VK.vkFreeMemory(_ctx!.VkDevice, mem, null);
+                                _ctx!.DeviceApi.vkDestroyBuffer(buf, null);
+                                _ctx!.DeviceApi.vkFreeMemory(mem, null);
                             }
                         },
                         immediately

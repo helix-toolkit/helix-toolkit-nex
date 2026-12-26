@@ -295,6 +295,17 @@ internal sealed partial class VulkanContext
 
     public VkDevice VkDevice => _vkDevice;
 
+    /// <summary>
+    /// Instance-level functions, available once this context's instance exists.
+    /// </summary>
+    public VkInstanceApi InstanceApi { get; private set; } = null!;
+
+    /// <summary>
+    /// Device-level functions, available once this context's device exists. The function pointers are
+    /// only valid for that device, so never use them with objects of another context.
+    /// </summary>
+    public VkDeviceApi DeviceApi { get; private set; } = null!;
+
     public VkPhysicalDevice VkPhysicalDevice => _vkPhysicalDevice;
 
     public VmaAllocator VmaAllocator => _vma;
@@ -528,12 +539,11 @@ internal sealed partial class VulkanContext
             instanceCreateInfo.pNext = &debugUtilsCreateInfo;
         }
         VK.vkCreateInstance(instanceCreateInfo, null, out _vkInstance).CheckResult();
-        VK.vkLoadInstanceOnly(_vkInstance);
+        InstanceApi = VK.GetApi(_vkInstance);
 
         if (instanceLayers.Count > 0)
         {
-            VK.vkCreateDebugUtilsMessengerEXT(
-                    _vkInstance,
+            InstanceApi.vkCreateDebugUtilsMessengerEXT(
                     &debugUtilsCreateInfo,
                     null,
                     out _debugMessenger
@@ -677,7 +687,7 @@ internal sealed partial class VulkanContext
                     hwnd = (nint)window,
                 };
                 VkSurfaceKHR surface;
-                VK.vkCreateWin32SurfaceKHR(_vkInstance, &ci, null, &surface).CheckResult();
+                InstanceApi.vkCreateWin32SurfaceKHR(&ci, null, &surface).CheckResult();
                 _vkSurface = surface;
             }
             else if (OperatingSystem.IsLinux())
@@ -691,13 +701,13 @@ internal sealed partial class VulkanContext
                         display = display,
                         surface = window,
                     };
-                    VK.vkCreateWaylandSurfaceKHR(_vkInstance, &ci, null, &surface).CheckResult();
+                    InstanceApi.vkCreateWaylandSurfaceKHR(&ci, null, &surface).CheckResult();
                 }
                 else
                 {
                     VkXlibSurfaceCreateInfoKHR ci = new() { dpy = display, window = (ulong)window };
 
-                    VK.vkCreateXlibSurfaceKHR(_vkInstance, &ci, null, &surface).CheckResult();
+                    InstanceApi.vkCreateXlibSurfaceKHR(&ci, null, &surface).CheckResult();
                 }
                 _vkSurface = surface;
             }
@@ -721,7 +731,7 @@ internal sealed partial class VulkanContext
         unsafe
         {
             VkSurfaceKHR surface;
-            VK.vkCreateHeadlessSurfaceEXT(_vkInstance, &ci, null, &surface).CheckResult();
+            InstanceApi.vkCreateHeadlessSurfaceEXT(&ci, null, &surface).CheckResult();
             _vkSurface = surface;
         }
     }
@@ -740,7 +750,7 @@ internal sealed partial class VulkanContext
         return a[..8].SequenceEqual(b[..8]);
     }
 
-    private static bool IsDeviceSuitable(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface)
+    private bool IsDeviceSuitable(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface)
     {
         var (graphicsFamily, presentFamily, computeFamily) = FindQueueFamilies(
             physicalDevice,
@@ -760,7 +770,11 @@ internal sealed partial class VulkanContext
             return false;
         try
         {
-            var swapChainSupport = HxVkUtils.QuerySwapChainSupport(physicalDevice, surface);
+            var swapChainSupport = HxVkUtils.QuerySwapChainSupport(
+                InstanceApi,
+                physicalDevice,
+                surface
+            );
             return !swapChainSupport.Formats.IsEmpty && !swapChainSupport.PresentModes.IsEmpty;
         }
         catch (Exception)
@@ -769,13 +783,14 @@ internal sealed partial class VulkanContext
         }
     }
 
-    private static (uint graphicsFamily, uint presentFamily, uint computeFamily) FindQueueFamilies(
+    private (uint graphicsFamily, uint presentFamily, uint computeFamily) FindQueueFamilies(
         in VkPhysicalDevice device,
         in VkSurfaceKHR surface
     )
     {
-        ReadOnlySpan<VkQueueFamilyProperties> queueFamilies =
-            VK.vkGetPhysicalDeviceQueueFamilyProperties(device);
+        InstanceApi.vkGetPhysicalDeviceQueueFamilyProperties(device, out uint queueFamilyCount);
+        var queueFamilies = new VkQueueFamilyProperties[queueFamilyCount];
+        InstanceApi.vkGetPhysicalDeviceQueueFamilyProperties(device, queueFamilies);
 
         uint graphicsFamily = VK.VK_QUEUE_FAMILY_IGNORED;
         uint presentFamily = VK.VK_QUEUE_FAMILY_IGNORED;
@@ -794,7 +809,7 @@ internal sealed partial class VulkanContext
             if (surface != VkSurfaceKHR.Null)
             {
                 // Check if this queue family supports presentation to the surface
-                VK.vkGetPhysicalDeviceSurfaceSupportKHR(
+                InstanceApi.vkGetPhysicalDeviceSurfaceSupportKHR(
                         device,
                         i,
                         surface,
@@ -986,10 +1001,10 @@ internal sealed partial class VulkanContext
                 cinfo.unnormalizedCoordinates = VK_BOOL.False;
             }
 
-            VK.vkCreateSampler(_vkDevice, &cinfo, null, out var vkSampler).CheckResult();
+            DeviceApi.vkCreateSampler(&cinfo, null, out var vkSampler).CheckResult();
             if (GraphicsSettings.EnableDebug && !string.IsNullOrEmpty(debugName))
             {
-                _vkDevice.SetDebugObjectName(
+                this.SetDebugObjectName(
                     VK.VK_OBJECT_TYPE_SAMPLER,
                     (nuint)vkSampler.Handle,
                     $"[Vk.Sampler]: {debugName}"
@@ -1040,7 +1055,7 @@ internal sealed partial class VulkanContext
             {
                 unsafe
                 {
-                    VK.vkDestroyDescriptorSetLayout(_vkDevice, layout, null);
+                    DeviceApi.vkDestroyDescriptorSetLayout(layout, null);
                 }
             });
         }
@@ -1051,7 +1066,7 @@ internal sealed partial class VulkanContext
             {
                 unsafe
                 {
-                    VK.vkDestroyDescriptorPool(_vkDevice, pool, null);
+                    DeviceApi.vkDestroyDescriptorPool(pool, null);
                 }
             });
         }
@@ -1172,13 +1187,13 @@ internal sealed partial class VulkanContext
                     pBindings = bindings,
                 };
 
-                VK.vkCreateDescriptorSetLayout(_vkDevice, &dslci, null, out _vkDesSetLayout)
+                DeviceApi.vkCreateDescriptorSetLayout(&dslci, null, out _vkDesSetLayout)
                     .CheckResult();
 
                 if (GraphicsSettings.EnableDebug)
                 {
                     // Set debug name for the descriptor set layout
-                    _vkDevice.SetDebugObjectName(
+                    this.SetDebugObjectName(
                         VkObjectType.DescriptorSetLayout,
                         (nuint)VkDesSetLayout,
                         "[Vk.DescSetLayout]: VulkanContext::vkDSL_"
@@ -1227,7 +1242,7 @@ internal sealed partial class VulkanContext
                     poolSizeCount = numPoolSizes,
                     pPoolSizes = poolSizes,
                 };
-                VK.vkCreateDescriptorPool(_vkDevice, &ci, null, out _vkDesPool).CheckResult();
+                DeviceApi.vkCreateDescriptorPool(&ci, null, out _vkDesPool).CheckResult();
 
                 var vkDSL = VkDesSetLayout;
                 VkDescriptorSetAllocateInfo ai = new()
@@ -1237,7 +1252,7 @@ internal sealed partial class VulkanContext
                     pSetLayouts = &vkDSL,
                 };
                 var vkDSet = VkDescriptorSet.Null;
-                VK.vkAllocateDescriptorSets(_vkDevice, &ai, &vkDSet).CheckResult();
+                DeviceApi.vkAllocateDescriptorSets(&ai, &vkDSet).CheckResult();
                 _vkDesSet = vkDSet;
             }
 
@@ -1270,7 +1285,7 @@ internal sealed partial class VulkanContext
         VkFormatProperties2 props = new();
         unsafe
         {
-            VK.vkGetPhysicalDeviceFormatProperties2(_vkPhysicalDevice, vkFormat, &props);
+            InstanceApi.vkGetPhysicalDeviceFormatProperties2(_vkPhysicalDevice, vkFormat, &props);
         }
         bool cosited =
             (props.formatProperties.optimalTilingFeatures & VK.VK_FORMAT_FEATURE_COSITED_CHROMA_SAMPLES_BIT) != 0;
@@ -1305,7 +1320,7 @@ internal sealed partial class VulkanContext
         VkSamplerYcbcrConversionInfo info = new();
         unsafe
         {
-            VK.vkCreateSamplerYcbcrConversion(_vkDevice, &ci, null, &info.conversion)
+            DeviceApi.vkCreateSamplerYcbcrConversion(&ci, null, &info.conversion)
                 .CheckResult("Failed on vkCreateSamplerYcbcrConversion.");
             VkSamplerYcbcrConversionImageFormatProperties samplerYcbcrConversionImageFormatProps =
                 new();
@@ -1321,7 +1336,7 @@ internal sealed partial class VulkanContext
                 usage = VK.VK_IMAGE_USAGE_SAMPLED_BIT,
                 flags = isDisjoint ? VK.VK_IMAGE_CREATE_DISJOINT_BIT : VkImageCreateFlags.None,
             };
-            VK.vkGetPhysicalDeviceImageFormatProperties2(
+            InstanceApi.vkGetPhysicalDeviceImageFormatProperties2(
                     VkPhysicalDevice,
                     &imageFormatInfo,
                     &imageFormatProps
@@ -1429,7 +1444,7 @@ internal sealed partial class VulkanContext
         {
             lock (GraphicsQueueLock)
             {
-                VK.vkDeviceWaitIdle(_vkDevice).CheckResult();
+                DeviceApi.vkDeviceWaitIdle().CheckResult();
             }
         }
     }
@@ -1450,7 +1465,7 @@ internal sealed partial class VulkanContext
                 Disposer.DisposeAndRemove(ref _swapchain);
                 // A discarded frame leaves the semaphore of its acquired image configured
                 Immediate.ClearSemaphores();
-                VK.vkDestroySemaphore(_vkDevice, TimelineSemaphore, null);
+                DeviceApi.vkDestroySemaphore(TimelineSemaphore, null);
             }
 
             if (width == 0 || height == 0)
@@ -1460,7 +1475,7 @@ internal sealed partial class VulkanContext
 
             _swapchain = new(this, width, height);
 
-            TimelineSemaphore = _vkDevice.CreateSemaphoreTimeline(
+            TimelineSemaphore = this.CreateSemaphoreTimeline(
                 _swapchain.NumSwapchainImages - 1,
                 "Semaphore: timelineSemaphore"
             );
@@ -1483,7 +1498,7 @@ internal sealed partial class VulkanContext
         foreach (var depthFormat in depthFormats)
         {
             VkFormatProperties formatProps;
-            VK.vkGetPhysicalDeviceFormatProperties(_vkPhysicalDevice, depthFormat, &formatProps);
+            InstanceApi.vkGetPhysicalDeviceFormatProperties(_vkPhysicalDevice, depthFormat, &formatProps);
 
             if (formatProps.optimalTilingFeatures != VkFormatFeatureFlags.None)
             {
@@ -1498,7 +1513,7 @@ internal sealed partial class VulkanContext
 
         {
             VkSurfaceCapabilitiesKHR capabilities = new();
-            VK.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
+            InstanceApi.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
                     _vkPhysicalDevice,
                     _vkSurface,
                     &capabilities
@@ -1508,7 +1523,7 @@ internal sealed partial class VulkanContext
         }
 
         uint32_t formatCount;
-        VK.vkGetPhysicalDeviceSurfaceFormatsKHR(_vkPhysicalDevice, _vkSurface, &formatCount, null);
+        InstanceApi.vkGetPhysicalDeviceSurfaceFormatsKHR(_vkPhysicalDevice, _vkSurface, &formatCount, null);
 
         if (formatCount > 0)
         {
@@ -1516,7 +1531,7 @@ internal sealed partial class VulkanContext
             using var pSurfaceFormats = _deviceSurfaceFormats.GetInternalArray().Pin();
 
             // Get the surface formats supported by the physical device
-            VK.vkGetPhysicalDeviceSurfaceFormatsKHR(
+            InstanceApi.vkGetPhysicalDeviceSurfaceFormatsKHR(
                     _vkPhysicalDevice,
                     _vkSurface,
                     &formatCount,
@@ -1526,7 +1541,7 @@ internal sealed partial class VulkanContext
         }
 
         uint32_t presentModeCount;
-        VK.vkGetPhysicalDeviceSurfacePresentModesKHR(
+        InstanceApi.vkGetPhysicalDeviceSurfacePresentModesKHR(
             _vkPhysicalDevice,
             _vkSurface,
             &presentModeCount,
@@ -1538,7 +1553,7 @@ internal sealed partial class VulkanContext
             _devicePresentModes.Resize((int)presentModeCount);
             using var pPresentModes = _devicePresentModes.GetInternalArray().Pin();
             // Get the present modes supported by the physical device
-            VK.vkGetPhysicalDeviceSurfacePresentModesKHR(
+            InstanceApi.vkGetPhysicalDeviceSurfacePresentModesKHR(
                     _vkPhysicalDevice,
                     _vkSurface,
                     &presentModeCount,
@@ -1613,7 +1628,7 @@ internal sealed partial class VulkanContext
             {
                 dsets[i] = VkDesSet;
             }
-            VK.vkCmdBindDescriptorSets(cmdBuf, bindPoint, layout, 0, 1, &dsets[0], 0, null);
+            DeviceApi.vkCmdBindDescriptorSets(cmdBuf, bindPoint, layout, 0, 1, &dsets[0], 0, null);
         }
     }
 
@@ -1825,7 +1840,7 @@ internal sealed partial class VulkanContext
             if (numWrites > 0)
             {
                 Immediate!.Wait(Immediate.GetLastSubmitHandle());
-                VK.vkUpdateDescriptorSets(_vkDevice, numWrites, write, 0, null);
+                DeviceApi.vkUpdateDescriptorSets(numWrites, write, 0, null);
             }
         }
         AwaitingCreation = false;
@@ -1846,11 +1861,11 @@ internal sealed partial class VulkanContext
             {
                 if (rps.Pipeline.IsNotNull)
                 {
-                    VK.vkDestroyPipeline(VkDevice, rps.Pipeline, null);
+                    DeviceApi.vkDestroyPipeline(rps.Pipeline, null);
                 }
                 if (rps.PipelineLayout.IsNotNull)
                 {
-                    VK.vkDestroyPipelineLayout(VkDevice, rps.PipelineLayout, null);
+                    DeviceApi.vkDestroyPipelineLayout(rps.PipelineLayout, null);
                 }
             }
             rps.Pipeline = VkPipeline.Null;
@@ -2022,10 +2037,10 @@ internal sealed partial class VulkanContext
                     pushConstantRangeCount = pushConstantsSize > 0 ? 1u : 0u,
                     pPushConstantRanges = pushConstantsSize > 0 ? &range : null,
                 };
-                VK.vkCreatePipelineLayout(_vkDevice, &ci, null, &layout).CheckResult();
+                DeviceApi.vkCreatePipelineLayout(&ci, null, &layout).CheckResult();
                 if (GraphicsSettings.EnableDebug && !string.IsNullOrEmpty(desc.DebugName))
                 {
-                    _vkDevice.SetDebugObjectName(
+                    this.SetDebugObjectName(
                         VK.VK_OBJECT_TYPE_PIPELINE_LAYOUT,
                         (nuint)layout.Handle,
                         $"[Vk.PipelineLayout]: {desc.DebugName}"
@@ -2158,7 +2173,7 @@ internal sealed partial class VulkanContext
                 .StencilAttachmentFormat(desc.StencilFormat.ToVk())
                 .PatchControlPoints(desc.PatchControlPoints)
                 .AlphaToCoverage(desc.AlphaToCoverageEnabled)
-                .Build(_vkDevice, PipelineCache, layout, out pipeline, desc.DebugName);
+                .Build(this, PipelineCache, layout, out pipeline, desc.DebugName);
 
             rps.Pipeline = pipeline;
             rps.PipelineLayout = layout;
@@ -2186,7 +2201,7 @@ internal sealed partial class VulkanContext
                 {
                     unsafe
                     {
-                        VK.vkDestroyPipeline(VkDevice, pipeline, null);
+                        DeviceApi.vkDestroyPipeline(pipeline, null);
                     }
                 },
                 SubmitHandle.Null
@@ -2197,7 +2212,7 @@ internal sealed partial class VulkanContext
                 {
                     unsafe
                     {
-                        VK.vkDestroyPipelineLayout(VkDevice, layout, null);
+                        DeviceApi.vkDestroyPipelineLayout(layout, null);
                     }
                 },
                 SubmitHandle.Null
@@ -2246,11 +2261,11 @@ internal sealed partial class VulkanContext
                         pushConstantRangeCount = 1,
                         pPushConstantRanges = &range,
                     };
-                    VK.vkCreatePipelineLayout(_vkDevice, &ci, null, out cps.PipelineLayout)
+                    DeviceApi.vkCreatePipelineLayout(&ci, null, out cps.PipelineLayout)
                         .CheckResult();
                     if (GraphicsSettings.EnableDebug && !string.IsNullOrEmpty(cps.Desc.DebugName))
                     {
-                        _vkDevice.SetDebugObjectName(
+                        this.SetDebugObjectName(
                             VK.VK_OBJECT_TYPE_PIPELINE_LAYOUT,
                             (nuint)cps.PipelineLayout,
                             $"[Vk.PipelineLayout]: {cps.Desc.DebugName}"
@@ -2273,12 +2288,12 @@ internal sealed partial class VulkanContext
                         basePipelineIndex = -1,
                     };
                     VkPipeline pipeline = VkPipeline.Null;
-                    VK.vkCreateComputePipelines(_vkDevice, PipelineCache, 1, &ci, null, &pipeline)
+                    DeviceApi.vkCreateComputePipelines(PipelineCache, 1, &ci, null, &pipeline)
                         .CheckResult();
                     cps.Pipeline = pipeline;
                     if (GraphicsSettings.EnableDebug && !string.IsNullOrEmpty(cps.Desc.DebugName))
                     {
-                        _vkDevice.SetDebugObjectName(
+                        this.SetDebugObjectName(
                             VK.VK_OBJECT_TYPE_PIPELINE,
                             (nuint)cps.Pipeline,
                             $"[Vk.Pipeline]: {cps.Desc.DebugName}"
@@ -2303,7 +2318,8 @@ internal sealed partial class VulkanContext
             _dummyTexture?.Dispose();
             _defaultSampler?.Dispose();
 
-            VK.vkDestroySemaphore(_vkDevice, TimelineSemaphore, null);
+            // The function tables are missing if the initialization failed early
+            DeviceApi?.vkDestroySemaphore(TimelineSemaphore, null);
 
             Disposer.DisposeAndRemove(ref _swapchain);
             WaitDeferredTasks();
@@ -2345,23 +2361,26 @@ internal sealed partial class VulkanContext
             Disposer.DisposeAndRemove(ref _uploadImmediate);
             Disposer.DisposeAndRemove(ref _immediate);
 
-            VK.vkDestroyDescriptorSetLayout(_vkDevice, VkDesSetLayout, null);
-            VK.vkDestroyDescriptorSetLayout(_vkDevice, _dslInputAttachments, null);
-            VK.vkDestroyDescriptorPool(_vkDevice, VkDesPool, null);
-            VK.vkDestroySurfaceKHR(_vkInstance, _vkSurface, null);
-            VK.vkDestroyPipelineCache(_vkDevice, PipelineCache, null);
+            DeviceApi?.vkDestroyDescriptorSetLayout(VkDesSetLayout, null);
+            DeviceApi?.vkDestroyDescriptorSetLayout(_dslInputAttachments, null);
+            DeviceApi?.vkDestroyDescriptorPool(VkDesPool, null);
+            if (_vkSurface != VkSurfaceKHR.Null)
+            {
+                InstanceApi.vkDestroySurfaceKHR(_vkSurface, null);
+            }
+            DeviceApi?.vkDestroyPipelineCache(PipelineCache, null);
             if (UseVmaAllocator)
             {
                 Vma.vmaDestroyAllocator(VmaAllocator);
             }
 
-            VK.vkDestroyDevice(_vkDevice, null);
+            DeviceApi?.vkDestroyDevice(null);
             if (_debugMessenger != VkDebugUtilsMessengerEXT.Null)
             {
-                VK.vkDestroyDebugUtilsMessengerEXT(_vkInstance, _debugMessenger, null);
+                InstanceApi.vkDestroyDebugUtilsMessengerEXT(_debugMessenger, null);
                 _debugMessenger = VkDebugUtilsMessengerEXT.Null;
             }
-            VK.vkDestroyInstance(_vkInstance, null);
+            InstanceApi?.vkDestroyInstance(null);
             _vkInstance = VkInstance.Null;
             // The messenger used them until here
             Disposer.DisposeAndRemove(ref _validationSettings);

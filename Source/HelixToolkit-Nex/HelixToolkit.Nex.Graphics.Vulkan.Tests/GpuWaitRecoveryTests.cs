@@ -31,7 +31,7 @@ public sealed class GpuWaitRecoveryTests
         public BlockedSubmit(VulkanContext context, VulkanImmediateCommands commands)
         {
             _context = context;
-            _semaphore = context.VkDevice.CreateSemaphoreTimeline(0, "Semaphore: blocked submit");
+            _semaphore = context.CreateSemaphoreTimeline(0, "Semaphore: blocked submit");
             var commandBuffer = commands.Acquire();
             commands.WaitSemaphore(_semaphore, 1);
             Handle = commands.Submit(commandBuffer);
@@ -47,14 +47,14 @@ public sealed class GpuWaitRecoveryTests
             _completed = true;
             GraphicsSettings.GpuWaitTimeout = _timeout;
             VkSemaphoreSignalInfo info = new() { semaphore = _semaphore, value = 1 };
-            VK.vkSignalSemaphore(_context.VkDevice, &info).CheckResult();
+            _context.DeviceApi.vkSignalSemaphore(&info).CheckResult();
         }
 
         public unsafe void Dispose()
         {
             Complete();
             _context.WaitDeviceIdle();
-            VK.vkDestroySemaphore(_context.VkDevice, _semaphore, null);
+            _context.DeviceApi.vkDestroySemaphore(_semaphore, null);
         }
     }
 
@@ -66,9 +66,9 @@ public sealed class GpuWaitRecoveryTests
         var released = 0;
         context.DeferredTask(() => ++released, blocked.Handle);
 
-        Assert.ThrowsException<GpuWaitTimeoutException>(() => context.Wait(blocked.Handle));
-        Assert.ThrowsException<GpuWaitTimeoutException>(() => context.WaitAll());
-        Assert.ThrowsException<GpuWaitTimeoutException>(context.WaitDeferredTasks);
+        Assert.ThrowsExactly<GpuWaitTimeoutException>(() => context.Wait(blocked.Handle));
+        Assert.ThrowsExactly<GpuWaitTimeoutException>(() => context.WaitAll());
+        Assert.ThrowsExactly<GpuWaitTimeoutException>(context.WaitDeferredTasks);
         Assert.IsFalse(context.IsReady(blocked.Handle));
         Assert.AreEqual(0, released);
 
@@ -90,7 +90,7 @@ public sealed class GpuWaitRecoveryTests
         using var blocked = new BlockedSubmit(context, context.UploadImmediate!);
 
         // vkDeviceWaitIdle would block forever
-        Assert.ThrowsException<GpuWaitTimeoutException>(() => context.Wait(SubmitHandle.Null));
+        Assert.ThrowsExactly<GpuWaitTimeoutException>(() => context.Wait(SubmitHandle.Null));
 
         blocked.Complete();
         context.Wait(SubmitHandle.Null);
@@ -138,7 +138,7 @@ public sealed class GpuWaitRecoveryTests
         Assert.IsFalse(buffer.TryBeginTransfer());
         // The validation layer rejects a destroyed buffer
         var commandBuffer = (CommandBuffer)context.AcquireCommandBuffer();
-        VK.vkCmdFillBuffer(commandBuffer.CmdBuffer, buffer.VkBuffer, 0, 256, 1);
+        context.DeviceApi.vkCmdFillBuffer(commandBuffer.CmdBuffer, buffer.VkBuffer, 0, 256, 1);
         context.Submit(commandBuffer, TextureHandle.Null, default);
         buffer.EndTransfer();
         context.WaitDeferredTasks();

@@ -180,7 +180,7 @@ Assert.True(mockCommandBuffer.IsDiscarded);
 - **In-flight submits**: `CompleteSubmitsImmediately`, `CompleteSubmit`, `CompleteAllSubmits` and `PendingSubmitCount` let tests keep submits in flight; `IsReady`, `Wait` and `WaitAll` honor them. Implements `IContext.SubmitTimeline`. Submit handles now carry an increasing `SubmitId`.
 
 - **GetMaxImageDimension2D**: Implements the new `IContext.GetMaxImageDimension2D()`, returning the settable `MaxImageDimension2D` property (default 16384).
-- **Project Configuration**: Updated target framework to `net9.0` to support the latest .NET features.
+- **Project Configuration**: Updated target framework to `net10.0` to support the latest .NET features.
 - **New Methods and Properties**: Added `DrawCallCount`, `DispatchCallCount`, `SetCheckpointMarker`, `BindRenderPipeline` with color writes, `ClearDepthStencilImage`, `SetColorWriteEnabled`, `CopyTextureToBuffer`, `SetCullMode`, `TransitionToShaderReadOnly`, and updated `CreateSecondaryCommandBuffer` method signature to enhance testing capabilities.
 - **SupportsSubpass**: Added `SupportsSubpass` property to `MockContext` to indicate subpass support.
 - **GetBufferDesc**: Added method to `MockContext` to retrieve the `BufferDesc` used to create a buffer.

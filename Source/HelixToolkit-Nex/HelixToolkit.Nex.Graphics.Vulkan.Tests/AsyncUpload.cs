@@ -117,7 +117,7 @@ public class AsyncUpload
     // Buffer async upload — data round-trip
     // -------------------------------------------------------------------------
 
-    [DataTestMethod]
+    [TestMethod]
     [DataRow(1)]
     [DataRow(64)]
     [DataRow(1024)]

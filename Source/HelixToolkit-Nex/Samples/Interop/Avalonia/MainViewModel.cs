@@ -22,7 +22,7 @@ namespace AvaloniaInterop;
 /// <see cref="IViewportClient"/> that owns a <see cref="Camera"/> and delegates per-frame camera
 /// manipulation to an optional callback. Modeled on the <c>InteropShared</c> sample's
 /// <c>DelegateViewportClient</c>, but kept local to this project so the sample stays cross-platform
-/// (the shared <c>InteropShared</c> project is <c>net9.0-windows</c> and cannot be referenced from
+/// (the shared <c>InteropShared</c> project is <c>net10.0-windows</c> and cannot be referenced from
 /// the Linux build of this app).
 /// </summary>
 internal sealed class DelegateViewportClient : IViewportClient
