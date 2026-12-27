@@ -237,6 +237,30 @@ public class ImageLoadTests
     }
 
     [TestMethod]
+    [DataRow(4, DisplayName = "Copied array")]
+    [DataRow(160, DisplayName = "Pinned array")]
+    public unsafe void Load_DataPointer_IsTheFirstPixel(int size)
+    {
+        var data = BuildMinimalDds2D(size, size);
+        data[^(size * size * 4)] = 7;
+        using var image = Image.Load(data);
+        Assert.IsNotNull(image);
+        Assert.AreEqual(image.GetPixelBuffer(0, 0).DataPointer, image.DataPointer);
+        Assert.AreEqual(7, *(byte*)image.DataPointer);
+    }
+
+    [TestMethod]
+    [DataRow(4, DisplayName = "Copied array")]
+    [DataRow(160, DisplayName = "Pinned array")]
+    public void Dispose_ClearsDataPointer(int size)
+    {
+        var image = Image.Load(BuildMinimalDds2D(size, size));
+        Assert.IsNotNull(image);
+        image.Dispose();
+        Assert.AreEqual(IntPtr.Zero, image.DataPointer);
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void Load_LargeArray_ImageUsesIt_StaysPinnedUntilDisposed(bool customLoader)

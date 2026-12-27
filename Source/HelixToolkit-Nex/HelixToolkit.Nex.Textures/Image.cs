@@ -94,7 +94,12 @@ public sealed class Image : IDisposable
 
     public ImageDescription Description { get; private set; }
     public int TotalSizeInBytes => _totalSizeInBytes;
-    public IntPtr DataPointer => _buffer;
+
+    /// <summary>
+    /// The first pixel of the image, or <see cref="IntPtr.Zero"/> after the image was disposed. The
+    /// data of all array slices follows, each with all of its mip levels.
+    /// </summary>
+    public IntPtr DataPointer => _buffer == IntPtr.Zero ? IntPtr.Zero : PixelBuffers[0].DataPointer;
 
     /// <summary>
     /// The largest decoded size, in bytes, the TIFF, TGA and SkiaSharp decoders accept. Larger images
@@ -146,10 +151,8 @@ public sealed class Image : IDisposable
             _handle.Value.Free();
 
         if (_bufferIsDisposable && _buffer != IntPtr.Zero)
-        {
             Marshal.FreeHGlobal(_buffer);
-            _buffer = IntPtr.Zero;
-        }
+        _buffer = IntPtr.Zero;
 
         GC.SuppressFinalize(this);
     }
