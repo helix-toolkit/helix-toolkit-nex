@@ -6,7 +6,9 @@ using HelixToolkit.Nex.Engine.Components;
 using HelixToolkit.Nex.Engine.Scene;
 using HelixToolkit.Nex.Lights;
 using HelixToolkit.Nex.Rendering.Components;
+using HelixToolkit.Nex.Repository;
 using HelixToolkit.Nex.Scene;
+using HelixToolkit.Nex.Textures;
 
 namespace HelixToolkit.Nex.Engine.Tests;
 
@@ -29,6 +31,40 @@ public class SceneCommandBufferDirectConstructionEquivalenceTest
     // The number of distinct custom-node "kinds" the generator can produce. Each kind exercises a
     // real Engine subtype through its convenience record method and the matching direct constructor.
     private const int KindCount = 12;
+
+    private static MockContext? _context;
+    private static TextureRepository? _textureRepository;
+    private static SamplerRepository? _samplerRepository;
+    internal static TextureRef[] Textures { get; private set; } = [];
+    internal static SamplerRef[] Samplers { get; private set; } = [];
+
+    [ClassInitialize]
+    public static void ClassInitialize(TestContext _)
+    {
+        _context = new MockContext();
+        Assert.AreEqual(ResultCode.Ok, _context.Initialize());
+        _textureRepository = new TextureRepository(_context);
+        _samplerRepository = new SamplerRepository(_context);
+        using var image = Image.New2D(4, 4, 1, Format.RGBA_UN8);
+        Textures =
+        [
+            TextureRef.Null,
+            .. Enumerable.Range(0, 4).Select(i => _textureRepository.GetOrCreateFromImage($"Texture{i}", image, false)),
+        ];
+        Samplers =
+        [
+            SamplerRef.Null,
+            .. Enumerable.Range(0, 4).Select(i => _samplerRepository.GetOrCreate($"Sampler{i}", SamplerStateDesc.LinearClamp)),
+        ];
+    }
+
+    [ClassCleanup]
+    public static void ClassCleanup()
+    {
+        _textureRepository?.Dispose();
+        _samplerRepository?.Dispose();
+        _context?.Dispose();
+    }
 
     [TestMethod]
     public void Property8_RecordThenFlush_EqualsDirectConstruction()
@@ -216,8 +252,8 @@ internal sealed class NodeCaseSpec
         new(geometry: null, materialTypeName: RandomMaterialName(rng), cullable: rng.Next(0, 2) == 0, hitable: rng.Next(0, 2) == 0)
         {
             LineThickness = RandomFloat(rng),
-            TextureIndex = (uint)rng.Next(0, 16),
-            SamplerIndex = (uint)rng.Next(0, 16),
+            Texture = SceneCommandBufferDirectConstructionEquivalenceTest.Textures[rng.Next(0, SceneCommandBufferDirectConstructionEquivalenceTest.Textures.Length)],
+            Sampler = SceneCommandBufferDirectConstructionEquivalenceTest.Samplers[rng.Next(0, SceneCommandBufferDirectConstructionEquivalenceTest.Samplers.Length)],
         };
 
     private static PointDrawInfo MakePointInfo(Random rng) =>
@@ -225,8 +261,8 @@ internal sealed class NodeCaseSpec
         {
             PointSize = RandomFloat(rng),
             RenderSpace = rng.Next(0, 2) == 0 ? RenderSpace.Screen : RenderSpace.World,
-            TextureIndex = (uint)rng.Next(0, 16),
-            SamplerIndex = (uint)rng.Next(0, 16),
+            Texture = SceneCommandBufferDirectConstructionEquivalenceTest.Textures[rng.Next(0, SceneCommandBufferDirectConstructionEquivalenceTest.Textures.Length)],
+            Sampler = SceneCommandBufferDirectConstructionEquivalenceTest.Samplers[rng.Next(0, SceneCommandBufferDirectConstructionEquivalenceTest.Samplers.Length)],
         };
 
     private static BillboardDrawInfo MakeBillboardInfo(Random rng) =>

@@ -125,26 +125,26 @@ public class LineNode : Node
     }
 
     /// <summary>
-    /// Gets or sets the index of the bindless texture used when rendering the line.
+    /// Gets or sets the bindless texture used when rendering the line.
     /// </summary>
-    public uint TextureIndex
+    public TextureRef Texture
     {
-        get => Entity.Get<LineDrawInfo>().TextureIndex;
+        get => Entity.Get<LineDrawInfo>().Texture;
         set
         {
-            Entity.Update<LineDrawInfo>((ref LineDrawInfo comp) => comp.TextureIndex = value);
+            Entity.Update<LineDrawInfo>((ref LineDrawInfo comp) => comp.Texture = value);
         }
     }
 
     /// <summary>
-    /// Gets or sets the index of the bindless sampler used when rendering the line.
+    /// Gets or sets the bindless sampler used when rendering the line.
     /// </summary>
-    public uint SamplerIndex
+    public SamplerRef Sampler
     {
-        get => Entity.Get<LineDrawInfo>().SamplerIndex;
+        get => Entity.Get<LineDrawInfo>().Sampler;
         set
         {
-            Entity.Update<LineDrawInfo>((ref LineDrawInfo comp) => comp.SamplerIndex = value);
+            Entity.Update<LineDrawInfo>((ref LineDrawInfo comp) => comp.Sampler = value);
         }
     }
 

@@ -117,26 +117,26 @@ public class PointCloudNode : Node
     }
 
     /// <summary>
-    /// Gets or sets the texture index used for rendering.
+    /// Gets or sets the bindless texture used for rendering.
     /// </summary>
-    public uint TextureIndex
+    public TextureRef Texture
     {
-        get => Entity.Get<PointDrawInfo>().TextureIndex;
+        get => Entity.Get<PointDrawInfo>().Texture;
         set
         {
-            Entity.Update<PointDrawInfo>((ref PointDrawInfo comp) => comp.TextureIndex = value);
+            Entity.Update<PointDrawInfo>((ref PointDrawInfo comp) => comp.Texture = value);
         }
     }
 
     /// <summary>
-    /// Gets or sets the sampler index used for rendering.
+    /// Gets or sets the bindless sampler used for rendering.
     /// </summary>
-    public uint SamplerIndex
+    public SamplerRef Sampler
     {
-        get => Entity.Get<PointDrawInfo>().SamplerIndex;
+        get => Entity.Get<PointDrawInfo>().Sampler;
         set
         {
-            Entity.Update<PointDrawInfo>((ref PointDrawInfo comp) => comp.SamplerIndex = value);
+            Entity.Update<PointDrawInfo>((ref PointDrawInfo comp) => comp.Sampler = value);
         }
     }
 

@@ -42,8 +42,8 @@ internal sealed class LineDrawStream : DrawStreamBase<LineDraw, LineDrawInfo>
             // screen-space pixel width and clamps it to [1,64] (Req 2.3).
             LineWidth = lineComp.LineThickness,
             DrawType = (uint)lineComp.Variants,
-            TextureId = lineComp.TextureIndex,
-            SamplerId = lineComp.SamplerIndex,
+            TextureId = lineComp.Texture,
+            SamplerId = lineComp.Sampler,
             RenderSpace = (uint)lineComp.RenderSpace,
             LineCap = (uint)lineComp.Cap,
             LineJoin = (uint)lineComp.Join,
