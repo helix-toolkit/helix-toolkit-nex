@@ -16,14 +16,17 @@ internal sealed class AccessorReader
 {
     private readonly Gltf _model;
     private readonly byte[][] _bufferData;
+    private readonly int _maxBufferlessCount;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="AccessorReader"/> class.
     /// </summary>
     /// <param name="model">The deserialized glTF model.</param>
     /// <param name="bufferData">The raw binary buffer data arrays.</param>
-    public AccessorReader(Gltf model, byte[][] bufferData)
+    /// <param name="maxBufferlessCount">See <see cref="ImporterConfig.MaxBufferlessAccessorCount"/>.</param>
+    public AccessorReader(Gltf model, byte[][] bufferData, int maxBufferlessCount = 1 << 20)
     {
+        _maxBufferlessCount = maxBufferlessCount;
         _model = model ?? throw new ArgumentNullException(nameof(model));
         _bufferData = bufferData ?? throw new ArgumentNullException(nameof(bufferData));
     }
@@ -35,6 +38,7 @@ internal sealed class AccessorReader
     /// <returns>A read-only span of bytes containing the accessor's data.</returns>
     public ReadOnlySpan<byte> GetAccessorData(int accessorIndex)
     {
+        ThrowIfInvalid(accessorIndex);
         var accessor = _model.Accessors[accessorIndex];
         if (accessor.BufferView == null)
         {
@@ -97,7 +101,9 @@ internal sealed class AccessorReader
     }
 
     /// <summary>
-    /// Validates that the accessor's data range fits within the buffer bounds.
+    /// Validates that the accessor's data range fits within the buffer bounds, or that its count is
+    /// within the configured limit when it has no buffer view. Must be checked before allocating
+    /// memory for the accessor's elements.
     /// </summary>
     /// <param name="accessorIndex">The index of the accessor in the glTF model.</param>
     /// <param name="error">When validation fails, contains a description of the error; otherwise null.</param>
@@ -118,9 +124,22 @@ internal sealed class AccessorReader
 
         var accessor = _model.Accessors[accessorIndex];
 
+        if (accessor.Count < 0 || accessor.ByteOffset < 0)
+        {
+            error = $"Accessor {accessorIndex} has a negative count or byte offset.";
+            return false;
+        }
+
         if (accessor.BufferView == null)
         {
-            // Accessor without buffer view is valid (all zeros)
+            // Accessor without buffer view is valid (all zeros), but no data bounds its count
+            if (accessor.Count > _maxBufferlessCount)
+            {
+                error =
+                    $"Accessor {accessorIndex} has no buffer view and declares {accessor.Count} elements, more than "
+                    + $"{nameof(ImporterConfig)}.{nameof(ImporterConfig.MaxBufferlessAccessorCount)} ({_maxBufferlessCount}).";
+                return false;
+            }
             return true;
         }
 
@@ -146,11 +165,18 @@ internal sealed class AccessorReader
         }
 
         var buffer = _bufferData[bufferView.Buffer];
-        int byteOffset = accessor.ByteOffset + bufferView.ByteOffset;
+        long byteOffset = (long)accessor.ByteOffset + bufferView.ByteOffset;
         int componentSize = GetComponentSize(accessor.ComponentType);
         int typeCount = GetTypeCount(accessor.Type);
         int elementSize = componentSize * typeCount;
         int stride = bufferView.ByteStride ?? elementSize;
+
+        // A zero stride would let any count pass the check below
+        if (bufferView.ByteOffset < 0 || stride <= 0)
+        {
+            error = $"Buffer view {bufferViewIndex} has an invalid byte offset or stride.";
+            return false;
+        }
 
         // Check: accessor offset + (count - 1) * stride + elementSize ≤ buffer length
         long requiredBytes =
@@ -166,6 +192,19 @@ internal sealed class AccessorReader
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Validates an accessor for the readers that cannot report an error. The callers check
+    /// <see cref="ValidateAccessor"/> first, so this is only a safety net.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The accessor is invalid.</exception>
+    private void ThrowIfInvalid(int accessorIndex)
+    {
+        if (!ValidateAccessor(accessorIndex, out var error))
+        {
+            throw new InvalidDataException(error);
+        }
     }
 
     /// <summary>
@@ -276,6 +315,7 @@ internal sealed class AccessorReader
     /// <param name="output">The output list to populate with vertex positions.</param>
     public void ReadPositions(int accessorIndex, FastList<Vertex> output)
     {
+        ThrowIfInvalid(accessorIndex);
         var accessor = _model.Accessors[accessorIndex];
         var buffer = GetBuffer(accessorIndex);
         if (buffer == null)
@@ -309,6 +349,7 @@ internal sealed class AccessorReader
     /// <param name="merge">If true, updates existing entries' Normal field; if false, adds new entries.</param>
     public void ReadNormals(int accessorIndex, FastList<VertexProperties> output, bool merge)
     {
+        ThrowIfInvalid(accessorIndex);
         var accessor = _model.Accessors[accessorIndex];
         var buffer = GetBuffer(accessorIndex);
         if (buffer == null)
@@ -361,6 +402,7 @@ internal sealed class AccessorReader
         bool secondSet = false
     )
     {
+        ThrowIfInvalid(accessorIndex);
         var accessor = _model.Accessors[accessorIndex];
         var buffer = GetBuffer(accessorIndex);
         if (buffer == null)
@@ -422,6 +464,7 @@ internal sealed class AccessorReader
     /// <param name="merge">If true, updates existing entries' Tangent field; if false, adds new entries.</param>
     public void ReadTangents(int accessorIndex, FastList<VertexProperties> output, bool merge)
     {
+        ThrowIfInvalid(accessorIndex);
         var accessor = _model.Accessors[accessorIndex];
         var buffer = GetBuffer(accessorIndex);
         if (buffer == null)
@@ -478,6 +521,13 @@ internal sealed class AccessorReader
         out string? error
     )
     {
+        if (
+            !ValidateAccessor(jointsAccessorIndex, out error)
+            || !ValidateAccessor(weightsAccessorIndex, out error)
+        )
+        {
+            return false;
+        }
         var joints = _model.Accessors[jointsAccessorIndex];
         var weights = _model.Accessors[weightsAccessorIndex];
         if (joints.Type != Accessor.TypeEnum.VEC4 || weights.Type != Accessor.TypeEnum.VEC4)
@@ -571,6 +621,10 @@ internal sealed class AccessorReader
     /// <returns><see langword="true"/> if the matrices were read; otherwise <see langword="false"/>.</returns>
     public bool ReadMatrices(int accessorIndex, FastList<Matrix4x4> output)
     {
+        if (!ValidateAccessor(accessorIndex, out _))
+        {
+            return false;
+        }
         var accessor = _model.Accessors[accessorIndex];
         if (
             accessor.Type != Accessor.TypeEnum.MAT4
@@ -609,6 +663,10 @@ internal sealed class AccessorReader
     public bool ReadKeyframeTimes(int accessorIndex, out float[] output, out string? error)
     {
         output = [];
+        if (!ValidateAccessor(accessorIndex, out error))
+        {
+            return false;
+        }
         var accessor = _model.Accessors[accessorIndex];
         if (
             accessor.Type != Accessor.TypeEnum.SCALAR
@@ -650,6 +708,10 @@ internal sealed class AccessorReader
     )
     {
         output = [];
+        if (!ValidateAccessor(accessorIndex, out error))
+        {
+            return false;
+        }
         var accessor = _model.Accessors[accessorIndex];
         if (accessor.Type != type)
         {
@@ -1012,6 +1074,7 @@ internal sealed class AccessorReader
     /// <param name="output">The output list to populate with index values.</param>
     public void ReadIndices(int accessorIndex, FastList<uint> output)
     {
+        ThrowIfInvalid(accessorIndex);
         var accessor = _model.Accessors[accessorIndex];
         var buffer = GetBuffer(accessorIndex);
         if (buffer == null)
@@ -1046,6 +1109,7 @@ internal sealed class AccessorReader
     /// <param name="output">The output list to populate with color values.</param>
     public void ReadColors(int accessorIndex, FastList<Vector4> output)
     {
+        ThrowIfInvalid(accessorIndex);
         var accessor = _model.Accessors[accessorIndex];
         var buffer = GetBuffer(accessorIndex);
         if (buffer == null)

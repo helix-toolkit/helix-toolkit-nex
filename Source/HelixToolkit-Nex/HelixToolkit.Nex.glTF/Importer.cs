@@ -356,7 +356,7 @@ public class Importer
     {
         var resourceManager = worldData.ResourceManager;
         manifest = new ResourceManifest(sessionId);
-        var accessorReader = new AccessorReader(model, bufferData);
+        var accessorReader = new AccessorReader(model, bufferData, config.MaxBufferlessAccessorCount);
         bool dracoRequired = IsDracoRequired(model);
         var dracoDecoder = new DracoDecoder();
         var meshConverter = new MeshConverter(

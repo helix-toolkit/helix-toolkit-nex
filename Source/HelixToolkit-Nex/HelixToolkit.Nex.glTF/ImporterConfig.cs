@@ -86,6 +86,16 @@ public sealed class ImporterConfig
     public bool AllowExternalFilesOutsideModelDirectory { get; set; } = false;
 
     /// <summary>
+    /// Gets or sets the largest element count accepted for an accessor without a buffer view.
+    /// Defaults to 1,048,576.
+    /// </summary>
+    /// <remarks>
+    /// Such accessors are filled with zeros, so their count is not limited by the size of the file
+    /// and a tiny file could otherwise allocate gigabytes.
+    /// </remarks>
+    public int MaxBufferlessAccessorCount { get; set; } = 1 << 20;
+
+    /// <summary>
     /// Gets a default configuration with standard settings.
     /// </summary>
     public static ImporterConfig Default => new();
