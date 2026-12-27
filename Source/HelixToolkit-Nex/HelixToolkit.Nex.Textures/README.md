@@ -111,6 +111,12 @@ if (image != null)
 }
 ```
 
+### Failed Uploads
+
+- `CreateTexture` throws `InvalidOperationException` when the texture cannot be created or uploaded, in Debug and Release builds.
+- `CreateTextureAsync` throws when the texture cannot be created. When the upload fails, it disposes the texture, and the upload handle completes with the error and an empty texture handle.
+- `CreateTextureAsyncWithResource` returns the error when the texture cannot be created. When the upload fails, the upload handle completes with the error, and the caller still owns the returned texture and disposes it.
+
 ### Cubemaps and Face Ordering
 
 Cubemaps (`TextureDimension.TextureCube`, `ArraySize = 6`) store their six faces as array slices `0..5`. Both the DDS codec and `Image.NewCube(faces)` use — and require — the standard **D3D/Vulkan cube face order**, which is preserved verbatim through the whole pipeline (no reordering or flipping happens on load, save, or GPU upload):

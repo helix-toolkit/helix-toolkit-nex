@@ -37,6 +37,11 @@ public sealed class TextureRepository
     /// </summary>
     private readonly ConcurrentDictionary<TextureHandle, Task> _mipmapReady = new();
 
+    /// <summary>
+    /// The asynchronous requests that have not finished yet, by cache key.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, Task<TextureRef>> _pendingRequests = new();
+
     private readonly record struct PendingMipmap(
         TextureHandle Handle,
         TaskCompletionSource Completion
@@ -261,31 +266,20 @@ public sealed class TextureRepository
         ArgumentNullException.ThrowIfNull(stream);
         ObjectDisposedException.ThrowIf(_context.IsDisposed, this);
 
-        if (TryGet(name, out var cached))
-            return cached!.Ref;
+        return await ShareRequestAsync(
+            name,
+            async () =>
+            {
+                var image =
+                    Image.Load(stream)
+                    ?? throw new InvalidOperationException("Failed to load image from stream");
 
-        var image =
-            Image.Load(stream)
-            ?? throw new InvalidOperationException("Failed to load image from stream");
-
-        using (image)
-        {
-            var (result, textureResource, uploadHandle) =
-                TextureCreator.CreateTextureAsyncWithResource(
-                    _context,
-                    image,
-                    generateMipmaps,
-                    debugName: debugName ?? name,
-                    scheduleMipmapGeneration: ScheduleMipmapGeneration
-                );
-            if (result != ResultCode.Ok)
-                throw new InvalidOperationException(
-                    $"Failed to create GPU texture '{name}': {result}"
-                );
-            var textureRef = StoreEntry(name, textureResource, debugName ?? name);
-            await uploadHandle;
-            return textureRef;
-        }
+                using (image)
+                {
+                    return await CreateAsync(name, image, generateMipmaps, debugName ?? name);
+                }
+            }
+        );
     }
 
     public async Task<TextureRef> GetOrCreateFromFileAsync(
@@ -299,36 +293,25 @@ public sealed class TextureRepository
 
         var cacheKey = NormalizeFilePath(filePath);
 
-        if (TryGet(cacheKey, out var cached))
-            return cached!.Ref;
+        return await ShareRequestAsync(
+            cacheKey,
+            async () =>
+            {
+                if (!File.Exists(filePath))
+                    throw new FileNotFoundException($"Texture file not found: '{filePath}'", filePath);
 
-        if (!File.Exists(filePath))
-            throw new FileNotFoundException($"Texture file not found: '{filePath}'", filePath);
+                using var stream = File.OpenRead(filePath);
+                var resolvedDebugName = debugName ?? Path.GetFileName(filePath);
+                var image =
+                    Image.Load(stream)
+                    ?? throw new InvalidOperationException("Failed to load image from file");
 
-        using var stream = File.OpenRead(filePath);
-        var resolvedDebugName = debugName ?? Path.GetFileName(filePath);
-        var image =
-            Image.Load(stream)
-            ?? throw new InvalidOperationException("Failed to load image from file");
-
-        using (image)
-        {
-            var (result, textureResource, uploadHandle) =
-                TextureCreator.CreateTextureAsyncWithResource(
-                    _context,
-                    image,
-                    generateMipmaps,
-                    debugName: resolvedDebugName,
-                    scheduleMipmapGeneration: ScheduleMipmapGeneration
-                );
-            if (result != ResultCode.Ok)
-                throw new InvalidOperationException(
-                    $"Failed to create GPU texture '{resolvedDebugName}': {result}"
-                );
-            var textureRef = StoreEntry(cacheKey, textureResource, resolvedDebugName);
-            await uploadHandle;
-            return textureRef;
-        }
+                using (image)
+                {
+                    return await CreateAsync(cacheKey, image, generateMipmaps, resolvedDebugName);
+                }
+            }
+        );
     }
 
     public async Task<TextureRef> GetOrCreateFromImageAsync(
@@ -340,21 +323,90 @@ public sealed class TextureRepository
         ArgumentException.ThrowIfNullOrEmpty(name);
         ObjectDisposedException.ThrowIf(_context.IsDisposed, this);
 
-        if (TryGet(name, out var cached))
-            return cached!.Ref;
+        return await ShareRequestAsync(
+            name,
+            () => CreateAsync(name, image, generateMipmaps, name)
+        );
+    }
 
+    /// <summary>
+    /// Returns the cached texture, or creates it. Requests for a texture that is still being created
+    /// wait for it and get the same result.
+    /// </summary>
+    private async Task<TextureRef> ShareRequestAsync(string cacheKey, Func<Task<TextureRef>> create)
+    {
+        var completion = new TaskCompletionSource<TextureRef>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        while (true)
+        {
+            var pending = _pendingRequests.GetOrAdd(cacheKey, completion.Task);
+            if (pending == completion.Task)
+                break;
+            var shared = await pending;
+            // Start over when the texture was removed in the meantime
+            if (shared.Valid)
+                return shared;
+        }
+
+        try
+        {
+            var textureRef = TryGet(cacheKey, out var cached) ? cached!.Ref : await create();
+            _pendingRequests.TryRemove(cacheKey, out _);
+            completion.SetResult(textureRef);
+            return textureRef;
+        }
+        catch (Exception ex)
+        {
+            _pendingRequests.TryRemove(cacheKey, out _);
+            completion.SetException(ex);
+            // There may be no other request that observes the exception
+            _ = completion.Task.Exception;
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Creates and caches a texture, and waits for its upload. The texture is cached before the upload
+    /// completes, and removed again when the upload fails.
+    /// </summary>
+    private async Task<TextureRef> CreateAsync(
+        string cacheKey,
+        Image image,
+        bool generateMipmaps,
+        string debugName
+    )
+    {
         var (result, textureResource, uploadHandle) = TextureCreator.CreateTextureAsyncWithResource(
             _context,
             image,
             generateMipmaps,
-            debugName: name,
+            debugName: debugName,
             scheduleMipmapGeneration: ScheduleMipmapGeneration
         );
         if (result != ResultCode.Ok)
-            throw new InvalidOperationException($"Failed to create GPU texture '{name}': {result}");
-        var textureRef = StoreEntry(name, textureResource, name);
-        await uploadHandle;
-        return textureRef;
+            throw new InvalidOperationException(
+                $"Failed to create GPU texture '{debugName}': {result}"
+            );
+
+        var own = NewEntry(cacheKey, textureResource, debugName);
+        var entry = GetOrSet(cacheKey, own);
+        var (uploadResult, _) = await uploadHandle;
+        if (entry != own)
+        {
+            // A synchronous request was faster. The upload has to finish before the disposal.
+            own.Ref.DisposeResource();
+            return entry.Ref;
+        }
+        if (uploadResult == ResultCode.Ok)
+            return own.Ref;
+
+        // Another thread that removes the entry also disposes it
+        if (TryRemoveFromCache(cacheKey, own))
+            DisposeEntry(own);
+        throw new InvalidOperationException(
+            $"Failed to upload GPU texture '{debugName}': {uploadResult}"
+        );
     }
 
     public bool Remove(string key)
@@ -374,18 +426,28 @@ public sealed class TextureRepository
         entry.Ref.DisposeResource();
     }
 
+    /// <summary>
+    /// Caches a texture. When another request was faster, its texture is returned instead and
+    /// <paramref name="texture"/> is disposed.
+    /// </summary>
     private TextureRef StoreEntry(string cacheKey, TextureResource texture, string debugName)
     {
-        var textureRef = new TextureRef(cacheKey, this, texture);
-        var entry = new TextureCacheEntry
+        var own = NewEntry(cacheKey, texture, debugName);
+        var entry = GetOrSet(cacheKey, own);
+        if (entry != own)
+            own.Ref.DisposeResource();
+        return entry.Ref;
+    }
+
+    private TextureCacheEntry NewEntry(string cacheKey, TextureResource texture, string debugName)
+    {
+        HxDebug.Assert(texture.Valid, "Texture resource is not valid after creation.");
+        return new TextureCacheEntry
         {
-            Resource = textureRef,
+            Resource = new TextureRef(cacheKey, this, texture),
             SourceHash = cacheKey,
             DebugName = debugName,
             AccessCount = 1,
         };
-        Set(cacheKey, entry);
-        HxDebug.Assert(texture.Valid, "Texture resource is not valid after creation.");
-        return textureRef;
     }
 }

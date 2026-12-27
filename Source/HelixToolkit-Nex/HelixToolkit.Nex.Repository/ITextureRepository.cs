@@ -176,6 +176,9 @@ public interface ITextureRepository : IDisposable
     /// A <see cref="TextureRef"/> whose <see cref="TextureRef.Key"/> matches <paramref name="name"/>
     /// and whose <see cref="TextureRef.Repository"/> is this repository instance.
     /// </returns>
+    /// <exception cref="InvalidOperationException">
+    /// The texture could not be created or uploaded. It is not kept in the cache.
+    /// </exception>
     Task<TextureRef> GetOrCreateFromStreamAsync(
         string name,
         Stream stream,
@@ -197,6 +200,9 @@ public interface ITextureRepository : IDisposable
     /// A <see cref="TextureRef"/> whose <see cref="TextureRef.Key"/> is the normalized absolute path
     /// and whose <see cref="TextureRef.Repository"/> is this repository instance.
     /// </returns>
+    /// <exception cref="InvalidOperationException">
+    /// The texture could not be created or uploaded. It is not kept in the cache.
+    /// </exception>
     Task<TextureRef> GetOrCreateFromFileAsync(string filePath, bool generateMipmaps = true, string? debugName = null);
 
     /// <summary>
@@ -209,6 +215,9 @@ public interface ITextureRepository : IDisposable
     /// A <see cref="TextureRef"/> whose <see cref="TextureRef.Key"/> matches <paramref name="name"/>
     /// and whose <see cref="TextureRef.Repository"/> is this repository instance.
     /// </returns>
+    /// <exception cref="InvalidOperationException">
+    /// The texture could not be created or uploaded. It is not kept in the cache.
+    /// </exception>
     Task<TextureRef> GetOrCreateFromImageAsync(string name, Image image, bool generateMipmaps = true);
 
     /// <summary>
