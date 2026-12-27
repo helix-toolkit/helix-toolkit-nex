@@ -55,7 +55,13 @@ public class TextureLoadingTests
         return image;
     }
 
-    private static unsafe byte[] Download(TextureResource texture, Image image, int layer, int level)
+    private static unsafe byte[] Download(
+        TextureResource texture,
+        Image image,
+        int layer,
+        int level,
+        IContext? context = null
+    )
     {
         var mip = image.GetMipMapDescription(level);
         var data = new byte[mip.DepthStride * mip.Depth];
@@ -63,7 +69,7 @@ public class TextureLoadingTests
         {
             Assert.AreEqual(
                 ResultCode.Ok,
-                _context!.Download(
+                (context ?? _context!).Download(
                     texture.Handle,
                     new TextureRangeDesc
                     {
@@ -79,14 +85,20 @@ public class TextureLoadingTests
         return data;
     }
 
-    private static async Task<TextureResource> CreateTexture(Image image, bool useAsync, bool generateMipmaps = false)
+    private static async Task<TextureResource> CreateTexture(
+        Image image,
+        bool useAsync,
+        bool generateMipmaps = false,
+        IContext? context = null
+    )
     {
+        context ??= _context!;
         if (!useAsync)
         {
-            return TextureCreator.CreateTexture(_context!, image, generateMipmaps);
+            return TextureCreator.CreateTexture(context, image, generateMipmaps);
         }
         var (result, texture, upload) = TextureCreator.CreateTextureAsyncWithResource(
-            _context!,
+            context,
             image,
             generateMipmaps
         );
@@ -95,15 +107,15 @@ public class TextureLoadingTests
         return texture;
     }
 
-    private static async Task AssertRoundTrips(Image image, bool useAsync)
+    private static async Task AssertRoundTrips(Image image, bool useAsync, IContext? context = null)
     {
-        using var texture = await CreateTexture(image, useAsync);
+        using var texture = await CreateTexture(image, useAsync, context: context);
         for (var layer = 0; layer < image.Description.ArraySize; layer++)
         {
             for (var level = 0; level < image.Description.MipLevels; level++)
             {
                 Assert.IsTrue(
-                    Expected(image, layer, level).SequenceEqual(Download(texture, image, layer, level)),
+                    Expected(image, layer, level).SequenceEqual(Download(texture, image, layer, level, context)),
                     $"Layer {layer} and mip level {level} differ."
                 );
             }
@@ -148,5 +160,112 @@ public class TextureLoadingTests
         // The smallest mip levels are smaller than a block
         using var image = CreateRandomImage(TextureDimension.TextureCube, 1, 6, 6, Format.BC7_RGBA);
         await AssertRoundTrips(image, useAsync);
+    }
+
+    [TestMethod]
+    [DataRow(1, false)]
+    [DataRow(1, true)]
+    [DataRow(4, false)]
+    [DataRow(4, true)]
+    public async Task Volumes_KeepEverySlice(int mipLevels, bool useAsync)
+    {
+        using var image = CreateRandomImage(TextureDimension.Texture3D, 8, 1, mipLevels);
+        await AssertRoundTrips(image, useAsync);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Volumes_GeneratedMipmaps_ContainEverySlice(bool useAsync)
+    {
+        using var image = CreateRandomImage(TextureDimension.Texture3D, 8, 1, 1);
+        var sliceSize = image.GetMipMapDescription(0).DepthStride;
+        unsafe
+        {
+            for (var z = 0; z < 8; z++)
+            {
+                new Span<byte>((void*)image.GetPixelBuffer(z, 0).DataPointer, sliceSize).Fill((byte)(z * 20));
+            }
+        }
+        using var texture = await CreateTexture(image, useAsync, generateMipmaps: true);
+
+        using var expected = Image.New3D(32, 16, 8, 4, Format.RGBA_UN8);
+        var level1 = Download(texture, expected, 0, 1);
+        for (var z = 0; z < 4; z++)
+        {
+            // The average of slices 2z and 2z + 1
+            Assert.AreEqual((40 * z) + 10, level1[z * level1.Length / 4], 1, $"Slice {z}");
+        }
+        var level3 = Download(texture, expected, 0, 3);
+        Assert.AreEqual(70, level3[0], 2);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Volumes_DeeperThanWide_SupportAllMipLevels(bool useAsync)
+    {
+        using var image = Image.New3D(4, 4, 16, 5, Format.RGBA_UN8);
+        unsafe
+        {
+            new Random(1).NextBytes(new Span<byte>((void*)image.DataPointer, image.TotalSizeInBytes));
+        }
+        await AssertRoundTrips(image, useAsync);
+
+        using var single = Image.New3D(4, 4, 16, 1, Format.RGBA_UN8);
+        unsafe
+        {
+            new Span<byte>((void*)single.DataPointer, single.TotalSizeInBytes).Fill(100);
+        }
+        using var generated = await CreateTexture(single, useAsync, generateMipmaps: true);
+        CollectionAssert.AreEqual(new byte[] { 100, 100, 100, 100 }, Download(generated, image, 0, 4));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CompressedImage_GenerateMipmaps_KeepsOneMipLevel(bool useAsync)
+    {
+        using var image = CreateRandomImage(TextureDimension.Texture2D, 1, 1, 1, Format.BC7_RGBA);
+        using var texture = await CreateTexture(image, useAsync, generateMipmaps: true);
+        Assert.IsTrue(Expected(image, 0, 0).SequenceEqual(Download(texture, image, 0, 0)));
+    }
+
+    [TestMethod]
+    public unsafe void PartialVolumeUpload_IsRejected()
+    {
+        using var image = CreateRandomImage(TextureDimension.Texture3D, 8, 1, 1);
+        using var texture = TextureCreator.CreateTexture(_context!, image);
+        Assert.AreEqual(
+            ResultCode.NotSupported,
+            _context!.Upload(
+                texture.Handle,
+                new TextureRangeDesc { Offset = new Offset3D(0, 0, 1), Dimensions = new Dimensions(32, 16, 1) },
+                image.DataPointer,
+                (uint)image.TotalSizeInBytes
+            )
+        );
+        Assert.IsTrue(Expected(image, 0, 0).SequenceEqual(Download(texture, image, 0, 0)));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Volumes_LargerThanAStagingBatch_KeepEverySlice(bool useAsync)
+    {
+        // A slice has 256 KiB, so the first mip level needs three batches
+        using var context = VulkanBuilder.CreateHeadless(
+            new VulkanContextConfig
+            {
+                TerminateOnValidationError = true,
+                MaxStagingBufferSize = 3 * 256 * 1024,
+            }
+        );
+        using var image = Image.New3D(256, 256, 8, 2, Format.RGBA_UN8);
+        unsafe
+        {
+            new Random(1).NextBytes(new Span<byte>((void*)image.DataPointer, image.TotalSizeInBytes));
+        }
+        await AssertRoundTrips(image, useAsync, context);
     }
 }

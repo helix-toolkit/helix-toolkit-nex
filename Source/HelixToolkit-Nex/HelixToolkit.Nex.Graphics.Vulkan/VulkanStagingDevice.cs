@@ -666,30 +666,98 @@ internal sealed class VulkanStagingDevice : IDisposable
         );
     }
 
+    /// <summary>
+    /// Uploads mip levels of a 3D image. The previous contents of a level are discarded, so only
+    /// whole levels can be uploaded.
+    /// </summary>
+    /// <param name="extent">The extent of the first uploaded mip level.</param>
+    /// <param name="data">The tightly packed slices of the first mip level, followed by the next levels.</param>
     public ResultCode ImageData3D(
         in VulkanImage image,
         in VkOffset3D offset,
         in VkExtent3D extent,
+        uint32_t baseMipLevel,
+        uint32_t numMipLevels,
         VkFormat format,
         nint data,
         size_t dataSize
     )
     {
-        HxDebug.Assert(image.NumLevels == 1, "Can handle only 3D images with exactly 1 mip-level");
-        HxDebug.Assert(
-            (offset.x == 0) && (offset.y == 0) && (offset.z == 0),
-            "Can upload only full-size 3D images"
-        );
-        uint64_t sliceBytes64 = HxVkUtils.GetTextureBytesPerLayer(
-            extent.width,
-            extent.height,
-            format.ToFormat(),
-            0
-        );
-        if (!ValidateDataSize(sliceBytes64 * extent.depth, dataSize))
+        if ((uint64_t)baseMipLevel + numMipLevels > image.NumLevels)
+        {
+            _logger.LogError(
+                "3D image upload out of range: mip levels {BASE_LEVEL}+{NUM_LEVELS} of {IMAGE_LEVELS}",
+                baseMipLevel,
+                numMipLevels,
+                image.NumLevels
+            );
+            return ResultCode.ArgumentOutOfRange;
+        }
+        if (
+            offset.x != 0
+            || offset.y != 0
+            || offset.z != 0
+            || extent.width != Math.Max(1u, image.Extent.width >> (int)baseMipLevel)
+            || extent.height != Math.Max(1u, image.Extent.height >> (int)baseMipLevel)
+            || extent.depth != Math.Max(1u, image.Extent.depth >> (int)baseMipLevel)
+        )
+        {
+            _logger.LogError("Uploading a part of a 3D image is not supported.");
+            return ResultCode.NotSupported;
+        }
+
+        var texFormat = format.ToFormat();
+        uint64_t totalSize = 0;
+        for (uint32_t i = 0; i < numMipLevels; ++i)
+        {
+            totalSize +=
+                HxVkUtils.GetTextureBytesPerLayer(extent.width, extent.height, texFormat, i)
+                * Math.Max(1u, extent.depth >> (int)i);
+        }
+        if (!ValidateDataSize(totalSize, dataSize))
         {
             return ResultCode.ArgumentOutOfRange;
         }
+
+        // Atomic against concurrent render-thread / upload-thread use (see BufferSubData).
+        lock (_ctx.UploadImmediate!.SubmitLock)
+        {
+            for (uint32_t i = 0; i < numMipLevels; ++i)
+            {
+                var levelExtent = new VkExtent3D(
+                    Math.Max(1u, extent.width >> (int)i),
+                    Math.Max(1u, extent.height >> (int)i),
+                    Math.Max(1u, extent.depth >> (int)i)
+                );
+                uint64_t sliceBytes = HxVkUtils.GetTextureBytesPerLayer(
+                    levelExtent.width,
+                    levelExtent.height,
+                    texFormat,
+                    0
+                );
+                var result = VolumeLevelData(image, baseMipLevel + i, levelExtent, sliceBytes, data);
+                if (result != ResultCode.Ok)
+                {
+                    return result;
+                }
+                data += (nint)(sliceBytes * levelExtent.depth);
+            }
+            return ResultCode.Ok;
+        }
+    }
+
+    /// <summary>
+    /// Uploads one mip level of a 3D image in batches of slices. The caller holds the submit lock and
+    /// has validated the arguments.
+    /// </summary>
+    private ResultCode VolumeLevelData(
+        VulkanImage image,
+        uint32_t mipLevel,
+        VkExtent3D extent,
+        uint64_t sliceBytes64,
+        nint data
+    )
+    {
         if (sliceBytes64 > _maxBufferSize)
         {
             _logger.LogError(
@@ -700,95 +768,69 @@ internal sealed class VulkanStagingDevice : IDisposable
             return ResultCode.OutOfMemory;
         }
 
-        // Atomic against concurrent render-thread / upload-thread use (see BufferSubData).
-        lock (_ctx.UploadImmediate!.SubmitLock)
+        uint32_t sliceBytes = (uint32_t)sliceBytes64;
+        uint32_t maxSlicesPerBatch = Math.Max(
+            1u,
+            Math.Min(_ctx.Config.MaxStagingBufferSize, _maxBufferSize) / sliceBytes
+        );
+        var range = new VkImageSubresourceRange(VK.VK_IMAGE_ASPECT_COLOR_BIT, mipLevel, 1, 0, 1);
+
+        for (uint32_t z = 0; z < extent.depth;)
         {
-            uint32_t sliceBytes = (uint32_t)sliceBytes64;
-            uint32_t maxSlicesPerBatch = Math.Max(
-                1u,
-                Math.Min(_ctx.Config.MaxStagingBufferSize, _maxBufferSize) / sliceBytes
-            );
-
-            uint32_t remainingSlices = extent.depth;
-            uint32_t currentZ = (uint)offset.z;
-
-            while (remainingSlices > 0)
+            uint32_t batchSlices = Math.Min(extent.depth - z, maxSlicesPerBatch);
+            uint32_t batchBytes = sliceBytes * batchSlices;
+            var result = StageData(data, batchBytes, out var desc, out var stagingBuffer);
+            if (result != ResultCode.Ok)
             {
-                uint32_t batchSlices = Math.Min(remainingSlices, maxSlicesPerBatch);
-                uint batchBytes = sliceBytes * batchSlices;
-                var result = StageData(data, batchBytes, out var desc, out var stagingBuffer);
-                if (result != ResultCode.Ok)
-                {
-                    return result;
-                }
-
-                var cmdBuf = _ctx.UploadImmediate!.Acquire();
-                if (remainingSlices == extent.depth)
-                {
-                    // For the first batch, we need to transition the image layout before copying any data
-                    BeginImageUpload(
-                        cmdBuf,
-                        image,
-                        new VkImageSubresourceRange(VK.VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1)
-                    );
-                }
-                unsafe
-                {
-                    VkBufferImageCopy2 copy = new()
-                    {
-                        bufferOffset = desc.Offset,
-                        bufferRowLength = 0,
-                        bufferImageHeight = 0,
-                        imageSubresource = new VkImageSubresourceLayers(
-                            VK.VK_IMAGE_ASPECT_COLOR_BIT,
-                            0,
-                            0,
-                            1
-                        ),
-                        imageOffset = new VkOffset3D
-                        {
-                            x = offset.x,
-                            y = offset.y,
-                            z = (int32_t)currentZ,
-                        },
-                        imageExtent = new VkExtent3D
-                        {
-                            width = extent.width,
-                            height = extent.height,
-                            depth = batchSlices,
-                        },
-                    };
-
-                    VkCopyBufferToImageInfo2 copyInfo = new()
-                    {
-                        srcBuffer = stagingBuffer!.VkBuffer,
-                        dstImage = image.Image,
-                        dstImageLayout = VK.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                        regionCount = 1,
-                        pRegions = &copy,
-                    };
-                    _ctx.DeviceApi.vkCmdCopyBufferToImage2(cmdBuf.CmdBuffer, &copyInfo);
-                }
-
-                if (remainingSlices == batchSlices)
-                {
-                    EndImageUpload(
-                        cmdBuf,
-                        image,
-                        new VkImageSubresourceRange(VK.VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1)
-                    );
-                    cmdBuf.RecordImageLayoutBeforeTransition(image);
-                    image.ImageLayout = VK.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-                }
-
-                desc.Handle = _ctx.UploadImmediate!.Submit(cmdBuf);
-                InsertRegion(desc);
-                data += (nint)batchBytes;
-                currentZ += batchSlices;
-                remainingSlices -= batchSlices;
+                return result;
             }
-            return ResultCode.Ok;
+
+            var cmdBuf = _ctx.UploadImmediate!.Acquire();
+            if (z == 0)
+            {
+                BeginImageUpload(cmdBuf, image, range);
+            }
+            unsafe
+            {
+                VkBufferImageCopy2 copy = new()
+                {
+                    bufferOffset = desc.Offset,
+                    bufferRowLength = 0,
+                    bufferImageHeight = 0,
+                    imageSubresource = new VkImageSubresourceLayers(
+                        VK.VK_IMAGE_ASPECT_COLOR_BIT,
+                        mipLevel,
+                        0,
+                        1
+                    ),
+                    imageOffset = new VkOffset3D(0, 0, (int32_t)z),
+                    imageExtent = new VkExtent3D(extent.width, extent.height, batchSlices),
+                };
+
+                VkCopyBufferToImageInfo2 copyInfo = new()
+                {
+                    srcBuffer = stagingBuffer!.VkBuffer,
+                    dstImage = image.Image,
+                    dstImageLayout = VK.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    regionCount = 1,
+                    pRegions = &copy,
+                };
+                _ctx.DeviceApi.vkCmdCopyBufferToImage2(cmdBuf.CmdBuffer, &copyInfo);
+            }
+
+            z += batchSlices;
+            data += (nint)batchBytes;
+            if (z == extent.depth)
+            {
+                EndImageUpload(cmdBuf, image, range);
+                cmdBuf.RecordImageLayoutBeforeTransition(image);
+                image.ImageLayout = VK.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            }
+
+            desc.Handle = _ctx.UploadImmediate!.Submit(cmdBuf);
+            InsertRegion(desc);
         }
+        return ResultCode.Ok;
     }
 
     public ResultCode GetBufferData(

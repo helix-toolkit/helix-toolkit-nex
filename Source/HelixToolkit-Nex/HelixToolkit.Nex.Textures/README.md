@@ -91,6 +91,8 @@ if (image != null)
 }
 ```
 
+`generateMipmaps` applies to images with a single mip level. It has no effect on block-compressed images, because the GPU cannot generate their mipmaps; store the mip levels in the file instead.
+
 ### Creating a GPU Texture Asynchronously
 
 ```csharp

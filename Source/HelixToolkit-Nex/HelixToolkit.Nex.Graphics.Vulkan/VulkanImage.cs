@@ -524,6 +524,7 @@ internal sealed class VulkanImage : IDisposable
             {
                 int32_t mipWidth = (int32_t)Extent.width;
                 int32_t mipHeight = (int32_t)Extent.height;
+                int32_t mipDepth = (int32_t)Extent.depth;
 
                 for (uint32_t i = 1; i < NumLevels; ++i)
                 {
@@ -548,6 +549,7 @@ internal sealed class VulkanImage : IDisposable
 
                     int32_t nextLevelWidth = mipWidth > 1 ? mipWidth / 2 : 1;
                     int32_t nextLevelHeight = mipHeight > 1 ? mipHeight / 2 : 1;
+                    int32_t nextLevelDepth = mipDepth > 1 ? mipDepth / 2 : 1;
 
                     // 2: Blit the image from the prev mip-level (i-1) (VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) to the current mip-level (i)
                     // (VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
@@ -568,9 +570,13 @@ internal sealed class VulkanImage : IDisposable
                         ),
                     };
                     blit.srcOffsets[0] = new VkOffset3D(0, 0, 0);
-                    blit.srcOffsets[1] = new VkOffset3D(mipWidth, mipHeight, 1);
+                    blit.srcOffsets[1] = new VkOffset3D(mipWidth, mipHeight, mipDepth);
                     blit.dstOffsets[0] = new VkOffset3D(0, 0, 0);
-                    blit.dstOffsets[1] = new VkOffset3D(nextLevelWidth, nextLevelHeight, 1);
+                    blit.dstOffsets[1] = new VkOffset3D(
+                        nextLevelWidth,
+                        nextLevelHeight,
+                        nextLevelDepth
+                    );
                     _ctx!.DeviceApi.vkCmdBlitImage(
                         commandBuffer,
                         _vkImage,
@@ -603,6 +609,7 @@ internal sealed class VulkanImage : IDisposable
                     // Compute the size of the next mip-level
                     mipWidth = nextLevelWidth;
                     mipHeight = nextLevelHeight;
+                    mipDepth = nextLevelDepth;
                 }
             }
 

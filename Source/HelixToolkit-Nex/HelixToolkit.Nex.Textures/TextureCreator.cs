@@ -168,75 +168,10 @@ public static class TextureCreator
         context.CreateTexture(desc, out var texture, debugName).CheckResult();
         var handle = texture.Handle;
 
-        // Upload pixel data for each array slice and mip level
-        var desc2 = image.Description;
-        int d = desc2.Depth;
-        for (int arrayIndex = 0; arrayIndex < desc2.ArraySize; arrayIndex++)
-        {
-            int depth = d;
-            for (int level = 0; level < desc2.MipLevels; level++)
-            {
-                for (int zSlice = 0; zSlice < depth; zSlice++)
-                {
-                    var pb = image.GetPixelBuffer(
-                        desc2.Dimension == TextureDimension.Texture3D ? zSlice : arrayIndex,
-                        level
-                    );
-
-                    var range = new TextureRangeDesc
-                    {
-                        Offset = new Offset3D(
-                            0,
-                            0,
-                            desc2.Dimension == TextureDimension.Texture3D ? zSlice : 0
-                        ),
-                        Layer =
-                            desc2.Dimension == TextureDimension.Texture3D ? 0u : (uint)arrayIndex,
-                        NumLayers = 1,
-                        MipLevel = (uint)level,
-                        NumMipLevels = 1,
-                        Dimensions = new Dimensions((uint)pb.Width, (uint)pb.Height, 1),
-                    };
-
-                    // Copy pixel buffer data into a managed byte array for the async upload
-                    var pixelData = new byte[pb.BufferStride];
-                    unsafe
-                    {
-                        System.Runtime.InteropServices.Marshal.Copy(
-                            pb.DataPointer,
-                            pixelData,
-                            0,
-                            pb.BufferStride
-                        );
-                    }
-
-                    // The last upload returns the handle we care about
-                    var uploadHandle = context.UploadAsync<byte>(
-                        in handle,
-                        range,
-                        pixelData,
-                        (size_t)pixelData.Length
-                    );
-
-                    bool isLast =
-                        arrayIndex == desc2.ArraySize - 1
-                        && level == desc2.MipLevels - 1
-                        && zSlice == depth - 1;
-
-                    if (isLast)
-                    {
-                        return desc.GenerateMipmaps
-                            ? ChainMipmapGeneration(context, uploadHandle, handle, scheduleMipmapGeneration)
-                            : uploadHandle;
-                    }
-                }
-                if (depth > 1)
-                    depth >>= 1;
-            }
-        }
-
-        // Fallback: return a completed handle (should not reach here for valid images)
-        return AsyncUploadHandle<TextureHandle>.CreateCompleted(ResultCode.Ok, handle);
+        var uploadHandle = UploadLayersAsync(context, image, handle);
+        return desc.GenerateMipmaps
+            ? ChainMipmapGeneration(context, uploadHandle, handle, scheduleMipmapGeneration)
+            : uploadHandle;
     }
 
     /// <summary>
@@ -296,13 +231,14 @@ public static class TextureCreator
         // when mipmap generation applies. ResolveMipLevelCount is the single source of truth, so
         // this should never diverge under normal operation; on a mismatch, abort before any GPU
         // allocation and surface a mip-level-count-mismatch result. (Req 7.4)
-        bool generatesMipChain = generateMipmaps && imageDesc.MipLevels == 1;
+        bool generatesMipChain = NeedsMipmapGeneration(imageDesc, generateMipmaps);
         if (generatesMipChain)
         {
             uint resolvedMipLevels = ResolveMipLevelCount(imageDesc, generateMipmaps);
             uint formulaMipLevels = (uint)PitchCalculator.CountMips(
                 imageDesc.Width,
-                imageDesc.Height
+                imageDesc.Height,
+                imageDesc.Depth
             );
             if (resolvedMipLevels != formulaMipLevels)
             {
@@ -322,65 +258,10 @@ public static class TextureCreator
         }
         var handle = texture.Handle;
 
-        // Upload pixel data for each array slice and mip level
-        var desc2 = image.Description;
-        int d = desc2.Depth;
-        AsyncUploadHandle<TextureHandle> lastUploadHandle =
-            AsyncUploadHandle<TextureHandle>.CreateCompleted(ResultCode.Ok, handle);
-
-        for (int arrayIndex = 0; arrayIndex < desc2.ArraySize; arrayIndex++)
-        {
-            int depth = d;
-            for (int level = 0; level < desc2.MipLevels; level++)
-            {
-                for (int zSlice = 0; zSlice < depth; zSlice++)
-                {
-                    var pb = image.GetPixelBuffer(
-                        desc2.Dimension == TextureDimension.Texture3D ? zSlice : arrayIndex,
-                        level
-                    );
-
-                    var range = new TextureRangeDesc
-                    {
-                        Offset = new Offset3D(
-                            0,
-                            0,
-                            desc2.Dimension == TextureDimension.Texture3D ? zSlice : 0
-                        ),
-                        Layer =
-                            desc2.Dimension == TextureDimension.Texture3D ? 0u : (uint)arrayIndex,
-                        NumLayers = 1,
-                        MipLevel = (uint)level,
-                        NumMipLevels = 1,
-                        Dimensions = new Dimensions((uint)pb.Width, (uint)pb.Height, 1),
-                    };
-
-                    var pixelData = new byte[pb.BufferStride];
-                    unsafe
-                    {
-                        System.Runtime.InteropServices.Marshal.Copy(
-                            pb.DataPointer,
-                            pixelData,
-                            0,
-                            pb.BufferStride
-                        );
-                    }
-
-                    lastUploadHandle = context.UploadAsync<byte>(
-                        in handle,
-                        range,
-                        pixelData,
-                        (size_t)pixelData.Length
-                    );
-                }
-                if (depth > 1)
-                    depth >>= 1;
-            }
-        }
-
+        var uploadHandle = UploadLayersAsync(context, image, handle);
         var finalHandle = desc.GenerateMipmaps
-            ? ChainMipmapGeneration(context, lastUploadHandle, handle, scheduleMipmapGeneration)
-            : lastUploadHandle;
+            ? ChainMipmapGeneration(context, uploadHandle, handle, scheduleMipmapGeneration)
+            : uploadHandle;
 
         return (ResultCode.Ok, texture, finalHandle);
     }
@@ -491,17 +372,24 @@ public static class TextureCreator
     /// <param name="desc">The source image description.</param>
     /// <param name="generateMipmaps">Whether automatic mipmap generation was requested.</param>
     /// <returns>
-    /// The full mip chain count (<c>PitchCalculator.CountMips(width, height)</c>, equal to
-    /// <c>1 + floor(log2(max(width, height)))</c>) when <paramref name="generateMipmaps"/> is true
-    /// and the source has a single mip level; otherwise the source mip-level count.
+    /// The full mip chain count (<c>PitchCalculator.CountMips(width, height, depth)</c>, equal to
+    /// <c>1 + floor(log2(max(width, height, depth)))</c>) when mipmaps are generated, see
+    /// <see cref="NeedsMipmapGeneration"/>; otherwise the source mip-level count.
     /// </returns>
     internal static uint ResolveMipLevelCount(in ImageDescription desc, bool generateMipmaps)
     {
-        bool needsGenerate = generateMipmaps && desc.MipLevels == 1;
-        return needsGenerate
-            ? (uint)PitchCalculator.CountMips(desc.Width, desc.Height)
+        return NeedsMipmapGeneration(desc, generateMipmaps)
+            ? (uint)PitchCalculator.CountMips(desc.Width, desc.Height, desc.Depth)
             : (uint)desc.MipLevels;
     }
+
+    /// <summary>
+    /// Whether mipmaps are generated: they were requested and the source has a single mip level.
+    /// Compressed images are excluded because the GPU cannot generate their mipmaps, which would leave
+    /// the additional mip levels uninitialized.
+    /// </summary>
+    private static bool NeedsMipmapGeneration(in ImageDescription desc, bool generateMipmaps) =>
+        generateMipmaps && desc.MipLevels == 1 && !desc.Format.IsCompressedFormat();
 
     /// <summary>
     /// Gets the data of an array layer, which contains all of its mip levels.
@@ -522,6 +410,27 @@ public static class TextureCreator
         return (range, image.DataPointer + ((nint)layer * size), size);
     }
 
+    /// <summary>
+    /// Uploads every array layer with a request of its own. A volume is a single request.
+    /// </summary>
+    private static AsyncUploadHandle<TextureHandle> UploadLayersAsync(
+        IContext context,
+        Image image,
+        TextureHandle handle
+    )
+    {
+        var uploadHandle = AsyncUploadHandle<TextureHandle>.CreateCompleted(ResultCode.Ok, handle);
+        for (int layer = 0; layer < image.Description.ArraySize; layer++)
+        {
+            var (range, data, size) = GetLayer(image, layer);
+            // The image can be disposed before the upload runs
+            var pixelData = new byte[size];
+            System.Runtime.InteropServices.Marshal.Copy(data, pixelData, 0, size);
+            uploadHandle = context.UploadAsync<byte>(in handle, range, pixelData, (size_t)size);
+        }
+        return uploadHandle;
+    }
+
     private static TextureDesc BuildTextureDesc(
         Image image,
         bool includeData,
@@ -529,7 +438,7 @@ public static class TextureCreator
     )
     {
         var desc = image.Description;
-        bool needsGenerate = generateMipmaps && desc.MipLevels == 1;
+        bool needsGenerate = NeedsMipmapGeneration(desc, generateMipmaps);
         uint mipLevels = ResolveMipLevelCount(desc, generateMipmaps);
         var type = MapDimension(desc.Dimension);
         return new TextureDesc
