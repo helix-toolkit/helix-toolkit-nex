@@ -45,8 +45,28 @@ public static class TextureCreator
                 "Cannot create a GPU texture from an image with Format.Invalid"
             );
 
-        var desc = BuildTextureDesc(image, includeData: true, generateMipmaps: generateMipmaps);
+        // The initial data of a texture is ordered by mip level, then layer. An image is ordered by
+        // layer, then mip level, so its layers are uploaded one by one when that makes a difference.
+        bool uploadLayers = image.Description.ArraySize > 1 && image.Description.MipLevels > 1;
+        var desc = BuildTextureDesc(
+            image,
+            includeData: !uploadLayers,
+            generateMipmaps: generateMipmaps
+        );
         context.CreateTexture(desc, out var texture, debugName).CheckResult();
+        if (uploadLayers)
+        {
+            for (int layer = 0; layer < image.Description.ArraySize; layer++)
+            {
+                var (range, data, size) = GetLayer(image, layer);
+                var result = context.Upload(texture.Handle, range, data, (size_t)size);
+                if (result != ResultCode.Ok)
+                {
+                    texture.Dispose();
+                    result.CheckResult();
+                }
+            }
+        }
         if (desc.GenerateMipmaps)
         {
             // Defer generation to the render thread when a scheduler is provided; otherwise
@@ -481,6 +501,25 @@ public static class TextureCreator
         return needsGenerate
             ? (uint)PitchCalculator.CountMips(desc.Width, desc.Height)
             : (uint)desc.MipLevels;
+    }
+
+    /// <summary>
+    /// Gets the data of an array layer, which contains all of its mip levels.
+    /// </summary>
+    private static (TextureRangeDesc Range, nint Data, int Size) GetLayer(Image image, int layer)
+    {
+        var desc = image.Description;
+        // All layers have the same layout and follow each other without gaps
+        int size = image.TotalSizeInBytes / desc.ArraySize;
+        var range = new TextureRangeDesc
+        {
+            Layer = (uint)layer,
+            NumLayers = 1,
+            MipLevel = 0,
+            NumMipLevels = (uint)desc.MipLevels,
+            Dimensions = new Dimensions((uint)desc.Width, (uint)desc.Height, (uint)desc.Depth),
+        };
+        return (range, image.DataPointer + ((nint)layer * size), size);
     }
 
     private static TextureDesc BuildTextureDesc(
