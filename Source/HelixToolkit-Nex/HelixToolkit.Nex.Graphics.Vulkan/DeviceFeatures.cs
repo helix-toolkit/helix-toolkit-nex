@@ -25,6 +25,7 @@ internal static class DeviceFeatures
         }
         return new VkPhysicalDeviceFeatures()
         {
+            imageCubeArray = supported.imageCubeArray,
             geometryShader = supported.geometryShader,
             tessellationShader = supported.tessellationShader,
             multiDrawIndirect = VkBool32.True,

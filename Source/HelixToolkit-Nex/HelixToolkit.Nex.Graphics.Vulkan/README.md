@@ -223,6 +223,10 @@ Transfers through `VulkanStagingDevice`:
 - Texture uploads and downloads return `ResultCode.ArgumentOutOfRange` when the data size is smaller than the requested range. Texture uploads also return `ResultCode.ArgumentOutOfRange` when the requested mip levels or layers exceed the texture's.
 - 3D textures are uploaded as a whole: uploading a part of one returns `ResultCode.NotSupported`.
 
+Cube textures:
+- `TextureDesc.NumLayers` is the number of cubes, while `TextureViewDesc.Layer` and `NumLayers` count faces: use 6 layers for a view of a single cube.
+- Arrays of cubemaps need the `imageCubeArray` device feature. On other GPUs, creating them or a view of several cubes returns `ResultCode.NotSupported`.
+
 Dependencies:
 - HelixToolkit.Nex.Maths
 - HelixToolkit.Nex.Shaders

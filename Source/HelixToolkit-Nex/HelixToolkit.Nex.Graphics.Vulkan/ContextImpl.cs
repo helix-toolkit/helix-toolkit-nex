@@ -780,6 +780,11 @@ internal sealed partial class VulkanContext : Initializable, IContext
                 vkImageType = VK.VK_IMAGE_TYPE_3D;
                 break;
             case TextureType.TextureCube:
+                if (numLayers > 1 && !_vkFeatures10.features.imageCubeArray)
+                {
+                    _logger.LogError("Arrays of cubemaps are not supported by this device.");
+                    return ResultCode.NotSupported;
+                }
                 vkImageViewType =
                     numLayers > 1 ? VK.VK_IMAGE_VIEW_TYPE_CUBE_ARRAY : VK.VK_IMAGE_VIEW_TYPE_CUBE;
                 vkImageType = VK.VK_IMAGE_TYPE_2D;
@@ -992,8 +997,22 @@ internal sealed partial class VulkanContext : Initializable, IContext
                 vkImageViewType = VkImageViewType.Image3D;
                 break;
             case TextureType.TextureCube:
+                // Unlike the number of cubes in TextureDesc, a view counts faces
+                if (desc.NumLayers == 0 || desc.NumLayers % 6 != 0)
+                {
+                    _logger.LogError(
+                        "A cubemap view needs a multiple of 6 layers but has {LAYERS}.",
+                        desc.NumLayers
+                    );
+                    return ResultCode.ArgumentError;
+                }
+                if (desc.NumLayers > 6 && !_vkFeatures10.features.imageCubeArray)
+                {
+                    _logger.LogError("Arrays of cubemaps are not supported by this device.");
+                    return ResultCode.NotSupported;
+                }
                 vkImageViewType =
-                    desc.NumLayers > 1
+                    desc.NumLayers > 6
                         ? VK.VK_IMAGE_VIEW_TYPE_CUBE_ARRAY
                         : VK.VK_IMAGE_VIEW_TYPE_CUBE;
                 break;
