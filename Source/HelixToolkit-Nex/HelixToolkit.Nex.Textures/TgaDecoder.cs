@@ -1,6 +1,8 @@
+using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Text;
 using HelixToolkit.Nex.Graphics;
+using Microsoft.Extensions.Logging;
 using StbImageNext;
 using WritePixelsAction = System.Action<System.IO.BinaryWriter, System.ReadOnlySpan<byte>>;
 
@@ -20,13 +22,31 @@ public sealed class TgaDecoder : IImageDecoder
     /// </summary>
     public static readonly TgaDecoder Instance = new();
 
+    private const int TgaHeaderSize = 18;
+
+    private static readonly ILogger _logger = LogManager.Create<TgaDecoder>();
+
     private TgaDecoder() { }
 
     /// <inheritdoc/>
     public unsafe Image? Decode(nint dataPointer, int dataSize, bool makeACopy, GCHandle? handle)
     {
-        if (dataPointer == IntPtr.Zero || dataSize <= 0)
+        if (dataPointer == IntPtr.Zero || dataSize < TgaHeaderSize)
         {
+            return null;
+        }
+
+        // The header stores the width and height as 16-bit integers at offsets 12 and 14.
+        var header = new ReadOnlySpan<byte>((void*)dataPointer, TgaHeaderSize);
+        int width = BinaryPrimitives.ReadUInt16LittleEndian(header[12..]);
+        int height = BinaryPrimitives.ReadUInt16LittleEndian(header[14..]);
+        if (!Image.IsDecodableSize(width, height))
+        {
+            _logger.LogWarning(
+                "Rejected a TGA image of {WIDTH}x{HEIGHT} pixels: invalid, or larger than Image.MaxDecodedSizeInBytes.",
+                width,
+                height
+            );
             return null;
         }
 

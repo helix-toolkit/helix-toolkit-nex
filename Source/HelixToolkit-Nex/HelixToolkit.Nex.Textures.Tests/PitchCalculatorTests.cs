@@ -371,4 +371,16 @@ public class PitchCalculatorTests
     {
         Assert.IsFalse(PitchCalculator.IsCompressed(Format.RGBA_UN8));
     }
+
+    [TestMethod]
+    [DataRow(Format.RGBA_F32, int.MaxValue, 1)]
+    [DataRow(Format.RGBA_UN8, 32768, 32768)]
+    [DataRow(Format.BC7_RGBA, int.MaxValue, 4)]
+    [DataRow(Format.BC7_RGBA, 65536, 65536)]
+    public void ComputePitch_LargerThanInt_Throws(Format format, int width, int height)
+    {
+        Assert.ThrowsExactly<OverflowException>(() =>
+            PitchCalculator.ComputePitch(format, width, height, out _, out _, out _, out _)
+        );
+    }
 }

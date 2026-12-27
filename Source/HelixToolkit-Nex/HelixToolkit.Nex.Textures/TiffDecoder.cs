@@ -34,6 +34,7 @@
 using System.Runtime.InteropServices;
 using BitMiracle.LibTiff.Classic;
 using HelixToolkit.Nex.Graphics;
+using Microsoft.Extensions.Logging;
 
 namespace HelixToolkit.Nex.Textures;
 
@@ -54,6 +55,8 @@ public sealed class TiffDecoder : IImageDecoder
     /// </summary>
     public static readonly TiffDecoder Instance = new();
 
+    private static readonly ILogger _logger = LogManager.Create<TiffDecoder>();
+
     private TiffDecoder() { }
 
     /// <inheritdoc/>
@@ -64,16 +67,20 @@ public sealed class TiffDecoder : IImageDecoder
             return null;
         }
 
-        using var stream = new UnmanagedMemoryStream((byte*)dataPointer, dataSize);
-        using var tif = Tiff.ClientOpen("in-memory", "r", stream, new TiffStream());
-
-        if (tif is null)
+        try
         {
-            // Failed to read the stream as a TIFF image.
+            using var stream = new UnmanagedMemoryStream((byte*)dataPointer, dataSize);
+            using var tif = Tiff.ClientOpen("in-memory", "r", stream, new TiffStream());
+
+            // Null when the stream is not a TIFF image.
+            return tif is null ? null : ConvertToImage(tif);
+        }
+        catch (Exception ex)
+        {
+            // LibTiff.NET throws various exception types on malformed data.
+            _logger.LogWarning(ex, "Failed to decode a TIFF image.");
             return null;
         }
-
-        return ConvertToImage(tif);
     }
 
     /// <inheritdoc/>
@@ -133,8 +140,24 @@ public sealed class TiffDecoder : IImageDecoder
     /// </summary>
     private static unsafe Image? ConvertToImage(Tiff tif)
     {
-        var width = tif.GetField(TiffTag.IMAGEWIDTH)[0].ToInt();
-        var height = tif.GetField(TiffTag.IMAGELENGTH)[0].ToInt();
+        var widthField = tif.GetField(TiffTag.IMAGEWIDTH);
+        var heightField = tif.GetField(TiffTag.IMAGELENGTH);
+        if (widthField is null || heightField is null)
+        {
+            return null;
+        }
+
+        var width = widthField[0].ToInt();
+        var height = heightField[0].ToInt();
+        if (!Image.IsDecodableSize(width, height))
+        {
+            _logger.LogWarning(
+                "Rejected a TIFF image of {WIDTH}x{HEIGHT} pixels: invalid, or larger than Image.MaxDecodedSizeInBytes.",
+                width,
+                height
+            );
+            return null;
+        }
 
         var raster = ReadRgbaImage(tif, width, height);
         if (raster is null)

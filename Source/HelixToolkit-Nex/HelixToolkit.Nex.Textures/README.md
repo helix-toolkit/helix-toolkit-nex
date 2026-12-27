@@ -157,6 +157,7 @@ combinedImage.Save("combined_omr.png", ImageFileType.Png);
 - **Dependencies**: It relies on the `HelixToolkit.Nex.Graphics` package for GPU texture creation and management.
 - **Integration**: The package is designed to work within the HelixToolkit-Nex engine's ECS architecture, allowing for efficient texture management and rendering.
 - **Performance**: Utilizes GPU-based operations for efficient texture processing, including mipmap generation and texture uploads.
+- **Untrusted files**: Image sizes are checked before pixels are allocated. DDS headers must match the size of the file (`InvalidOperationException` otherwise). The other decoders return `null` for images whose decoded size exceeds `Image.MaxDecodedSizeInBytes` (1 GiB by default).
 
 ## Build Configurations
 

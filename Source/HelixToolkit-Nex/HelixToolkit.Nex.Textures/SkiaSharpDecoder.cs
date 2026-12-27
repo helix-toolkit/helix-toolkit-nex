@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using HelixToolkit.Nex.Graphics;
+using Microsoft.Extensions.Logging;
 using SkiaSharp;
 
 namespace HelixToolkit.Nex.Textures;
@@ -22,6 +23,8 @@ public sealed class SkiaSharpDecoder : IImageDecoder
     /// </summary>
     public static readonly SkiaSharpDecoder Instance = new();
 
+    private static readonly ILogger _logger = LogManager.Create<SkiaSharpDecoder>();
+
     private SkiaSharpDecoder() { }
 
     /// <inheritdoc/>
@@ -38,6 +41,16 @@ public sealed class SkiaSharpDecoder : IImageDecoder
         if (codec is null || result != SKCodecResult.Success)
         {
             // Not a format SkiaSharp recognizes
+            return null;
+        }
+
+        if (!Image.IsDecodableSize(codec.Info.Width, codec.Info.Height))
+        {
+            _logger.LogWarning(
+                "Rejected an image of {WIDTH}x{HEIGHT} pixels: invalid, or larger than Image.MaxDecodedSizeInBytes.",
+                codec.Info.Width,
+                codec.Info.Height
+            );
             return null;
         }
 

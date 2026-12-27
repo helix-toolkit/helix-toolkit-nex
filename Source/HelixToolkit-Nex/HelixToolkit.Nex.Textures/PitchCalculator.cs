@@ -88,10 +88,10 @@ public static class PitchCalculator
         if (IsCompressed(fmt))
         {
             var blockSize = GetBlockByteSize(fmt);
-            widthCount = Math.Max(1, (width + 3) / 4);
-            heightCount = Math.Max(1, (height + 3) / 4);
-            rowPitch = widthCount * blockSize;
-            slicePitch = rowPitch * heightCount;
+            widthCount = Math.Max(1, (int)((width + 3L) / 4));
+            heightCount = Math.Max(1, (int)((height + 3L) / 4));
+            rowPitch = checked(widthCount * blockSize);
+            slicePitch = checked(rowPitch * heightCount);
         }
         else
         {
@@ -107,13 +107,13 @@ public static class PitchCalculator
 
             if (flags.HasAllFlags(PitchFlags.LegacyDword))
             {
-                rowPitch = ((width * bpp) + 31) / 32 * 4;
+                rowPitch = checked((int)((((long)width * bpp) + 31) / 32 * 4));
             }
             else
             {
-                rowPitch = ((width * bpp) + 7) / 8;
+                rowPitch = checked((int)((((long)width * bpp) + 7) / 8));
             }
-            slicePitch = rowPitch * height;
+            slicePitch = checked(rowPitch * height);
         }
     }
 
