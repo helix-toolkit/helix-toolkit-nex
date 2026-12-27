@@ -125,7 +125,14 @@ public class Importer
         string baseDirectory = Path.GetDirectoryName(Path.GetFullPath(filePath)) ?? string.Empty;
         bool isGlb = IsGlbFile(filePath);
 
-        byte[][]? bufferData = LoadBufferData(model, filePath, baseDirectory, isGlb, diagnostics);
+        byte[][]? bufferData = LoadBufferData(
+            model,
+            filePath,
+            baseDirectory,
+            isGlb,
+            config.AllowExternalFilesOutsideModelDirectory,
+            diagnostics
+        );
         if (bufferData == null)
         {
             // Critical error loading buffers — already added to diagnostics
@@ -277,6 +284,7 @@ public class Importer
                 filePath,
                 baseDirectory,
                 isGlb,
+                config.AllowExternalFilesOutsideModelDirectory,
                 diagnostics,
                 cancellationToken
             )
@@ -368,7 +376,8 @@ public class Importer
             bufferData,
             diagnostics,
             manifest,
-            sessionId
+            sessionId,
+            config.AllowExternalFilesOutsideModelDirectory
         );
         var materialConverter = new MaterialConverter(
             resourceManager.PBRPropertyManager,
@@ -458,6 +467,7 @@ public class Importer
     /// <param name="filePath">The original file path (used for GLB binary buffer loading).</param>
     /// <param name="baseDirectory">The base directory for resolving relative .bin paths.</param>
     /// <param name="isGlb">Whether the source file is a GLB file.</param>
+    /// <param name="allowOutsideFiles">Whether files outside <paramref name="baseDirectory"/> may be loaded.</param>
     /// <param name="diagnostics">The diagnostics list to report errors to.</param>
     /// <returns>An array of byte arrays for each buffer, or null if a critical error occurred.</returns>
     private static byte[][]? LoadBufferData(
@@ -465,6 +475,7 @@ public class Importer
         string filePath,
         string baseDirectory,
         bool isGlb,
+        bool allowOutsideFiles,
         List<ImportDiagnostic> diagnostics
     )
     {
@@ -522,7 +533,26 @@ public class Importer
             {
                 // External .bin file
                 string decodedUri = Uri.UnescapeDataString(uri);
-                string binPath = Path.GetFullPath(Path.Combine(baseDirectory, decodedUri));
+                if (
+                    !ExternalUriResolver.TryResolve(
+                        baseDirectory,
+                        uri,
+                        allowOutsideFiles,
+                        out var binPath,
+                        out var uriError
+                    )
+                )
+                {
+                    diagnostics.Add(
+                        new ImportDiagnostic(
+                            DiagnosticSeverity.Error,
+                            $"Referenced buffer file '{decodedUri}' is rejected: {uriError}",
+                            "Buffer",
+                            i
+                        )
+                    );
+                    return null;
+                }
 
                 if (!File.Exists(binPath))
                 {
@@ -568,6 +598,7 @@ public class Importer
     /// <param name="filePath">The original file path (used for GLB binary buffer loading).</param>
     /// <param name="baseDirectory">The base directory for resolving relative .bin paths.</param>
     /// <param name="isGlb">Whether the source file is a GLB file.</param>
+    /// <param name="allowOutsideFiles">Whether files outside <paramref name="baseDirectory"/> may be loaded.</param>
     /// <param name="diagnostics">The diagnostics list to report errors to.</param>
     /// <param name="cancellationToken">A cancellation token to cancel the operation.</param>
     /// <returns>An array of byte arrays for each buffer, or null if a critical error occurred.</returns>
@@ -576,6 +607,7 @@ public class Importer
         string filePath,
         string baseDirectory,
         bool isGlb,
+        bool allowOutsideFiles,
         List<ImportDiagnostic> diagnostics,
         CancellationToken cancellationToken
     )
@@ -637,7 +669,26 @@ public class Importer
             {
                 // External .bin file
                 string decodedUri = Uri.UnescapeDataString(uri);
-                string binPath = Path.GetFullPath(Path.Combine(baseDirectory, decodedUri));
+                if (
+                    !ExternalUriResolver.TryResolve(
+                        baseDirectory,
+                        uri,
+                        allowOutsideFiles,
+                        out var binPath,
+                        out var uriError
+                    )
+                )
+                {
+                    diagnostics.Add(
+                        new ImportDiagnostic(
+                            DiagnosticSeverity.Error,
+                            $"Referenced buffer file '{decodedUri}' is rejected: {uriError}",
+                            "Buffer",
+                            i
+                        )
+                    );
+                    return null;
+                }
 
                 if (!File.Exists(binPath))
                 {

@@ -281,6 +281,52 @@ public class TextureLoaderSessionTests
         }
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task LoadTexture_ExternalImageOutsideDirectory_RequiresOptIn(bool allowOutsideFiles)
+    {
+        var parent = Path.Join(Path.GetTempPath(), $"texture_loader_{Guid.NewGuid():N}");
+        var directory = Path.Join(parent, "model");
+        Directory.CreateDirectory(directory);
+        File.WriteAllBytes(Path.Join(parent, "outside.png"), [0x89, 0x50, 0x4E, 0x47]);
+        try
+        {
+            var textureRepo = new KeyCapturingTextureRepository();
+            var diagnostics = new List<ImportDiagnostic>();
+            var loader = new TextureLoader(
+                textureRepo,
+                new KeyCapturingSamplerRepository(),
+                directory,
+                new Gltf
+                {
+                    Textures = [new GltfTexture { Source = 0 }],
+                    Images = [new glTFLoader.Schema.Image { Uri = "../outside.png" }],
+                },
+                [],
+                diagnostics,
+                new ResourceManifest(),
+                "session",
+                allowOutsideFiles
+            );
+
+            loader.LoadTexture(0);
+            await loader.LoadTextureAsync(0);
+
+            Assert.AreEqual(allowOutsideFiles, textureRepo.CapturedKeys.Count > 0);
+            Assert.AreEqual(allowOutsideFiles ? 0 : 2, diagnostics.Count);
+            Assert.IsTrue(
+                diagnostics.All(d =>
+                    d.Severity == DiagnosticSeverity.Warning && d.Message.Contains("outside the directory")
+                )
+            );
+        }
+        finally
+        {
+            Directory.Delete(parent, true);
+        }
+    }
+
     // =========================================================================
     // Named sampler key format — Validates: Requirement 3.1
     // =========================================================================

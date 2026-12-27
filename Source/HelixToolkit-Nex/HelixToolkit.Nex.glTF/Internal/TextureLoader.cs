@@ -19,6 +19,7 @@ internal sealed class TextureLoader
     private readonly List<ImportDiagnostic> _diagnostics;
     private readonly ResourceManifest _manifest;
     private readonly string _sessionId;
+    private readonly bool _allowOutsideFiles;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TextureLoader"/> class.
@@ -31,6 +32,7 @@ internal sealed class TextureLoader
     /// <param name="diagnostics">The diagnostics list to append warnings/errors to.</param>
     /// <param name="manifest">The resource manifest to register loaded textures and samplers with.</param>
     /// <param name="sessionId">The unique session identifier for cache key isolation.</param>
+    /// <param name="allowOutsideFiles">Whether images outside <paramref name="baseDirectory"/> may be loaded.</param>
     public TextureLoader(
         ITextureRepository textureRepository,
         ISamplerRepository samplerRepository,
@@ -39,7 +41,8 @@ internal sealed class TextureLoader
         byte[][] bufferData,
         List<ImportDiagnostic> diagnostics,
         ResourceManifest manifest,
-        string sessionId
+        string sessionId,
+        bool allowOutsideFiles = false
     )
     {
         _textureRepository =
@@ -58,6 +61,7 @@ internal sealed class TextureLoader
                 nameof(sessionId)
             );
         _sessionId = sessionId;
+        _allowOutsideFiles = allowOutsideFiles;
     }
 
     /// <summary>
@@ -436,7 +440,7 @@ internal sealed class TextureLoader
         int byteOffset = bufferView.ByteOffset;
         int byteLength = bufferView.ByteLength;
 
-        if (byteOffset + byteLength > buffer.Length)
+        if (byteOffset < 0 || byteLength < 0 || (long)byteOffset + byteLength > buffer.Length)
         {
             _diagnostics.Add(
                 new ImportDiagnostic(
@@ -460,7 +464,10 @@ internal sealed class TextureLoader
     {
         try
         {
-            string absolutePath = ResolveUri(uri);
+            if (ResolveUri(imageIndex, uri) is not { } absolutePath)
+            {
+                return TextureRef.Null;
+            }
 
             if (!File.Exists(absolutePath))
             {
@@ -508,7 +515,10 @@ internal sealed class TextureLoader
     {
         try
         {
-            string absolutePath = ResolveUri(uri);
+            if (ResolveUri(imageIndex, uri) is not { } absolutePath)
+            {
+                return TextureRef.Null;
+            }
 
             if (!File.Exists(absolutePath))
             {
@@ -548,12 +558,31 @@ internal sealed class TextureLoader
 
     /// <summary>
     /// Resolves a relative URI to an absolute file path based on the glTF file's base directory.
+    /// Records a warning and returns <see langword="null"/> when the file must not be opened.
     /// </summary>
-    private string ResolveUri(string uri)
+    private string? ResolveUri(int imageIndex, string uri)
     {
-        // Decode percent-encoded characters in the URI
-        string decodedUri = Uri.UnescapeDataString(uri);
-        return Path.GetFullPath(Path.Combine(_baseDirectory, decodedUri));
+        if (
+            ExternalUriResolver.TryResolve(
+                _baseDirectory,
+                uri,
+                _allowOutsideFiles,
+                out var path,
+                out var error
+            )
+        )
+        {
+            return path;
+        }
+        _diagnostics.Add(
+            new ImportDiagnostic(
+                DiagnosticSeverity.Warning,
+                $"External image {imageIndex} ({uri}) is rejected: {error}",
+                "Image",
+                imageIndex
+            )
+        );
+        return null;
     }
 
     /// <summary>
