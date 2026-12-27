@@ -10,6 +10,10 @@ namespace HelixToolkit.Nex.glTF.Tests.Unit;
 [TestClass]
 public class UntrustedFileTests
 {
+    private const uint Magic = 0x46546C67;
+    private const uint JsonChunk = 0x4E4F534A;
+    private const uint BinChunk = 0x004E4942;
+
     private string _directory = null!;
 
     [TestInitialize]
@@ -104,5 +108,92 @@ public class UntrustedFileTests
         var root = Path.GetPathRoot(Path.GetFullPath(_directory))!;
         Assert.IsTrue(ExternalUriResolver.TryResolve(root, "a.bin", false, out var path, out _));
         Assert.AreEqual(Path.Join(root, "a.bin"), path);
+    }
+
+    // ---- GLB container ----
+
+    private static byte[] Glb(uint? totalLength, params (uint Length, uint Type, byte[] Data)[] chunks)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(Magic);
+        writer.Write(2u);
+        writer.Write(totalLength ?? (uint)(12 + chunks.Sum(c => 8 + c.Data.Length)));
+        foreach (var (length, type, data) in chunks)
+        {
+            writer.Write(length);
+            writer.Write(type);
+            writer.Write(data);
+        }
+        return stream.ToArray();
+    }
+
+    private static readonly byte[] _json = Encoding.UTF8.GetBytes(
+        """{"asset":{"version":"2.0"},"buffers":[{"byteLength":4}]}"""
+    );
+
+    private static (uint, uint, byte[]) Json(uint? length = null) =>
+        (length ?? (uint)_json.Length, JsonChunk, _json);
+
+    [TestMethod]
+    [DataRow(0x7FFFFFF0u)]
+    [DataRow(0xFFFFFFFFu)]
+    [DataRow(1000u)]
+    public void Import_GlbJsonChunkLongerThanFile_IsRejected(uint length)
+    {
+        AssertError(new Importer().Import(WriteModel("a.glb", Glb(null, Json(length))), null!), "chunk declares");
+        // The container is detected by content, not only by extension
+        AssertError(new Importer().Import(WriteModel("a.gltf", Glb(null, Json(length))), null!), "chunk declares");
+        // A total length that agrees with the chunk does not help
+        AssertError(
+            new Importer().Import(WriteModel("b.glb", Glb(uint.MaxValue, Json(length))), null!),
+            "header declares"
+        );
+    }
+
+    [TestMethod]
+    [DataRow(0x7FFFFFF0u)]
+    [DataRow(0xFFFFFFFFu)]
+    [DataRow(5u)]
+    public void Import_GlbBinaryChunkLongerThanFile_IsRejected(uint length)
+    {
+        var glb = Glb(null, Json(), (length, BinChunk, new byte[4]));
+        AssertError(new Importer().Import(WriteModel("a.glb", glb), null!), "chunk declares");
+    }
+
+    [TestMethod]
+    public void ReadBinaryChunk_ReturnsOnlyTheBinaryChunk()
+    {
+        byte[] data = [1, 2, 3, 4];
+        Assert.AreSequenceEqual(
+            data,
+            GlbContainer.ReadBinaryChunk(WriteModel("a.glb", Glb(null, Json(), (4, BinChunk, data))))
+        );
+        // Unknown chunks are ignored
+        Assert.AreSequenceEqual(
+            data,
+            GlbContainer.ReadBinaryChunk(
+                WriteModel("b.glb", Glb(null, Json(), (4, 0x12345678, new byte[4]), (4, BinChunk, data)))
+            )
+        );
+        Assert.IsEmpty(GlbContainer.ReadBinaryChunk(WriteModel("c.glb", Glb(null, Json()))));
+    }
+
+    [TestMethod]
+    public void ValidateGlb_MalformedHeader_Throws()
+    {
+        void AssertInvalid(byte[] glb)
+        {
+            using var stream = new MemoryStream(glb);
+            Assert.ThrowsExactly<InvalidDataException>(() => GlbContainer.Validate(stream));
+        }
+
+        AssertInvalid([]);
+        AssertInvalid(Glb(null, Json())[..16]);
+        AssertInvalid(Glb(null, (4, BinChunk, new byte[4])));
+        AssertInvalid(Glb(0, Json()));
+        var version = Glb(null, Json());
+        version[4] = 1;
+        AssertInvalid(version);
     }
 }

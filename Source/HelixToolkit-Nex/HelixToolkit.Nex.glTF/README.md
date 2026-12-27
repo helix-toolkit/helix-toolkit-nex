@@ -126,7 +126,7 @@ README; the glTF importer is its primary consumer.
 
 ## Architecture Notes
 
-- **Untrusted files**: buffers and images are only loaded from the model's directory and the directories below it, unless `ImporterConfig.AllowExternalFilesOutsideModelDirectory` is set. Violations are reported as diagnostics.
+- **Untrusted files**: buffers and images are only loaded from the model's directory and the directories below it, unless `ImporterConfig.AllowExternalFilesOutsideModelDirectory` is set. GLB chunk lengths are validated before they are read. Violations are reported as diagnostics.
 - **Deferred scene building**: The scene graph is constructed via `SceneCommandBuffer` (record on any thread, flush on the owning thread), keeping world mutation single-threaded.
 - **Dependencies**: `HelixToolkit.Nex.Scene` (nodes), `HelixToolkit.Nex.Engine` (`WorldDataProvider`, mesh/light components), `HelixToolkit.Nex.Material` (material properties), and `HelixToolkit.Nex.Repository` (GPU resources).
 - **Resource management**: `ResourceManifest` tracks GPU resources created during import. Ownership transfers to `ImportResult` on successful completion; otherwise dispose the `PreparedImport`.
