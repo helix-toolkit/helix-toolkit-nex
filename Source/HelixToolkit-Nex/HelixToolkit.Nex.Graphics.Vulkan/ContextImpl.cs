@@ -104,7 +104,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
             return ResultCode.RuntimeError;
         }
 
-        if (offset + size > (uint)buf.BufferSize)
+        if ((uint64_t)offset + size > buf.BufferSize)
         {
             _logger.LogError(
                 "Buffer upload out of range: offset {OFFSET}, size {SIZE}, buffer size {BUFFER_SIZE}",
@@ -209,7 +209,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
             return ResultCode.RuntimeError;
         }
 
-        if (offset + size > buf.BufferSize)
+        if ((uint64_t)offset + size > buf.BufferSize)
         {
             _logger.LogError(
                 "Buffer download out of range: offset {OFFSET}, size {SIZE}, buffer size {BUFFER_SIZE}",
@@ -912,6 +912,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
             );
             if (res != ResultCode.Ok)
             {
+                new TextureResource(this, handle).Dispose();
                 return res;
             }
             if (desc.GenerateMipmaps)

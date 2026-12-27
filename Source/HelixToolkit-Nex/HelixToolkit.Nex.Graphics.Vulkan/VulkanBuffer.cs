@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace HelixToolkit.Nex.Graphics.Vulkan;
 
 internal sealed class VulkanBuffer : IDisposable
@@ -223,7 +225,16 @@ internal sealed class VulkanBuffer : IDisposable
             return ResultCode.InvalidState;
         }
 
-        HxDebug.Assert(offset + size <= BufferSize);
+        if ((uint64_t)offset + size > BufferSize)
+        {
+            _logger.LogError(
+                "Buffer access out of range: offset {OFFSET}, size {SIZE}, buffer size {BUFFER_SIZE}",
+                offset,
+                size,
+                BufferSize
+            );
+            return ResultCode.ArgumentOutOfRange;
+        }
 
         unsafe
         {
@@ -233,8 +244,7 @@ internal sealed class VulkanBuffer : IDisposable
             }
             else
             {
-                Span<byte> dest = new((byte*)_mappedPtr.ToPointer() + (long)offset, (int)size);
-                dest.Clear();
+                NativeMemory.Clear((byte*)_mappedPtr.ToPointer() + offset, size);
             }
         }
 
@@ -258,7 +268,16 @@ internal sealed class VulkanBuffer : IDisposable
             return ResultCode.InvalidState;
         }
 
-        HxDebug.Assert(offset + size <= BufferSize);
+        if ((uint64_t)offset + size > BufferSize)
+        {
+            _logger.LogError(
+                "Buffer access out of range: offset {OFFSET}, size {SIZE}, buffer size {BUFFER_SIZE}",
+                offset,
+                size,
+                BufferSize
+            );
+            return ResultCode.ArgumentOutOfRange;
+        }
 
         if (!_isCoherentMemory)
         {

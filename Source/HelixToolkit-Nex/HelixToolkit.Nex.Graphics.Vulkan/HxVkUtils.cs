@@ -530,7 +530,11 @@ internal class HxVkUtils
         return ResultCode.Ok;
     }
 
-    public static uint32_t GetTextureBytesPerLayer(
+    /// <summary>
+    /// Gets the size in bytes of one layer of a mip level. The result is 64-bit because a layer of
+    /// a large texture can exceed 4 GiB.
+    /// </summary>
+    public static uint64_t GetTextureBytesPerLayer(
         uint32_t width,
         uint32_t height,
         Format format,
@@ -544,17 +548,20 @@ internal class HxVkUtils
 
         if (!props.Compressed)
         {
-            return props.BytesPerBlock * levelWidth * levelHeight;
+            return (uint64_t)props.BytesPerBlock * levelWidth * levelHeight;
         }
 
         uint32_t blockWidth = Math.Max(props.BlockWidth, 1u);
         uint32_t blockHeight = Math.Max(props.BlockHeight, 1u);
         uint32_t widthInBlocks = (levelWidth + blockWidth - 1) / blockWidth;
         uint32_t heightInBlocks = (levelHeight + blockHeight - 1) / blockHeight;
-        return widthInBlocks * heightInBlocks * props.BytesPerBlock;
+        return (uint64_t)widthInBlocks * heightInBlocks * props.BytesPerBlock;
     }
 
-    public static uint32_t GetTextureBytesPerPlane(
+    /// <summary>
+    /// Gets the size in bytes of one plane of the first mip level of a layer.
+    /// </summary>
+    public static uint64_t GetTextureBytesPerPlane(
         uint32_t width,
         uint32_t height,
         Format format,
@@ -567,8 +574,8 @@ internal class HxVkUtils
 
         return format switch
         {
-            Format.YUV_NV12 => width * height / (plane + 1),
-            Format.YUV_420p => width * height / (plane != 0 ? 4u : 1u),
+            Format.YUV_NV12 => (uint64_t)width * height / (plane + 1),
+            Format.YUV_420p => (uint64_t)width * height / (plane != 0 ? 4u : 1u),
             _ => GetTextureBytesPerLayer(width, height, format, 0),
         };
     }
