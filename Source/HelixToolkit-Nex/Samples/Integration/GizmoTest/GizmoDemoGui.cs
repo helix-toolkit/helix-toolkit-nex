@@ -13,7 +13,7 @@ using Gui = ImGuiNET.ImGui;
 /// </summary>
 internal sealed partial class GizmoDemo
 {
-    private void DrawGui(int width, int height, Handle<Texture> offscreenTex)
+    private void DrawGui(float width, float height, Handle<Texture> offscreenTex)
     {
         if (Gui.BeginMainMenuBar())
         {
