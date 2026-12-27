@@ -120,6 +120,44 @@ public sealed class CommandBufferDiscardTests
         Assert.AreEqual((1, 1, 1), (first, failing, last));
     }
 
+    /// <summary>
+    /// Without a dedicated transfer queue, uploads are submitted to the graphics queue.
+    /// </summary>
+    [TestMethod]
+    public unsafe void TransferQueue_UploadsData()
+    {
+        using var context = CreateContext();
+        var data = new byte[1024];
+        new Random(1).NextBytes(data);
+        context
+            .CreateBuffer(
+                new BufferDesc { DataSize = (uint)data.Length, Usage = BufferUsageBits.Storage },
+                out var buffer,
+                "Upload target"
+            )
+            .CheckResult();
+        using (buffer)
+        {
+            // Not the queue of the context, which exists only with a dedicated transfer queue
+            using (var queue = new VulkanTransferQueue(context))
+            {
+                var upload = queue.EnqueueBufferUpload(buffer.Handle, 0, data, (uint)data.Length).Task;
+                Assert.IsTrue(upload.Wait(TimeSpan.FromSeconds(10)), "The upload never completed.");
+                Assert.AreEqual(ResultCode.Ok, upload.Result.Result);
+            }
+            if (context.HasDedicatedTransferQueue)
+            {
+                return; // Reading the buffer back would need an ownership transfer
+            }
+            var downloaded = new byte[data.Length];
+            fixed (byte* p = downloaded)
+            {
+                context.Download(buffer.Handle, (nint)p, (uint)data.Length, 0).CheckResult();
+            }
+            CollectionAssert.AreEqual(data, downloaded);
+        }
+    }
+
     [TestMethod]
     public void Dispose_CompletesQueuedUploads()
     {

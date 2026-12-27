@@ -240,13 +240,14 @@ internal sealed partial class VulkanContext
 
     public VulkanStagingDevice? StagingDevice => _stagingDevice;
 
-    public DeviceQueues GraphicsQueue { get; } = new();
+    public DeviceQueues GraphicsQueue => DeviceQueues;
 
     /// <summary>
-    /// Guards every call that uses the shared graphics <see cref="VkQueue"/> (<c>vkQueueSubmit2</c>
-    /// from the render and upload command instances, and <c>vkQueuePresentKHR</c>). Vulkan requires
-    /// external synchronization of a queue, and background import threads submit uploads while the
-    /// render thread presents. Held only around the queue call itself, never across a fence wait.
+    /// Guards every call that uses the shared graphics <see cref="VkQueue"/>: all submits (including
+    /// those of <see cref="VulkanTransferQueue"/> when the device has no dedicated transfer queue),
+    /// presents and <c>vkDeviceWaitIdle</c>. Vulkan requires external synchronization of a queue, and
+    /// background import threads submit uploads while the render thread presents. Held only around
+    /// the call itself, never across a fence wait.
     /// </summary>
     internal object GraphicsQueueLock { get; } = new();
 

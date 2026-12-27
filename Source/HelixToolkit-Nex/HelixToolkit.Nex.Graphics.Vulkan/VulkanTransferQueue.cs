@@ -38,6 +38,12 @@ internal sealed class VulkanTransferQueue : IDisposable
     private readonly uint32_t _graphicsQueueFamilyIndex;
     private readonly bool _needsOwnershipTransfer;
 
+    /// <summary>
+    /// Guards submits to the queue. This is <see cref="VulkanContext.GraphicsQueueLock"/> when uploads
+    /// share the graphics queue, and a private lock when there is a dedicated transfer queue.
+    /// </summary>
+    private readonly object _queueSubmitLock;
+
     // Staging buffer for CPU→GPU copies
     private BufferResource _stagingBuffer = BufferResource.Null;
     private uint32_t _stagingBufferOffset = 0;
@@ -145,6 +151,7 @@ internal sealed class VulkanTransferQueue : IDisposable
             _transferQueueFamilyIndex = ctx.DeviceQueues.TransferQueueFamilyIndex;
             _transferQueue = ctx.DeviceQueues.TransferQueue;
             _needsOwnershipTransfer = true;
+            _queueSubmitLock = new();
             _logger.LogInformation(
                 "Using dedicated transfer queue (family {INDEX})",
                 _transferQueueFamilyIndex
@@ -155,6 +162,7 @@ internal sealed class VulkanTransferQueue : IDisposable
             _transferQueueFamilyIndex = _graphicsQueueFamilyIndex;
             _transferQueue = ctx.DeviceQueues.GraphicsQueue;
             _needsOwnershipTransfer = false;
+            _queueSubmitLock = ctx.GraphicsQueueLock;
             _logger.LogInformation(
                 "Using graphics queue for async transfers (no dedicated transfer queue)"
             );
@@ -599,7 +607,10 @@ internal sealed class VulkanTransferQueue : IDisposable
 
             lock (_lock)
             {
-                _deviceApi.vkQueueSubmit2(_transferQueue, 1, &si, slot.Fence).CheckResult();
+                lock (_queueSubmitLock)
+                {
+                    _deviceApi.vkQueueSubmit2(_transferQueue, 1, &si, slot.Fence).CheckResult();
+                }
                 slot.Submitted = true;
             }
         }
