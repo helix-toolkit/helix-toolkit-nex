@@ -30,7 +30,8 @@ public static class TextureCreator
     /// </param>
     /// <returns>A <see cref="TextureResource"/> representing the created GPU texture.</returns>
     /// <exception cref="InvalidOperationException">
-    /// Thrown when <paramref name="image"/>'s format is <see cref="Format.Invalid"/>.
+    /// Thrown when <paramref name="image"/>'s format is <see cref="Format.Invalid"/>, or when the
+    /// texture cannot be created or uploaded.
     /// </exception>
     public static TextureResource CreateTexture(
         IContext context,
@@ -53,30 +54,46 @@ public static class TextureCreator
             includeData: !uploadLayers,
             generateMipmaps: generateMipmaps
         );
-        context.CreateTexture(desc, out var texture, debugName).CheckResult();
-        if (uploadLayers)
+        // The mipmaps are generated below, so the context must not do it on the calling thread
+        bool needsMipmaps = desc.GenerateMipmaps;
+        desc.GenerateMipmaps = false;
+        ThrowOnFailure(context.CreateTexture(desc, out var texture, debugName), "create");
+        try
         {
-            for (int layer = 0; layer < image.Description.ArraySize; layer++)
+            if (uploadLayers)
             {
-                var (range, data, size) = GetLayer(image, layer);
-                var result = context.Upload(texture.Handle, range, data, (size_t)size);
-                if (result != ResultCode.Ok)
+                for (int layer = 0; layer < image.Description.ArraySize; layer++)
                 {
-                    texture.Dispose();
-                    result.CheckResult();
+                    var (range, data, size) = GetLayer(image, layer);
+                    ThrowOnFailure(
+                        context.Upload(texture.Handle, range, data, (size_t)size),
+                        "upload"
+                    );
                 }
             }
+            if (needsMipmaps)
+            {
+                // Defer generation to the render thread when a scheduler is provided; otherwise
+                // generate inline (e.g. when called directly outside the engine render path).
+                if (scheduleMipmapGeneration is not null)
+                    scheduleMipmapGeneration(texture.Handle);
+                else
+                    context.GenerateMipmap(texture.Handle, out _);
+            }
         }
-        if (desc.GenerateMipmaps)
+        catch
         {
-            // Defer generation to the render thread when a scheduler is provided; otherwise
-            // generate inline (e.g. when called directly outside the engine render path).
-            if (scheduleMipmapGeneration is not null)
-                scheduleMipmapGeneration(texture.Handle);
-            else
-                context.GenerateMipmap(texture.Handle, out _);
+            texture.Dispose();
+            throw;
         }
         return texture;
+    }
+
+    // CheckResult only logs in Release builds, which would return an unusable texture
+    private static void ThrowOnFailure(ResultCode result, string operation)
+    {
+        if (result.HasError())
+            throw new InvalidOperationException($"Failed to {operation} the texture: {result}");
     }
 
     /// <summary>
@@ -141,9 +158,11 @@ public static class TextureCreator
     /// <returns>
     /// An <see cref="AsyncUploadHandle{TextureHandle}"/> that completes when both the pixel upload
     /// and, if <paramref name="generateMipmaps"/> is <c>true</c>, mipmap generation have finished.
+    /// When it fails, the texture is disposed and the returned texture handle is empty.
     /// </returns>
     /// <exception cref="InvalidOperationException">
-    /// Thrown when <paramref name="image"/>'s format is <see cref="Format.Invalid"/>.
+    /// Thrown when <paramref name="image"/>'s format is <see cref="Format.Invalid"/>, or when the
+    /// texture cannot be created.
     /// </exception>
     public static AsyncUploadHandle<TextureHandle> CreateTextureAsync(
         IContext context,
@@ -165,13 +184,35 @@ public static class TextureCreator
 
         // Create texture without initial data
         var desc = BuildTextureDesc(image, includeData: false, generateMipmaps: generateMipmaps);
-        context.CreateTexture(desc, out var texture, debugName).CheckResult();
-        var handle = texture.Handle;
+        ThrowOnFailure(context.CreateTexture(desc, out var texture, debugName), "create");
 
-        var uploadHandle = UploadLayersAsync(context, image, handle);
-        return desc.GenerateMipmaps
-            ? ChainMipmapGeneration(context, uploadHandle, handle, scheduleMipmapGeneration)
-            : uploadHandle;
+        var uploadHandle = UploadOrDispose(
+            context,
+            image,
+            texture,
+            desc.GenerateMipmaps,
+            scheduleMipmapGeneration
+        );
+        // The caller only gets the handle, so a texture that failed to upload is disposed here
+        if (!uploadHandle.IsCompleted)
+        {
+            var checkedHandle = new AsyncUploadHandle<TextureHandle>();
+            uploadHandle.Task.ContinueWith(
+                t =>
+                {
+                    var (result, handle) = DisposeOnFailure(t.Result.Result, texture);
+                    checkedHandle.Complete(result, handle);
+                },
+                TaskScheduler.Default
+            );
+            return checkedHandle;
+        }
+        if (uploadHandle.Result == ResultCode.Ok)
+        {
+            return uploadHandle;
+        }
+        var (failure, noHandle) = DisposeOnFailure(uploadHandle.Result, texture);
+        return AsyncUploadHandle<TextureHandle>.CreateCompleted(failure, noHandle);
     }
 
     /// <summary>
@@ -256,14 +297,15 @@ public static class TextureCreator
             texture?.Dispose();
             return (createResult, TextureResource.Null, null!);
         }
-        var handle = texture.Handle;
 
-        var uploadHandle = UploadLayersAsync(context, image, handle);
-        var finalHandle = desc.GenerateMipmaps
-            ? ChainMipmapGeneration(context, uploadHandle, handle, scheduleMipmapGeneration)
-            : uploadHandle;
-
-        return (ResultCode.Ok, texture, finalHandle);
+        var uploadHandle = UploadOrDispose(
+            context,
+            image,
+            texture,
+            desc.GenerateMipmaps,
+            scheduleMipmapGeneration
+        );
+        return (ResultCode.Ok, texture, uploadHandle);
     }
 
     /// <summary>
@@ -411,7 +453,52 @@ public static class TextureCreator
     }
 
     /// <summary>
-    /// Uploads every array layer with a request of its own. A volume is a single request.
+    /// Starts the upload of all layers, followed by the mipmap generation. The texture is disposed when
+    /// the upload cannot be started, for example because there is not enough memory.
+    /// </summary>
+    private static AsyncUploadHandle<TextureHandle> UploadOrDispose(
+        IContext context,
+        Image image,
+        TextureResource texture,
+        bool generateMipmaps,
+        Action<TextureHandle>? scheduleMipmapGeneration
+    )
+    {
+        try
+        {
+            var uploadHandle = UploadLayersAsync(context, image, texture.Handle);
+            return generateMipmaps
+                ? ChainMipmapGeneration(
+                    context,
+                    uploadHandle,
+                    texture.Handle,
+                    scheduleMipmapGeneration
+                )
+                : uploadHandle;
+        }
+        catch
+        {
+            texture.Dispose();
+            throw;
+        }
+    }
+
+    private static (ResultCode Result, TextureHandle Handle) DisposeOnFailure(
+        ResultCode result,
+        TextureResource texture
+    )
+    {
+        if (result == ResultCode.Ok)
+        {
+            return (result, texture.Handle);
+        }
+        texture.Dispose();
+        return (result, default);
+    }
+
+    /// <summary>
+    /// Uploads every array layer with a request of its own. A volume is a single request. The returned
+    /// handle completes after all of them, with the result of the first one that failed.
     /// </summary>
     private static AsyncUploadHandle<TextureHandle> UploadLayersAsync(
         IContext context,
@@ -419,16 +506,37 @@ public static class TextureCreator
         TextureHandle handle
     )
     {
-        var uploadHandle = AsyncUploadHandle<TextureHandle>.CreateCompleted(ResultCode.Ok, handle);
+        var uploads = new Task<(ResultCode Result, TextureHandle Handle)>[
+            image.Description.ArraySize
+        ];
         for (int layer = 0; layer < image.Description.ArraySize; layer++)
         {
             var (range, data, size) = GetLayer(image, layer);
             // The image can be disposed before the upload runs
             var pixelData = new byte[size];
             System.Runtime.InteropServices.Marshal.Copy(data, pixelData, 0, size);
-            uploadHandle = context.UploadAsync<byte>(in handle, range, pixelData, (size_t)size);
+            var upload = context.UploadAsync<byte>(in handle, range, pixelData, (size_t)size);
+            if (uploads.Length == 1)
+            {
+                return upload;
+            }
+            uploads[layer] = upload.Task;
         }
-        return uploadHandle;
+
+        var combined = new AsyncUploadHandle<TextureHandle>();
+        Task.WhenAll(uploads)
+            .ContinueWith(
+                t =>
+                {
+                    var result = t.IsCompletedSuccessfully
+                        ? t.Result.Select(r => r.Result)
+                            .FirstOrDefault(r => r != ResultCode.Ok, ResultCode.Ok)
+                        : ResultCode.RuntimeError;
+                    combined.Complete(result, handle);
+                },
+                TaskScheduler.Default
+            );
+        return combined;
     }
 
     private static TextureDesc BuildTextureDesc(

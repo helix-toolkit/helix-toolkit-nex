@@ -97,6 +97,12 @@ public class MockContext : IContext
     }
 
     /// <summary>
+    /// Gets or sets a function that decides the result of a texture upload, to test failures. Uploads
+    /// succeed when it is <see langword="null"/> (the default).
+    /// </summary>
+    public Func<TextureRangeDesc, ResultCode>? TextureUploadResult { get; set; }
+
+    /// <summary>
     /// Gets whether the context has been disposed.
     /// </summary>
     public bool IsDisposed { get; private set; } = false;
@@ -567,7 +573,7 @@ public class MockContext : IContext
 
         // Mock: store upload info for validation
         textureData.UploadCount++;
-        return ResultCode.Ok;
+        return TextureUploadResult?.Invoke(range) ?? ResultCode.Ok;
     }
 
     public ResultCode Download(

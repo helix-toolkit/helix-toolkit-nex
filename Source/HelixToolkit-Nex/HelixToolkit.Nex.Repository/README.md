@@ -116,6 +116,8 @@ var textureRepo = new TextureRepository(context);
 var textureRef = await textureRepo.GetOrCreateFromFileAsync("path/to/texture.png", generateMipmaps: true);
 ```
 
+The asynchronous methods throw an `InvalidOperationException` when the texture cannot be created or uploaded, and do not keep it in the cache. Concurrent asynchronous requests for the same texture share one upload and its result. `TryGet` and the synchronous methods can return a texture whose upload has not finished yet.
+
 ## Architecture Notes
 
 - **Design Patterns**: The repository pattern is used extensively to manage resource caching. Each repository type (e.g., `SamplerRepository`, `ShaderRepository`, `TextureRepository`) implements a specific interface, providing a consistent API for resource management.
