@@ -141,6 +141,9 @@ public class TextureLoadingTests
     [DataRow(TextureDimension.TextureCube, 6, 1, false)]
     [DataRow(TextureDimension.TextureCube, 6, 6, false)]
     [DataRow(TextureDimension.TextureCube, 6, 6, true)]
+    [DataRow(TextureDimension.TextureCube, 12, 1, false)]
+    [DataRow(TextureDimension.TextureCube, 12, 3, false)]
+    [DataRow(TextureDimension.TextureCube, 12, 3, true)]
     public async Task LayersAndMipLevels_KeepTheirData(
         TextureDimension dimension,
         int arraySize,
@@ -150,6 +153,29 @@ public class TextureLoadingTests
     {
         using var image = CreateRandomImage(dimension, 1, arraySize, mipLevels);
         await AssertRoundTrips(image, useAsync);
+    }
+
+    [TestMethod]
+    [DataRow(0u, 6u, ResultCode.Ok)]
+    [DataRow(6u, 6u, ResultCode.Ok)]
+    [DataRow(0u, 12u, ResultCode.Ok)]
+    [DataRow(0u, 0u, ResultCode.ArgumentError)]
+    [DataRow(0u, 1u, ResultCode.ArgumentError)]
+    [DataRow(0u, 8u, ResultCode.ArgumentError)]
+    public void CubeViews_CountFaces(uint layer, uint numLayers, ResultCode expected)
+    {
+        using var image = CreateRandomImage(TextureDimension.TextureCube, 1, 12, 1);
+        using var texture = TextureCreator.CreateTexture(_context!, image);
+        var result = _context!.CreateTextureView(
+            texture.Handle,
+            new TextureViewDesc { Type = TextureType.TextureCube, Layer = layer, NumLayers = numLayers },
+            out var view
+        );
+        using (view)
+        {
+            Assert.AreEqual(expected, result);
+            Assert.AreEqual(expected == ResultCode.Ok, view.Valid);
+        }
     }
 
     [TestMethod]

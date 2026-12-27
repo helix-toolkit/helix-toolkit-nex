@@ -200,7 +200,7 @@ public struct TextureDesc()
     };
 
     /// <summary>
-    /// The number of array layers. For cube textures, this must be a multiple of 6. Defaults to 1.
+    /// The number of array layers. For cube textures, this is the number of cubes, not of faces. Defaults to 1.
     /// </summary>
     public uint32_t NumLayers = 1;
 
@@ -264,12 +264,13 @@ public struct TextureViewDesc()
     public TextureType Type = TextureType.Texture2D;
 
     /// <summary>
-    /// The starting array layer index for the view.
+    /// The starting array layer index for the view. Each face of a cube texture is a layer.
     /// </summary>
     public uint32_t Layer;
 
     /// <summary>
-    /// The number of array layers in the view. Defaults to 1.
+    /// The number of array layers in the view. Defaults to 1. A cube view needs 6 layers per cube: 6 for a
+    /// single cube, or a larger multiple of 6 for an array of cubes.
     /// </summary>
     public uint32_t NumLayers = 1;
 
