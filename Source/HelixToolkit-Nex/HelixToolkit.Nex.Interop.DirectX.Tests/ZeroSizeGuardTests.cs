@@ -9,6 +9,7 @@ namespace HelixToolkit.Nex.Tests.Interop;
 /// </summary>
 [TestClass]
 [TestCategory("GPURequired")]
+[TestCategory("HardwareGPURequired")]
 public class ZeroSizeGuardTests
 {
     private D3D11DeviceManager _d3d11 = null!;
