@@ -229,11 +229,12 @@ internal sealed class AnimationConverter(AccessorReader reader, List<ImportDiagn
             _ => AnimationInterpolation.Linear,
         };
         var elementCount = interpolation == AnimationInterpolation.CubicSpline ? times.Length * 3 : times.Length;
-        if (values.Length != elementCount * weightCount)
+        var expectedCount = (long)elementCount * weightCount;
+        if (values.Length != expectedCount)
         {
             Warn(
                 animationIndex,
-                $"Animation '{name}' sampler {samplerIndex} has {values.Length} weights, expected {elementCount * weightCount} for {weightCount} morph targets. The sampler is skipped."
+                $"Animation '{name}' sampler {samplerIndex} has {values.Length} weights, expected {expectedCount} for {weightCount} morph targets. The sampler is skipped."
             );
             return null;
         }
