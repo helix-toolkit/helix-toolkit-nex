@@ -375,4 +375,114 @@ public class UntrustedFileTests
         );
         Assert.HasCount(1, diagnostics);
     }
+
+    // ---- Node hierarchy ----
+
+    private static async Task<(int NodeCount, List<ImportDiagnostic> Diagnostics)> Build(
+        bool useAsync,
+        int[] roots,
+        params int[][] children
+    )
+    {
+        var model = new Gltf
+        {
+            Scene = 0,
+            Scenes = [new glTFLoader.Schema.Scene { Nodes = roots }],
+            Nodes = [.. children.Select(c => new glTFLoader.Schema.Node { Children = c.Length == 0 ? null : c })],
+        };
+        using var world = HelixToolkit.Nex.ECS.World.CreateWorld();
+        var diagnostics = new List<ImportDiagnostic>();
+        using var geometries = new StubGeometryManager();
+        using var textures = new StubTextureRepository();
+        using var samplers = new StubSamplerRepository(StubSamplerRepositoryMode.MockContextBacked);
+        using var materials = new StubMaterialPropertyManager();
+        var manifest = new ResourceManifest();
+        var textureLoader = new TextureLoader(
+            textures,
+            samplers,
+            Path.GetTempPath(),
+            model,
+            [],
+            diagnostics,
+            manifest,
+            "session"
+        );
+        var builder = new SceneBuilder(
+            world,
+            CreateMeshConverter(model, geometries, diagnostics),
+            new MaterialConverter(materials, textureLoader, diagnostics, manifest),
+            new LightConverter(diagnostics, ImporterConfig.Default),
+            diagnostics,
+            ImporterConfig.Default
+        );
+        var recording = useAsync
+            ? await builder.RecordSceneAsync(model, 0)
+            : builder.RecordScene(model, 0);
+        recording.Buffer.Flush(world);
+        // Without the root node of the scene
+        return (recording.Buffer.MaterializedNodes.Count - 1, diagnostics);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task NodeCycles_AreReportedAndCut(bool useAsync)
+    {
+        var (count, diagnostics) = await Build(useAsync, [0], [0]);
+        Assert.AreEqual(1, count);
+        Assert.HasCount(1, diagnostics);
+        Assert.AreEqual(DiagnosticSeverity.Error, diagnostics[0].Severity);
+
+        (count, diagnostics) = await Build(useAsync, [0], [1], [2], [0]);
+        Assert.AreEqual(3, count);
+        Assert.HasCount(1, diagnostics);
+
+        (count, diagnostics) = await Build(useAsync, [0, 0], [1], []);
+        Assert.AreEqual(2, count);
+        Assert.HasCount(1, diagnostics);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task SharedNodes_DoNotMultiply(bool useAsync)
+    {
+        // Every node references the next one twice: 2^40 nodes when expanded
+        var children = Enumerable.Range(1, 40).Select(i => new[] { i, i }).Append([]).ToArray();
+        var (count, diagnostics) = await Build(useAsync, [0], children);
+        Assert.AreEqual(41, count);
+        Assert.HasCount(40, diagnostics);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void DeepHierarchy_IsCutBeforeTheStackOverflows(bool useAsync)
+    {
+        var children = Enumerable.Range(1, 100_000).Select(i => new[] { i }).Append([]).ToArray();
+        var count = 0;
+        List<ImportDiagnostic> diagnostics = [];
+        Exception? exception = null;
+        // The main thread of a Windows application has 1 MB of stack by default
+        var thread = new Thread(
+            () =>
+            {
+                try
+                {
+                    (count, diagnostics) = Build(useAsync, [0], children).GetAwaiter().GetResult();
+                }
+                catch (Exception ex)
+                {
+                    exception = ex;
+                }
+            },
+            1024 * 1024
+        );
+        thread.Start();
+        thread.Join();
+
+        Assert.IsNull(exception, exception?.ToString());
+        Assert.AreEqual(SceneBuilder.MaxNodeDepth, count);
+        Assert.HasCount(1, diagnostics);
+    }
 }

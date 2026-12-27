@@ -262,9 +262,13 @@ internal sealed class SceneBuilder
         // Iterate over the scene's top-level node indices, preserving order
         if (scene.Nodes != null)
         {
+            var recorded = new HashSet<int>();
             foreach (int nodeIndex in scene.Nodes)
             {
-                RecordNode(buffer, model, nodeIndex, rootHandle);
+                if (CanRecordNode(recorded, nodeIndex, 0))
+                {
+                    RecordNode(buffer, model, nodeIndex, rootHandle, recorded);
+                }
             }
         }
 
@@ -316,9 +320,14 @@ internal sealed class SceneBuilder
 
         if (scene.Nodes != null)
         {
+            var recorded = new HashSet<int>();
             foreach (int nodeIndex in scene.Nodes)
             {
-                await RecordNodeAsync(buffer, model, nodeIndex, rootHandle, ct).ConfigureAwait(false);
+                if (CanRecordNode(recorded, nodeIndex, 0))
+                {
+                    await RecordNodeAsync(buffer, model, nodeIndex, rootHandle, ct, recorded)
+                        .ConfigureAwait(false);
+                }
             }
         }
 
@@ -335,7 +344,9 @@ internal sealed class SceneBuilder
         Gltf model,
         int nodeIndex,
         DeferredNode parent,
-        CancellationToken ct
+        CancellationToken ct,
+        HashSet<int>? recorded = null,
+        int depth = 0
     )
     {
         ct.ThrowIfCancellationRequested();
@@ -356,6 +367,8 @@ internal sealed class SceneBuilder
             return placeholder;
         }
         var gltfNode = model.Nodes[nodeIndex];
+        recorded ??= [];
+        recorded.Add(nodeIndex);
 
         var resolvedLight = ResolveNodeLight(gltfNode, nodeIndex, out var lightIndex);
 
@@ -458,12 +471,56 @@ internal sealed class SceneBuilder
         {
             foreach (int childIndex in gltfNode.Children)
             {
-                await RecordNodeAsync(buffer, model, childIndex, handle, ct).ConfigureAwait(false);
+                if (CanRecordNode(recorded, childIndex, depth + 1))
+                {
+                    await RecordNodeAsync(buffer, model, childIndex, handle, ct, recorded, depth + 1)
+                        .ConfigureAwait(false);
+                }
             }
         }
 
         return handle;
     }
+
+    /// <summary>
+    /// The deepest supported node hierarchy. Nodes are recorded recursively, so an unlimited depth
+    /// would let a file overflow the stack, which terminates the process.
+    /// </summary>
+    internal const int MaxNodeDepth = 512;
+
+    /// <summary>
+    /// Checks that a node can be added to the hierarchy. glTF node hierarchies are strict trees: a
+    /// node that occurs again is part of a cycle or has several parents. Both are rejected, since
+    /// repeated shared nodes would also let a small file create an exponential number of nodes.
+    /// </summary>
+    private bool CanRecordNode(HashSet<int> recorded, int nodeIndex, int depth)
+    {
+        string reason;
+        if (recorded.Contains(nodeIndex))
+        {
+            reason = "is referenced more than once, but the node hierarchy must be a tree without cycles";
+        }
+        else if (depth >= MaxNodeDepth)
+        {
+            reason = $"exceeds the maximum hierarchy depth of {MaxNodeDepth}";
+        }
+        else
+        {
+            return true;
+        }
+        _diagnostics.Add(
+            new ImportDiagnostic(
+                DiagnosticSeverity.Error,
+                $"Node {nodeIndex} {reason}. Skipping this reference.",
+                "Node",
+                nodeIndex
+            )
+        );
+        return false;
+    }
+
+    /// <summary>
+    /// Records a glTF node subtree and immediately materializes it on this builder's world.
     /// This is a convenience that records and materializes in one call on the calling (owning)
     /// thread; it does not parse the document-level lights (use <see cref="RecordScene"/> or
     /// <see cref="BuildScene"/> for full-scene light resolution).
@@ -490,12 +547,16 @@ internal sealed class SceneBuilder
     /// <param name="model">The deserialized glTF model.</param>
     /// <param name="nodeIndex">The index of the node in the glTF Nodes array.</param>
     /// <param name="parent">The deferred handle of the parent node to attach this node to.</param>
+    /// <param name="recorded">The indices of the nodes recorded so far, or null to start a new hierarchy.</param>
+    /// <param name="depth">The depth of the node in the hierarchy.</param>
     /// <returns>The deferred handle of the recorded node.</returns>
     internal DeferredNode RecordNode(
         SceneCommandBuffer buffer,
         Gltf model,
         int nodeIndex,
-        DeferredNode parent
+        DeferredNode parent,
+        HashSet<int>? recorded = null,
+        int depth = 0
     )
     {
         if (model.Nodes == null || nodeIndex < 0 || nodeIndex >= model.Nodes.Length)
@@ -514,6 +575,8 @@ internal sealed class SceneBuilder
             return placeholder;
         }
         var gltfNode = model.Nodes[nodeIndex];
+        recorded ??= [];
+        recorded.Add(nodeIndex);
 
         // Resolve a KHR_lights_punctual light reference (if any) at record time. This validates the
         // reference and emits range/unresolved diagnostics now; the actual light component is set on
@@ -609,7 +672,10 @@ internal sealed class SceneBuilder
         {
             foreach (int childIndex in gltfNode.Children)
             {
-                RecordNode(buffer, model, childIndex, handle);
+                if (CanRecordNode(recorded, childIndex, depth + 1))
+                {
+                    RecordNode(buffer, model, childIndex, handle, recorded, depth + 1);
+                }
             }
         }
 
