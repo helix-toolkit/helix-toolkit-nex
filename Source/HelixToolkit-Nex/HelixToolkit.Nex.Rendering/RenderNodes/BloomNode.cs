@@ -232,6 +232,12 @@ public sealed class BloomNode : RenderNode
                 ),
             dependsOnScreenSize: true
         );
+        // Every node that uses the group registers it, so that no node depends on another one's presence.
+        graph.AddPingPongGroup(
+            PingPongGroups.ColorF16,
+            SystemBufferNames.TextureColorF16A,
+            SystemBufferNames.TextureColorF16B
+        );
         graph.AddPingPongPass(
             RenderStage.Bloom,
             nameof(BloomNode),
