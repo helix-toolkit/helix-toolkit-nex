@@ -810,7 +810,11 @@ internal sealed partial class GizmoDemo : IDisposable
 
         // --- ImGui frame ---
         _imGuiRenderer.BeginFrame(new Vector2(width, height));
-        DrawGui(width, height, _renderContext.FinalOutputTexture);
+        DrawGui(
+            width / _imGuiRenderer.DisplayScale,
+            height / _imGuiRenderer.DisplayScale,
+            _renderContext.FinalOutputTexture
+        );
         _imGuiRenderer.EndFrame();
         _engine.BeginFrame();
         // --- 3D scene (offscreen) ---

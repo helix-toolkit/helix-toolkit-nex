@@ -44,6 +44,12 @@ internal sealed class GizmoApp : Application
         base.HandleResize(width, height);
     }
 
+    protected override void OnDisplayScaleChanged(float scale)
+    {
+        if (_demo?.ImGui is not null && scale != 0)
+            _demo.ImGui.DisplayScale = scale;
+    }
+
     protected override void OnTick()
     {
         _demo?.Render(MainWindow.Size.Width, MainWindow.Size.Height);

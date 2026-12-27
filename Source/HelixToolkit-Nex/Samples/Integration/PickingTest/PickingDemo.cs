@@ -293,7 +293,11 @@ internal sealed class PickingDemo : IDisposable
 
         // --- ImGui frame ---
         _imGuiRenderer.BeginFrame(new Vector2(width, height));
-        DrawGui(width, height, _renderContext.FinalOutputTexture);
+        DrawGui(
+            width / _imGuiRenderer.DisplayScale,
+            height / _imGuiRenderer.DisplayScale,
+            _renderContext.FinalOutputTexture
+        );
         _imGuiRenderer.EndFrame();
         _engine.BeginFrame();
         // --- 3D scene (offscreen) ---
@@ -476,7 +480,7 @@ internal sealed class PickingDemo : IDisposable
         return geo;
     }
 
-    private void DrawGui(int width, int height, Handle<Texture> offscreenTex)
+    private void DrawGui(float width, float height, Handle<Texture> offscreenTex)
     {
         if (Gui.BeginMainMenuBar())
         {
