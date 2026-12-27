@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using HelixToolkit.Nex.Graphics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -146,6 +147,124 @@ public class ImageLoadTests
         Assert.IsNotNull(image);
         Assert.AreEqual(160, image!.Description.Width);
         Assert.AreEqual(160, image.Description.Height);
+    }
+
+    // -------------------------------------------------------------------------
+    // Large arrays are pinned only as long as an image uses them
+    // -------------------------------------------------------------------------
+
+    private static byte[] BuildXbgrDds()
+    {
+        // X8B8G8R8 has no alpha, so its pixels are converted into a new image
+        var data = BuildMinimalDds2D(160, 160);
+        BitConverter.GetBytes(0x40u).CopyTo(data, 80); // DDPF_RGB
+        BitConverter.GetBytes(0u).CopyTo(data, 104); // alpha mask
+        data[128] = 7; // first pixel
+        return data;
+    }
+
+    private static byte[] BuildPng()
+    {
+        using var image = Image.New2D(256, 256, 1, Format.RGBA_UN8);
+        unsafe
+        {
+            // Noise does not compress below the pinning threshold. Opaque, so that it is lossless.
+            var pixels = new Span<byte>((void*)image.DataPointer, image.TotalSizeInBytes);
+            new Random(1).NextBytes(pixels);
+            for (var i = 3; i < pixels.Length; i += 4)
+                pixels[i] = 255;
+        }
+        using var stream = new MemoryStream();
+        image.Save(stream, ImageFileType.Png);
+        return stream.ToArray();
+    }
+
+    // Not inlined, so that no reference to the array stays on the stack of the test
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference LoadLarge(Func<byte[]> create, out Image? image, bool throws = false)
+    {
+        var data = create();
+        Assert.IsGreaterThan(85 * 1024, data.Length);
+        image = null;
+        if (throws)
+            Assert.ThrowsExactly<InvalidOperationException>(() => Image.Load(data));
+        else
+            image = Image.Load(data);
+        return new WeakReference(data);
+    }
+
+    private static bool IsCollected(WeakReference reference)
+    {
+        for (var i = 0; i < 3 && reference.IsAlive; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+        return !reference.IsAlive;
+    }
+
+    [TestMethod]
+    public void Load_LargeArray_DecoderCopies_ReleasesArray()
+    {
+        var png = LoadLarge(BuildPng, out var image);
+        using (image)
+        {
+            Assert.IsNotNull(image);
+            Assert.IsTrue(IsCollected(png));
+        }
+
+        var dds = LoadLarge(BuildXbgrDds, out image);
+        using (image)
+        {
+            Assert.IsNotNull(image);
+            Assert.IsTrue(IsCollected(dds));
+            unsafe
+            {
+                Assert.AreEqual(7, *(byte*)image.DataPointer);
+            }
+        }
+    }
+
+    [TestMethod]
+    public void Load_LargeArray_Failure_ReleasesArray()
+    {
+        var unknown = LoadLarge(() => [.. Enumerable.Repeat((byte)1, 100 * 1024)], out var image);
+        Assert.IsNull(image);
+        Assert.IsTrue(IsCollected(unknown));
+
+        var truncated = LoadLarge(() => BuildMinimalDds2D(160, 160)[..^1], out _, throws: true);
+        Assert.IsTrue(IsCollected(truncated));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Load_LargeArray_ImageUsesIt_StaysPinnedUntilDisposed(bool customLoader)
+    {
+        if (customLoader)
+        {
+            // A registered loader cannot pass the handle on, but its image can still use the data
+            Image.Register(
+                ImageFileType.Tga,
+                (p, _, _, _) => Image.New2D(160, 160, 1, Format.RGBA_UN8, 1, p),
+                null
+            );
+        }
+        try
+        {
+            var data = LoadLarge(
+                customLoader ? () => new byte[160 * 160 * 4] : () => BuildMinimalDds2D(160, 160),
+                out var image
+            );
+            Assert.IsNotNull(image);
+            Assert.IsFalse(IsCollected(data));
+            image.Dispose();
+            Assert.IsTrue(IsCollected(data));
+        }
+        finally
+        {
+            Image.Register(ImageFileType.Tga, (_, _, _, _) => null, (_, _, _, _) => { });
+        }
     }
 
     // -------------------------------------------------------------------------

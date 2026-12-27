@@ -425,7 +425,26 @@ public sealed class Image : IDisposable
         if (size > (85 * 1024))
         {
             var handle = GCHandle.Alloc(buffer, GCHandleType.Pinned);
-            return Load(handle.AddrOfPinnedObject(), size, false, handle);
+            Image? image = null;
+            try
+            {
+                var data = handle.AddrOfPinnedObject();
+                image = Load(data, size, false, handle);
+                if (image is { _handle: null } && image._buffer >= data && image._buffer < data + size)
+                {
+                    // The loader wrapped the data without taking the handle
+                    image._handle = handle;
+                }
+                return image;
+            }
+            finally
+            {
+                // Most decoders copy the pixels, and unknown or invalid data yields no image
+                if (image?._handle == null)
+                {
+                    handle.Free();
+                }
+            }
         }
 
         unsafe
