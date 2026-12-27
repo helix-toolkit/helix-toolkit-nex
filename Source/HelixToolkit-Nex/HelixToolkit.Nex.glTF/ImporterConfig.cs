@@ -75,6 +75,17 @@ public sealed class ImporterConfig
     public bool ImportAnimations { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether a glTF file may reference buffers and images outside
+    /// its own directory, through absolute paths or paths containing <c>..</c>. Defaults to
+    /// <see langword="false"/>.
+    /// </summary>
+    /// <remarks>
+    /// Enable this only for trusted files: a malicious file could otherwise read any file the
+    /// process can access or, with a UNC path, connect to a remote server.
+    /// </remarks>
+    public bool AllowExternalFilesOutsideModelDirectory { get; set; } = false;
+
+    /// <summary>
     /// Gets a default configuration with standard settings.
     /// </summary>
     public static ImporterConfig Default => new();
