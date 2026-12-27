@@ -407,11 +407,11 @@ internal class HxVkUtils
         return details;
     }
 
-    public static uint32_t CalcNumMipLevels(uint32_t width, uint32_t height)
+    public static uint32_t CalcNumMipLevels(uint32_t width, uint32_t height, uint32_t depth = 1)
     {
         int32_t levels = 1;
 
-        while ((width | height) >> levels != 0)
+        while ((width | height | depth) >> levels != 0)
             levels++;
 
         return (uint32_t)levels;

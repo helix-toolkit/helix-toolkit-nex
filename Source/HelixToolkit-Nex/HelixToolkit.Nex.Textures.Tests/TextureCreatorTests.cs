@@ -91,6 +91,18 @@ public class TextureCreatorTests
     }
 
     [TestMethod]
+    public void CreateTexture_CompressedImage_GeneratesNoMipmaps()
+    {
+        // The GPU cannot generate them, so the additional mip levels would never be initialized
+        using var image = Image.New2D(16, 16, 1, Format.BC7_RGBA);
+        using var texture = TextureCreator.CreateTexture(_context, image, generateMipmaps: true);
+
+        var desc = _context.GetTextureDesc(texture.Handle)!.Value;
+        Assert.AreEqual(1u, desc.NumMipLevels);
+        Assert.IsFalse(desc.GenerateMipmaps);
+    }
+
+    [TestMethod]
     public void CreateTexture_3D_TextureTypeIs3D()
     {
         using var image = Image.New3D(4, 4, 4, 1, Format.RGBA_UN8);

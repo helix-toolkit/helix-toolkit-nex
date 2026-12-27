@@ -160,6 +160,8 @@ internal sealed partial class VulkanContext : Initializable, IContext
                     range.Dimensions.Height,
                     range.Dimensions.Depth
                 ),
+                range.MipLevel,
+                Math.Max(range.NumMipLevels, 1u),
                 vkFormat,
                 data,
                 dataSize
@@ -684,12 +686,12 @@ internal sealed partial class VulkanContext : Initializable, IContext
             return ResultCode.NotSupported;
         }
 
-        if (
-            !(
-                desc.NumMipLevels
-                <= HxVkUtils.CalcNumMipLevels(desc.Dimensions.Width, desc.Dimensions.Height)
-            )
-        )
+        uint32_t maxMipLevels = HxVkUtils.CalcNumMipLevels(
+            desc.Dimensions.Width,
+            desc.Dimensions.Height,
+            type == TextureType.Texture3D ? desc.Dimensions.Depth : 1
+        );
+        if (desc.NumMipLevels > maxMipLevels)
         {
             HxDebug.Assert(
                 false,
@@ -698,7 +700,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
             _logger.LogError(
                 "The number of specified mip-levels is greater than the maximum possible number of mip-levels. Current: {LEVELS} Max: {MAX_LEVELS}",
                 desc.NumMipLevels,
-                HxVkUtils.CalcNumMipLevels(desc.Dimensions.Width, desc.Dimensions.Height)
+                maxMipLevels
             );
             return ResultCode.ArgumentError;
         }
@@ -896,7 +898,10 @@ internal sealed partial class VulkanContext : Initializable, IContext
         if (!desc.Data.IsNull())
         {
             HxDebug.Assert(
-                desc.Type == TextureType.Texture2D || desc.Type == TextureType.TextureCube
+                desc.Type
+                    is TextureType.Texture2D
+                        or TextureType.TextureCube
+                        or TextureType.Texture3D
             );
             HxDebug.Assert(desc.DataNumMipLevels <= desc.NumMipLevels);
             ResultCode res = Upload(
