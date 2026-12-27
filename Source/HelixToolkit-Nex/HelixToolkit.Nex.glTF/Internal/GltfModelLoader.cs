@@ -14,8 +14,18 @@ internal static class GltfModelLoader
     /// Loads the model. <see cref="Interface"/> returns extension values as <see cref="JsonElement"/>,
     /// but the converters expect <see cref="JToken"/> and treat anything else as malformed.
     /// </summary>
+    /// <exception cref="InvalidDataException">The file is a malformed or truncated GLB file.</exception>
     public static Gltf Load(string filePath)
     {
+        // The library allocates the JSON chunk using its declared length, so validate that first.
+        using (var stream = File.OpenRead(filePath))
+        {
+            if (GlbContainer.HasMagic(stream))
+            {
+                GlbContainer.Validate(stream);
+            }
+        }
+
         var model = Interface.LoadModel(filePath);
 
         ConvertExtensions(model);

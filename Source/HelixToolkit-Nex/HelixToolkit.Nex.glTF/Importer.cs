@@ -485,6 +485,7 @@ public class Importer
         }
 
         var bufferData = new byte[model.Buffers.Length][];
+        byte[]? glbChunk = null;
 
         for (int i = 0; i < model.Buffers.Length; i++)
         {
@@ -498,7 +499,7 @@ public class Importer
                 {
                     try
                     {
-                        bufferData[i] = LoadGlbBinaryChunk(filePath);
+                        bufferData[i] = glbChunk ??= GlbContainer.ReadBinaryChunk(filePath);
                     }
                     catch (Exception ex)
                     {
@@ -618,6 +619,7 @@ public class Importer
         }
 
         var bufferData = new byte[model.Buffers.Length][];
+        byte[]? glbChunk = null;
 
         for (int i = 0; i < model.Buffers.Length; i++)
         {
@@ -634,7 +636,7 @@ public class Importer
                 {
                     try
                     {
-                        bufferData[i] = LoadGlbBinaryChunk(filePath);
+                        bufferData[i] = glbChunk ??= GlbContainer.ReadBinaryChunk(filePath);
                     }
                     catch (Exception ex)
                     {
@@ -786,46 +788,5 @@ public class Importer
     private static bool IsGlbFile(string filePath)
     {
         return Path.GetExtension(filePath).Equals(".glb", StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>
-    /// Reads the binary chunk from a GLB file.
-    /// GLB format: 12-byte header, then chunks (JSON chunk first, BIN chunk second).
-    /// Each chunk has an 8-byte header (4 bytes length, 4 bytes type).
-    /// </summary>
-    /// <param name="filePath">The path to the GLB file.</param>
-    /// <returns>The binary chunk data.</returns>
-    private static byte[] LoadGlbBinaryChunk(string filePath)
-    {
-        using var stream = File.OpenRead(filePath);
-        using var reader = new BinaryReader(stream);
-
-        // GLB Header: magic (4), version (4), length (4) = 12 bytes
-        uint magic = reader.ReadUInt32();
-        if (magic != 0x46546C67) // "glTF" in little-endian
-        {
-            throw new InvalidDataException("Invalid GLB magic number.");
-        }
-
-        uint version = reader.ReadUInt32();
-        uint totalLength = reader.ReadUInt32();
-
-        // Chunk 0: JSON chunk
-        uint jsonChunkLength = reader.ReadUInt32();
-        uint jsonChunkType = reader.ReadUInt32(); // 0x4E4F534A = "JSON"
-        stream.Seek(jsonChunkLength, SeekOrigin.Current); // Skip JSON data
-
-        // Chunk 1: BIN chunk
-        if (stream.Position >= totalLength)
-        {
-            // No binary chunk present
-            return [];
-        }
-
-        uint binChunkLength = reader.ReadUInt32();
-        uint binChunkType = reader.ReadUInt32(); // 0x004E4942 = "BIN\0"
-
-        var binData = reader.ReadBytes((int)binChunkLength);
-        return binData;
     }
 }
