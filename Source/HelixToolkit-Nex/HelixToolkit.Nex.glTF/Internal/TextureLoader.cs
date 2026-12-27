@@ -1,6 +1,7 @@
 using glTFLoader.Schema;
 using HelixToolkit.Nex.Graphics;
 using HelixToolkit.Nex.Repository;
+using GltfImage = glTFLoader.Schema.Image;
 using GltfSampler = glTFLoader.Schema.Sampler;
 
 namespace HelixToolkit.Nex.glTF.Internal;
@@ -19,6 +20,12 @@ internal sealed class TextureLoader
     private readonly List<ImportDiagnostic> _diagnostics;
     private readonly ResourceManifest _manifest;
     private readonly string _sessionId;
+
+    /// <summary>
+    /// The textures of data URIs by image index. Several materials can share an image, and decoding its
+    /// URI only to find the texture in the repository is expensive.
+    /// </summary>
+    private readonly Dictionary<int, TextureRef> _dataUriTextures = [];
     private readonly bool _allowOutsideFiles;
 
     /// <summary>
@@ -266,10 +273,15 @@ internal sealed class TextureLoader
 
         var image = _model.Images[imageIndex];
 
-        // Embedded image: has a BufferView reference
-        if (image.BufferView.HasValue)
+        // Embedded image: has a BufferView reference or contains the data in its URI
+        if (image.BufferView.HasValue || DataUri.IsDataUri(image.Uri))
         {
-            return LoadEmbeddedImage(imageIndex, image.BufferView.Value);
+            if (_dataUriTextures.TryGetValue(imageIndex, out var known))
+                return known;
+            var texture = LoadEmbeddedImage(imageIndex, image);
+            if (!image.BufferView.HasValue && texture != TextureRef.Null)
+                _dataUriTextures[imageIndex] = texture;
+            return texture;
         }
 
         // External image: has a URI
@@ -309,11 +321,16 @@ internal sealed class TextureLoader
 
         var image = _model.Images[imageIndex];
 
-        // Embedded image: has a BufferView reference
-        if (image.BufferView.HasValue)
+        // Embedded image: has a BufferView reference or contains the data in its URI
+        if (image.BufferView.HasValue || DataUri.IsDataUri(image.Uri))
         {
-            return await LoadEmbeddedImageAsync(imageIndex, image.BufferView.Value, ct)
+            if (_dataUriTextures.TryGetValue(imageIndex, out var known))
+                return known;
+            var texture = await LoadEmbeddedImageAsync(imageIndex, image, ct)
                 .ConfigureAwait(false);
+            if (!image.BufferView.HasValue && texture != TextureRef.Null)
+                _dataUriTextures[imageIndex] = texture;
+            return texture;
         }
 
         // External image: has a URI
@@ -334,13 +351,13 @@ internal sealed class TextureLoader
     }
 
     /// <summary>
-    /// Loads an embedded image from buffer data via a buffer view.
+    /// Loads an embedded image from a buffer view or a data URI.
     /// </summary>
-    private TextureRef LoadEmbeddedImage(int imageIndex, int bufferViewIndex)
+    private TextureRef LoadEmbeddedImage(int imageIndex, GltfImage image)
     {
         try
         {
-            var stream = GetEmbeddedImageStream(imageIndex, bufferViewIndex);
+            var stream = GetEmbeddedImageStream(imageIndex, image);
             if (stream == null)
                 return TextureRef.Null;
 
@@ -366,17 +383,17 @@ internal sealed class TextureLoader
     }
 
     /// <summary>
-    /// Asynchronously loads an embedded image from buffer data via a buffer view.
+    /// Asynchronously loads an embedded image from a buffer view or a data URI.
     /// </summary>
     private async Task<TextureRef> LoadEmbeddedImageAsync(
         int imageIndex,
-        int bufferViewIndex,
+        GltfImage image,
         CancellationToken ct
     )
     {
         try
         {
-            var stream = GetEmbeddedImageStream(imageIndex, bufferViewIndex);
+            var stream = GetEmbeddedImageStream(imageIndex, image);
             if (stream == null)
                 return TextureRef.Null;
 
@@ -400,10 +417,27 @@ internal sealed class TextureLoader
     }
 
     /// <summary>
-    /// Extracts the embedded image data from the buffer view into a MemoryStream.
+    /// Extracts the embedded image data from the buffer view or the data URI into a MemoryStream.
     /// </summary>
-    private MemoryStream? GetEmbeddedImageStream(int imageIndex, int bufferViewIndex)
+    private MemoryStream? GetEmbeddedImageStream(int imageIndex, GltfImage image)
     {
+        if (image.BufferView is not { } bufferViewIndex)
+        {
+            if (DataUri.TryDecode(image.Uri, out var data, out var error))
+            {
+                return new MemoryStream(data, writable: false);
+            }
+            _diagnostics.Add(
+                new ImportDiagnostic(
+                    DiagnosticSeverity.Warning,
+                    $"Image {imageIndex} {error}.",
+                    "Image",
+                    imageIndex
+                )
+            );
+            return null;
+        }
+
         if (
             _model.BufferViews == null
             || bufferViewIndex < 0

@@ -12,9 +12,6 @@ namespace HelixToolkit.Nex.glTF;
 /// </summary>
 public class Importer
 {
-    private const string DataUriPrefix = "data:";
-    private const string Base64Marker = ";base64,";
-
     /// <summary>
     /// The set of glTF extension names this importer recognizes and handles. Membership here means
     /// the importer classifies the extension as recognized and will never record an
@@ -520,7 +517,7 @@ public class Importer
                     bufferData[i] = [];
                 }
             }
-            else if (uri.StartsWith(DataUriPrefix, StringComparison.OrdinalIgnoreCase))
+            else if (DataUri.IsDataUri(uri))
             {
                 // Embedded base64 data URI
                 byte[]? decoded = DecodeBase64DataUri(uri, i, diagnostics);
@@ -657,7 +654,7 @@ public class Importer
                     bufferData[i] = [];
                 }
             }
-            else if (uri.StartsWith(DataUriPrefix, StringComparison.OrdinalIgnoreCase))
+            else if (DataUri.IsDataUri(uri))
             {
                 // Embedded base64 data URI
                 byte[]? decoded = DecodeBase64DataUri(uri, i, diagnostics);
@@ -746,38 +743,19 @@ public class Importer
         List<ImportDiagnostic> diagnostics
     )
     {
-        int base64Start = dataUri.IndexOf(Base64Marker, StringComparison.OrdinalIgnoreCase);
-        if (base64Start < 0)
+        if (DataUri.TryDecode(dataUri, out var data, out var error))
         {
-            diagnostics.Add(
-                new ImportDiagnostic(
-                    DiagnosticSeverity.Error,
-                    $"Buffer {bufferIndex} has invalid data URI format (missing base64 marker).",
-                    "Buffer",
-                    bufferIndex
-                )
-            );
-            return null;
+            return data;
         }
-
-        string base64Data = dataUri[(base64Start + Base64Marker.Length)..];
-
-        try
-        {
-            return Convert.FromBase64String(base64Data);
-        }
-        catch (FormatException)
-        {
-            diagnostics.Add(
-                new ImportDiagnostic(
-                    DiagnosticSeverity.Error,
-                    $"Buffer {bufferIndex} contains invalid base64 data.",
-                    "Buffer",
-                    bufferIndex
-                )
-            );
-            return null;
-        }
+        diagnostics.Add(
+            new ImportDiagnostic(
+                DiagnosticSeverity.Error,
+                $"Buffer {bufferIndex} {error}.",
+                "Buffer",
+                bufferIndex
+            )
+        );
+        return null;
     }
 
     /// <summary>
