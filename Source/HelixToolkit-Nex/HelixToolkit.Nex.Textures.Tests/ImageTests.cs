@@ -566,4 +566,18 @@ public class ImageTests
             Assert.IsNotNull(pb);
         }
     }
+
+    [TestMethod]
+    public void New2D_LargerThanInt_Throws()
+    {
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
+            Image.New2D(32768, 32768, 1, Format.RGBA_UN8)
+        );
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
+            Image.New2D(16384, 16384, 1, Format.RGBA_UN8, 5)
+        );
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
+            Image.New2D(4, 4, 1, Format.RGBA_UN8, int.MaxValue)
+        );
+    }
 }

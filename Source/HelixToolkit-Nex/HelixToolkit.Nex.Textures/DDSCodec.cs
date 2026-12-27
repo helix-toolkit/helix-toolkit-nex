@@ -629,6 +629,14 @@ internal static class DDSCodec
         return DxgiFormat.Unknown;
     }
 
+    /// <summary>
+    /// The largest width, height, depth and array size accepted from a DDS header.
+    /// </summary>
+    private const uint MaxDimension = 1u << 16;
+
+    /// <summary>The number of mip levels of a texture of size <see cref="MaxDimension"/>.</summary>
+    private const uint MaxMipLevels = 17;
+
     private static unsafe bool DecodeDDSHeader(
         IntPtr pSource,
         int size,
@@ -656,9 +664,21 @@ internal static class DDSCodec
         if (header.PixelFormat.Size != (uint)sizeof(DDS_PIXELFORMAT))
             return false;
 
+        // The header is untrusted: reject values that would not survive the conversion to int.
+        if (
+            header.Width > MaxDimension
+            || header.Height > MaxDimension
+            || header.MipMapCount > MaxMipLevels
+        )
+            throw new InvalidOperationException(
+                $"DDS dimensions are not supported: {header.Width}x{header.Height}, {header.MipMapCount} mip levels"
+            );
+
         description.MipLevels = (int)header.MipMapCount;
         if (description.MipLevels == 0)
             description.MipLevels = 1;
+
+        DxgiFormat dxgiFormat;
 
         // Check for DX10 extension header
         if (
@@ -674,14 +694,18 @@ internal static class DDSCodec
             convFlags |= ConversionFlags.DX10;
             offset = dx10HeaderSize;
 
+            if (dx10.ArraySize > MaxDimension)
+                throw new InvalidOperationException(
+                    $"DDS array size is not supported: {dx10.ArraySize}"
+                );
+
             description.ArraySize = (int)dx10.ArraySize;
             if (description.ArraySize == 0)
                 throw new InvalidOperationException(
                     "Unexpected ArraySize == 0 from DDS DX10 header"
                 );
 
-            var dxgiFormat = (DxgiFormat)dx10.DxgiFormat;
-            description.Format = FormatMapper.DxgiToNex(dxgiFormat);
+            dxgiFormat = (DxgiFormat)dx10.DxgiFormat;
 
             switch (dx10.ResourceDimension)
             {
@@ -773,14 +797,21 @@ internal static class DDSCodec
             }
 
             var pf = header.PixelFormat;
-            var dxgiFormat = GetDxgiFormat(ref pf, out convFlags);
+            dxgiFormat = GetDxgiFormat(ref pf, out convFlags);
             if (dxgiFormat == DxgiFormat.Unknown)
                 throw new InvalidOperationException(
                     "Unsupported or unknown pixel format in DDS header"
                 );
-
-            description.Format = FormatMapper.DxgiToNex(dxgiFormat);
         }
+
+        // Other textures do not use the depth field, so it can contain anything
+        if (description.Dimension == TextureDimension.Texture3D && header.Depth > MaxDimension)
+            throw new InvalidOperationException($"DDS depth is not supported: {header.Depth}");
+
+        description.Format = FormatMapper.DxgiToNex(dxgiFormat);
+        // The size of an unmapped format is unknown, so its data could not be validated.
+        if (description.Format == Format.Invalid)
+            throw new InvalidOperationException($"Unsupported format {dxgiFormat} in DDS header");
 
         return true;
     }
@@ -845,6 +876,10 @@ internal static class DDSCodec
         bool isCopyNeeded =
             (convFlags & (ConversionFlags.Expand | ConversionFlags.CopyMemory)) != 0 || makeACopy;
 
+        // Checked before anything is allocated, and also when the image wraps the data without a copy
+        if (Image.ComputeTotalSizeInBytes(description, cpFlags) > dataSize - offset)
+            throw new InvalidOperationException("Unexpected end of DDS buffer");
+
         // Create source image wrapping the raw DDS pixel data
         var srcImage = new Image(
             description,
@@ -868,7 +903,6 @@ internal static class DDSCodec
         bool swizzle = convFlags.HasAllFlags(ConversionFlags.Swizzle);
 
         int index = 0;
-        int checkSize = dataSize - offset;
 
         for (int arrayIndex = 0; arrayIndex < description.ArraySize; arrayIndex++)
         {
@@ -879,10 +913,6 @@ internal static class DDSCodec
                 {
                     var src = srcBuffers[index];
                     var dst = dstBuffers[index];
-
-                    checkSize -= src.BufferStride;
-                    if (checkSize < 0)
-                        throw new InvalidOperationException("Unexpected end of DDS buffer");
 
                     if (IsCompressedFormat(description.Format))
                     {

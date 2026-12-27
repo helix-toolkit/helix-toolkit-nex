@@ -215,6 +215,97 @@ public class DDSCodecTests
     // -------------------------------------------------------------------------
 
     [TestMethod]
+    [DataRow(0x7FFFFFFFu, 4u, 1u, 1u, DisplayName = "Huge height")]
+    [DataRow(4u, 0xFFFFFFFFu, 1u, 1u, DisplayName = "Width that is negative as int")]
+    [DataRow(4u, 4u, 1u, 0xFFFFFFFFu, DisplayName = "Mip count that is negative as int")]
+    [DataRow(32768u, 32768u, 1u, 1u, DisplayName = "Size that wraps to zero in 32 bits")]
+    [DataRow(1024u, 1024u, 1u, 1u, DisplayName = "More pixels than the file contains")]
+    [DataRow(4u, 4u, 1u, 3u, DisplayName = "Missing mip levels")]
+    public void Load_HeaderLargerThanData_Throws(uint height, uint width, uint depth, uint mipLevels)
+    {
+        var data = BuildMinimalDds2D(4, 4);
+        var pos = 12;
+        WriteUInt32(data, ref pos, height);
+        WriteUInt32(data, ref pos, width);
+        pos += 4;
+        WriteUInt32(data, ref pos, depth);
+        WriteUInt32(data, ref pos, mipLevels);
+
+        Assert.ThrowsExactly<InvalidOperationException>(() => LoadFromBytes(data));
+        // Without a copy the image would point past the end of the data
+        Assert.ThrowsExactly<InvalidOperationException>(() => LoadWithoutCopy(data));
+    }
+
+    [TestMethod]
+    [DataRow(2u)]
+    [DataRow(65536u)]
+    [DataRow(0x2AAAAAABu, DisplayName = "Cube face count that wraps in 32 bits")]
+    [DataRow(0xFFFFFFFFu)]
+    public void Load_DX10Header_ArrayLargerThanData_Throws(uint arraySize)
+    {
+        const uint TextureCubeFlag = 4;
+        foreach (var miscFlag in new[] { 0u, TextureCubeFlag })
+        {
+            // DXGI_FORMAT_R8G8B8A8_UNORM, D3D10_RESOURCE_DIMENSION_TEXTURE2D
+            var data = BuildDx10Dds(4, 4, 28, 3, arraySize, miscFlag, new byte[4 * 4 * 4]);
+            Assert.ThrowsExactly<InvalidOperationException>(() => LoadFromBytes(data));
+            Assert.ThrowsExactly<InvalidOperationException>(() => LoadWithoutCopy(data));
+        }
+    }
+
+    [TestMethod]
+    public void Load_LegacyHeader_UnsupportedFormat_Throws()
+    {
+        var data = BuildMinimalDds2D(4, 4);
+        var pos = 80;
+        WriteUInt32(data, ref pos, DDPF_FOURCC);
+        WriteUInt32(data, ref pos, MakeFourCC('D', 'X', 'T', '1'));
+        Assert.ThrowsExactly<InvalidOperationException>(() => LoadFromBytes(data));
+    }
+
+    [TestMethod]
+    public void Load_DepthField_IsOnlyUsedByVolumes()
+    {
+        const int FlagsOffset = 8;
+        const int DepthOffset = 24;
+        var data = BuildMinimalDds2D(4, 4);
+        var pos = DepthOffset;
+        WriteUInt32(data, ref pos, 0xFFFFFFFFu);
+        using (var image = LoadFromBytes(data))
+        {
+            Assert.IsNotNull(image);
+            Assert.AreEqual(1, image.Description.Depth);
+        }
+
+        pos = FlagsOffset;
+        WriteUInt32(data, ref pos, BitConverter.ToUInt32(data, FlagsOffset) | DDSD_DEPTH);
+        Assert.ThrowsExactly<InvalidOperationException>(() => LoadFromBytes(data));
+    }
+
+    [TestMethod]
+    public void Load_DX10Header_UnsupportedFormat_Throws()
+    {
+        var data = BuildDx10Dds(4, 4, 9999, 3);
+        Assert.ThrowsExactly<InvalidOperationException>(() => LoadFromBytes(data));
+    }
+
+    private static void LoadWithoutCopy(byte[] data)
+    {
+        var handle = System.Runtime.InteropServices.GCHandle.Alloc(
+            data,
+            System.Runtime.InteropServices.GCHandleType.Pinned
+        );
+        try
+        {
+            Image.Load(handle.AddrOfPinnedObject(), data.Length, false, handle);
+        }
+        finally
+        {
+            handle.Free();
+        }
+    }
+
+    [TestMethod]
     public void Load_DataTooSmall_ReturnsNull()
     {
         // Less than 128 bytes (minimum DDS header size)

@@ -96,6 +96,28 @@ public sealed class Image : IDisposable
     public int TotalSizeInBytes => _totalSizeInBytes;
     public IntPtr DataPointer => _buffer;
 
+    /// <summary>
+    /// The largest decoded size, in bytes, the TIFF, TGA and SkiaSharp decoders accept. Larger images
+    /// are rejected before their pixels are allocated, because a tiny compressed file can declare huge
+    /// dimensions. Defaults to 1 GiB (16384 x 16384 RGBA8).
+    /// </summary>
+    /// <remarks>
+    /// DDS images are not affected: they are uncompressed containers, so their size is limited by the
+    /// size of the file. No image can be larger than <see cref="int.MaxValue"/> bytes.
+    /// </remarks>
+    public static long MaxDecodedSizeInBytes { get; set; } = 1L << 30;
+
+    /// <summary>
+    /// Checks that an image decoded to four bytes per pixel has valid dimensions and respects
+    /// <see cref="MaxDecodedSizeInBytes"/>.
+    /// </summary>
+    internal static bool IsDecodableSize(int width, int height)
+    {
+        return width > 0
+            && height > 0
+            && (long)width * height <= Math.Min(MaxDecodedSizeInBytes, int.MaxValue) / 4;
+    }
+
     // ---- Constructors ----
 
     private Image() { }
@@ -464,7 +486,54 @@ public sealed class Image : IDisposable
     )
     {
         _handle = handle;
+        description = ValidateDescription(description);
 
+        // Calculate image array layout
+        _mipMapToZIndex = CalculateImageArray(
+            description,
+            pitchFlags,
+            out var pixelBufferCount,
+            out var totalSize
+        );
+        if (totalSize > int.MaxValue || pixelBufferCount > Array.MaxLength)
+        {
+            throw new InvalidOperationException(
+                $"The image is too large: {totalSize} bytes in {pixelBufferCount} pixel buffers"
+            );
+        }
+        _totalSizeInBytes = (int)totalSize;
+        _mipmapDescriptions = CalculateMipMapDescriptions(description, pitchFlags);
+        _zBufferCountPerArraySlice = _mipMapToZIndex[^1];
+
+        // Allocate pixel buffer array
+        PixelBuffers = new PixelBuffer[pixelBufferCount];
+
+        // Handle buffer ownership
+        _bufferIsDisposable = !handle.HasValue && bufferIsDisposable;
+        _buffer = dataPointer;
+
+        if (dataPointer == IntPtr.Zero)
+        {
+            _buffer = Marshal.AllocHGlobal(_totalSizeInBytes);
+            offset = 0;
+            _bufferIsDisposable = true;
+        }
+
+        SetupImageArray(
+            (IntPtr)((byte*)_buffer + offset),
+            _totalSizeInBytes,
+            description,
+            pitchFlags,
+            PixelBuffers
+        );
+        Description = description;
+    }
+
+    /// <summary>
+    /// Validates the dimensions and resolves the mip level count of a description.
+    /// </summary>
+    private static ImageDescription ValidateDescription(ImageDescription description)
+    {
         // Validate and resolve mip levels per dimension
         switch (description.Dimension)
         {
@@ -474,7 +543,7 @@ public sealed class Image : IDisposable
                     description.Width <= 0
                     || description.Height <= 0
                     || description.Depth != 1
-                    || description.ArraySize == 0
+                    || description.ArraySize <= 0
                 )
                     throw new InvalidOperationException(
                         "Invalid Width/Height/Depth/ArraySize for Image 2D"
@@ -517,38 +586,17 @@ public sealed class Image : IDisposable
                 );
         }
 
-        // Calculate image array layout
-        _mipMapToZIndex = CalculateImageArray(
-            description,
-            pitchFlags,
-            out var pixelBufferCount,
-            out _totalSizeInBytes
-        );
-        _mipmapDescriptions = CalculateMipMapDescriptions(description, pitchFlags);
-        _zBufferCountPerArraySlice = _mipMapToZIndex[^1];
+        return description;
+    }
 
-        // Allocate pixel buffer array
-        PixelBuffers = new PixelBuffer[pixelBufferCount];
-
-        // Handle buffer ownership
-        _bufferIsDisposable = !handle.HasValue && bufferIsDisposable;
-        _buffer = dataPointer;
-
-        if (dataPointer == IntPtr.Zero)
-        {
-            _buffer = Marshal.AllocHGlobal(_totalSizeInBytes);
-            offset = 0;
-            _bufferIsDisposable = true;
-        }
-
-        SetupImageArray(
-            (IntPtr)((byte*)_buffer + offset),
-            _totalSizeInBytes,
-            description,
-            pitchFlags,
-            PixelBuffers
-        );
-        Description = description;
+    /// <summary>
+    /// Computes the size in bytes of all pixel data of an image without allocating it.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The description is invalid or too large.</exception>
+    internal static long ComputeTotalSizeInBytes(ImageDescription description, PitchFlags pitchFlags)
+    {
+        CalculateImageArray(ValidateDescription(description), pitchFlags, out _, out var totalSize);
+        return totalSize;
     }
 
     /// <summary>
@@ -558,44 +606,54 @@ public sealed class Image : IDisposable
     private static List<int> CalculateImageArray(
         ImageDescription desc,
         PitchFlags pitchFlags,
-        out int bufferCount,
-        out int pixelSizeInBytes
+        out long bufferCount,
+        out long pixelSizeInBytes
     )
     {
-        pixelSizeInBytes = 0;
-        bufferCount = 0;
+        // Every array slice has the same layout, so only one is calculated.
+        long sliceSize = 0;
+        long sliceBufferCount = 0;
         var mipMapToZIndex = new List<int>();
-
-        for (var j = 0; j < desc.ArraySize; j++)
+        int w = desc.Width,
+            h = desc.Height,
+            d = desc.Depth;
+        try
         {
-            int w = desc.Width,
-                h = desc.Height,
-                d = desc.Depth;
-            for (var i = 0; i < desc.MipLevels; i++)
+            checked
             {
-                PitchCalculator.ComputePitch(
-                    desc.Format,
-                    w,
-                    h,
-                    out _,
-                    out var slicePitch,
-                    out _,
-                    out _,
-                    pitchFlags
-                );
-                if (j == 0)
-                    mipMapToZIndex.Add(bufferCount);
-                pixelSizeInBytes += d * slicePitch;
-                bufferCount += d;
-                if (h > 1)
-                    h >>= 1;
-                if (w > 1)
-                    w >>= 1;
-                if (d > 1)
-                    d >>= 1;
+                for (var i = 0; i < desc.MipLevels; i++)
+                {
+                    PitchCalculator.ComputePitch(
+                        desc.Format,
+                        w,
+                        h,
+                        out _,
+                        out var slicePitch,
+                        out _,
+                        out _,
+                        pitchFlags
+                    );
+                    mipMapToZIndex.Add((int)sliceBufferCount);
+                    sliceSize += (long)d * slicePitch;
+                    sliceBufferCount += d;
+                    if (h > 1)
+                        h >>= 1;
+                    if (w > 1)
+                        w >>= 1;
+                    if (d > 1)
+                        d >>= 1;
+                }
+                mipMapToZIndex.Add((int)sliceBufferCount); // sentinel: total z-buffers per slice
+                pixelSizeInBytes = sliceSize * desc.ArraySize;
+                bufferCount = sliceBufferCount * desc.ArraySize;
             }
-            if (j == 0)
-                mipMapToZIndex.Add(bufferCount); // sentinel: total z-buffers per slice
+        }
+        catch (OverflowException ex)
+        {
+            throw new InvalidOperationException(
+                $"The image is too large: {desc.Width}x{desc.Height}x{desc.Depth}, {desc.ArraySize} array slices, {desc.Format}",
+                ex
+            );
         }
         return mipMapToZIndex;
     }

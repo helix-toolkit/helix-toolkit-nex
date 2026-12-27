@@ -278,4 +278,47 @@ public class ImageDecoderTests
             }
         }
     }
+
+    // -------------------------------------------------------------------------
+    // Decoded size limit
+    // -------------------------------------------------------------------------
+
+    [TestMethod]
+    [DoNotParallelize]
+    [DataRow(ImageFileType.Png)]
+    [DataRow(ImageFileType.Tiff)]
+    [DataRow(ImageFileType.Tga)]
+    public void Load_LargerThanMaxDecodedSize_ReturnsNull(ImageFileType fileType)
+    {
+        using var image = Image.New2D(16, 16, 1, Format.RGBA_UN8);
+        using var stream = new MemoryStream();
+        image.Save(stream, fileType);
+        var data = stream.ToArray();
+
+        var previous = Image.MaxDecodedSizeInBytes;
+        try
+        {
+            Image.MaxDecodedSizeInBytes = (16 * 16 * 4) - 1;
+            Assert.IsNull(Image.Load(data));
+
+            Image.MaxDecodedSizeInBytes = 16 * 16 * 4;
+            using var loaded = Image.Load(data);
+            Assert.IsNotNull(loaded);
+        }
+        finally
+        {
+            Image.MaxDecodedSizeInBytes = previous;
+        }
+    }
+
+    [TestMethod]
+    public void IsDecodableSize_ChecksWithoutOverflow()
+    {
+        Assert.IsTrue(Image.IsDecodableSize(16384, 16384));
+        Assert.IsFalse(Image.IsDecodableSize(16385, 16384));
+        Assert.IsFalse(Image.IsDecodableSize(65536, 65536));
+        Assert.IsFalse(Image.IsDecodableSize(int.MaxValue, int.MaxValue));
+        Assert.IsFalse(Image.IsDecodableSize(0, 16));
+        Assert.IsFalse(Image.IsDecodableSize(16, -1));
+    }
 }
