@@ -28,6 +28,7 @@ The `HelixToolkit.Nex.Graphics.Mock` package is designed to fit seamlessly into 
   - **Wait**: Overloaded method to simulate waiting on a submit handle with an optional reset parameter; completes that submit. An empty handle completes all in-flight submits.
   - **CompleteSubmitsImmediately**: When `false`, submits stay in flight until `CompleteSubmit`, `CompleteAllSubmits`, `Wait` or `WaitAll`, so tests can hold several frames in flight.
   - **CompleteSubmit** / **CompleteAllSubmits** / **PendingSubmitCount**: Control and inspect in-flight submits.
+  - **TextureUploadResult**: Settable `Func<TextureRangeDesc, ResultCode>?` that decides the result of texture `Upload` calls, to simulate upload failures. Uploads succeed when it is `null` (the default).
   - **SubmitTimeline**: Implements `IContext.SubmitTimeline`; every `Submit` is recorded on it.
   - **CreateSecondaryCommandBuffer**: Method signature updated to remove `RenderPass` parameter.
   - **SupportsSubpass**: Property indicating if subpass operations are supported.
@@ -175,6 +176,8 @@ Assert.True(mockCommandBuffer.IsDiscarded);
 
 ## Recent Changes
 
+- **TextureUploadResult**: Added `MockContext.TextureUploadResult` to simulate texture upload failures. When set, texture `Upload` returns the result of the delegate; when `null` (the default), uploads succeed.
+
 - **Discard**: Added `MockContext.Discard(ICommandBuffer)` and `MockCommandBuffer.IsDiscarded`. Discarding marks an unsubmitted command buffer as discarded; submitted command buffers are not affected.
 
 - **In-flight submits**: `CompleteSubmitsImmediately`, `CompleteSubmit`, `CompleteAllSubmits` and `PendingSubmitCount` let tests keep submits in flight; `IsReady`, `Wait` and `WaitAll` honor them. Implements `IContext.SubmitTimeline`. Submit handles now carry an increasing `SubmitId`.
@@ -189,3 +192,5 @@ Assert.True(mockCommandBuffer.IsDiscarded);
 - **MarkHostWrite**: Added method to `MockContext` to simulate marking a buffer range as written by the host.
 - **Barrier Overloads**: Added overloads to `MockCommandBuffer` for barrier operations on multiple buffers, with `BarrierPreset`, `BarrierDescriptor`, `PipelineStageFlags`, and `AccessFlags`.
 - **ImageBarrier Methods**: Added methods to `MockCommandBuffer` for image barrier operations with `ImageTransition` and `BarrierDescriptor`.
+
+```
