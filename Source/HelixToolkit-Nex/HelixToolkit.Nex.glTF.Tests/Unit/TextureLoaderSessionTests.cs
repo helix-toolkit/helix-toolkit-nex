@@ -21,6 +21,7 @@ public class TextureLoaderSessionTests
     private sealed class KeyCapturingTextureRepository : ITextureRepository
     {
         public List<string> CapturedKeys { get; } = [];
+        public List<byte[]> CapturedData { get; } = [];
         public int Count => 0;
 
         public TextureRef GetOrCreateFromStream(
@@ -31,6 +32,9 @@ public class TextureLoaderSessionTests
         )
         {
             CapturedKeys.Add(name);
+            using var content = new MemoryStream();
+            stream.CopyTo(content);
+            CapturedData.Add(content.ToArray());
             return new TextureRef(name, this, TextureResource.Null);
         }
 
@@ -279,6 +283,97 @@ public class TextureLoaderSessionTests
             if (File.Exists(tempFile))
                 File.Delete(tempFile);
         }
+    }
+
+    private static async Task<(KeyCapturingTextureRepository, List<ImportDiagnostic>)> LoadUri(
+        string uri,
+        bool useAsync,
+        int loads = 1
+    )
+    {
+        var textureRepo = new KeyCapturingTextureRepository();
+        var diagnostics = new List<ImportDiagnostic>();
+        var loader = new TextureLoader(
+            textureRepo,
+            new KeyCapturingSamplerRepository(),
+            Path.GetTempPath(),
+            new Gltf
+            {
+                Textures = [new GltfTexture { Source = 0 }],
+                Images = [new glTFLoader.Schema.Image { Uri = uri }],
+            },
+            [],
+            diagnostics,
+            new ResourceManifest(),
+            "session"
+        );
+        for (var i = 0; i < loads; i++)
+        {
+            if (useAsync)
+                await loader.LoadTextureAsync(0);
+            else
+                loader.LoadTexture(0);
+        }
+        return (textureRepo, diagnostics);
+    }
+
+    [TestMethod]
+    [DataRow("data:image/png;base64,", false)]
+    [DataRow("data:image/png;base64,", true)]
+    [DataRow("DATA:image/jpeg;BASE64,", false)]
+    public async Task LoadTexture_DataUri_LoadsTheDecodedImage(string prefix, bool useAsync)
+    {
+        byte[] imageData = [0x89, 0x50, 0x4E, 0x47, 0xFF];
+        var (textureRepo, diagnostics) = await LoadUri(
+            prefix + Convert.ToBase64String(imageData),
+            useAsync
+        );
+
+        Assert.IsEmpty(diagnostics);
+        Assert.HasCount(1, textureRepo.CapturedData);
+        Assert.AreSequenceEqual(imageData, textureRepo.CapturedData[0]);
+        Assert.AreEqual("0:session", textureRepo.CapturedKeys[0]);
+    }
+
+    [TestMethod]
+    [DataRow("iVBORw==")]
+    [DataRow("iVBORw%3D%3D")]
+    [DataRow("iVBO\nRw==\n")]
+    public async Task LoadTexture_DataUri_AcceptsEscapesAndWhitespace(string base64)
+    {
+        var (textureRepo, diagnostics) = await LoadUri("data:image/png;base64," + base64, false);
+
+        Assert.IsEmpty(diagnostics);
+        Assert.AreSequenceEqual(new byte[] { 0x89, 0x50, 0x4E, 0x47 }, textureRepo.CapturedData[0]);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task LoadTexture_SharedDataUri_IsDecodedOnce(bool useAsync)
+    {
+        var (textureRepo, diagnostics) = await LoadUri(
+            "data:image/png;base64,iVBORw==",
+            useAsync,
+            loads: 3
+        );
+
+        Assert.IsEmpty(diagnostics);
+        Assert.HasCount(1, textureRepo.CapturedData);
+    }
+
+    [TestMethod]
+    [DataRow("data:image/png;base64,", false)]
+    [DataRow("data:image/png;base64,", true)]
+    [DataRow("data:image/png,", false)]
+    public async Task LoadTexture_InvalidDataUri_ReportsAShortWarning(string prefix, bool useAsync)
+    {
+        var (textureRepo, diagnostics) = await LoadUri(prefix + new string('!', 10_000), useAsync);
+
+        Assert.IsEmpty(textureRepo.CapturedKeys);
+        Assert.HasCount(1, diagnostics);
+        Assert.AreEqual(DiagnosticSeverity.Warning, diagnostics[0].Severity);
+        Assert.IsLessThan(200, diagnostics[0].Message.Length);
     }
 
     [TestMethod]
