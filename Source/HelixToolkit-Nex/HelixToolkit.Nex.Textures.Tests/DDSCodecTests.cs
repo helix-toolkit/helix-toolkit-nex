@@ -289,6 +289,30 @@ public class DDSCodecTests
         Assert.ThrowsExactly<InvalidOperationException>(() => LoadFromBytes(data));
     }
 
+    [TestMethod]
+    [DataRow(4, DisplayName = "Copied array")]
+    [DataRow(160, DisplayName = "Pinned array")]
+    public void Load_X8B8G8R8_IsOpaque(int size)
+    {
+        var pixels = new byte[size * size * 4];
+        for (var i = 0; i < pixels.Length; i++)
+            pixels[i] = (byte)(i % 251);
+        var data = BuildMinimalDds2D(size, size, 1, pixels);
+        var pos = 80;
+        WriteUInt32(data, ref pos, 0x40u); // DDPF_RGB
+        pos = 104;
+        WriteUInt32(data, ref pos, 0u); // No alpha mask
+
+        using var image = Image.Load(data);
+        Assert.IsNotNull(image);
+        Assert.AreEqual(Format.RGBA_UN8, image.Description.Format);
+        for (var i = 3; i < pixels.Length; i += 4)
+            pixels[i] = 255;
+        var actual = new byte[image.TotalSizeInBytes];
+        Marshal.Copy(image.DataPointer, actual, 0, actual.Length);
+        Assert.AreSequenceEqual(pixels, actual);
+    }
+
     private static void LoadWithoutCopy(byte[] data)
     {
         var handle = System.Runtime.InteropServices.GCHandle.Alloc(

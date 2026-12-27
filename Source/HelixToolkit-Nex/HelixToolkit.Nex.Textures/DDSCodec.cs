@@ -1481,6 +1481,16 @@ internal static class DDSCodec
     {
         if (pDst == pSrc)
             return;
-        System.Buffer.MemoryCopy((void*)pSrc, (void*)pDst, dstSize, Math.Min(dstSize, srcSize));
+        int copySize = Math.Min(dstSize, srcSize);
+        System.Buffer.MemoryCopy((void*)pSrc, (void*)pDst, dstSize, copySize);
+
+        if (setAlpha)
+        {
+            // The unused byte of the source is undefined. X8B8G8R8 is the only supported format
+            // without alpha that is copied, so the pixels are always RGBA8.
+            var dPtr = (byte*)pDst;
+            for (int i = 3; i < copySize; i += 4)
+                dPtr[i] = 0xff;
+        }
     }
 }
