@@ -880,17 +880,22 @@ internal static class DDSCodec
         if (Image.ComputeTotalSizeInBytes(description, cpFlags) > dataSize - offset)
             throw new InvalidOperationException("Unexpected end of DDS buffer");
 
-        // Create source image wrapping the raw DDS pixel data
+        bool returnsSource =
+            !isCopyNeeded
+            && (convFlags & (ConversionFlags.Swizzle | ConversionFlags.NoAlpha)) == 0;
+
+        // Create source image wrapping the raw DDS pixel data. It only owns the handle when it is
+        // returned; otherwise the caller frees it.
         var srcImage = new Image(
             description,
             dataPointer,
             offset,
-            isCopyNeeded ? null : handle,
-            !isCopyNeeded,
+            returnsSource ? handle : null,
+            !isCopyNeeded && !handle.HasValue,
             cpFlags
         );
 
-        if (!isCopyNeeded && (convFlags & (ConversionFlags.Swizzle | ConversionFlags.NoAlpha)) == 0)
+        if (returnsSource)
             return srcImage;
 
         // Need to create a destination image and copy/convert

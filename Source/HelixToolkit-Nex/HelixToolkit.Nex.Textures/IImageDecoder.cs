@@ -16,7 +16,7 @@ public interface IImageDecoder
     /// <param name="dataPointer">Pointer to the raw image data.</param>
     /// <param name="dataSize">Size of the data in bytes.</param>
     /// <param name="makeACopy">If true, the decoder should copy the data; otherwise it may take ownership.</param>
-    /// <param name="handle">Optional GCHandle pinning a managed buffer; the decoder should free it if it takes ownership.</param>
+    /// <param name="handle">Optional GCHandle pinning a managed buffer. Decoders must not free it: it is freed after decoding, or with the image when the image uses the data without a copy.</param>
     /// <returns>A decoded <see cref="Image"/>, or <c>null</c> if the format is not recognized.</returns>
     Image? Decode(IntPtr dataPointer, int dataSize, bool makeACopy, GCHandle? handle);
 
