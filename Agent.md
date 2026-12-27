@@ -136,7 +136,7 @@ Scripts/build-linux.sh --clean
 ```
 > On Linux, build/run the interop sample as `LinuxDebug`, not `Debug`.
 
-**Tests:** MSTest. Tests tagged `TestCategory=GPURequired` need a real GPU and are skipped in CI. Each library has a paired `*.Tests` project; add tests there. The `Graphics.Mock` backend enables GPU-free testing of higher layers.
+**Tests:** MSTest. Tests tagged `TestCategory=GPURequired` need a Vulkan 1.3 device; CI runs them on Mesa's software driver (lavapipe). Tests also tagged `TestCategory=HardwareGPURequired` need a physical GPU and are skipped in CI. Each library has a paired `*.Tests` project; add tests there. The `Graphics.Mock` backend enables GPU-free testing of higher layers.
 
 **Prerequisites:** .NET 10 SDK, Vulkan SDK ≥ 1.3.296.0, a Vulkan 1.3 GPU/drivers to run samples, `pwsh`, Git, and **Git LFS**.
 

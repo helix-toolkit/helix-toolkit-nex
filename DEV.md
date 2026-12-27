@@ -79,7 +79,7 @@ Scripts/build-linux.sh -- -v minimal   # pass extra args through to `dotnet buil
 dotnet test Source/HelixToolkit-Nex/HelixToolkit.Nex.slnx --configuration Debug
 ```
 
-> Tests tagged with `TestCategory=GPURequired` require GPU access and are skipped in CI environments.
+> Tests tagged with `TestCategory=GPURequired` need a Vulkan 1.3 device. CI runs them on Mesa's software driver (lavapipe). Tests also tagged `TestCategory=HardwareGPURequired` need a physical GPU and are skipped in CI.
 
 ## 7. Format code
 

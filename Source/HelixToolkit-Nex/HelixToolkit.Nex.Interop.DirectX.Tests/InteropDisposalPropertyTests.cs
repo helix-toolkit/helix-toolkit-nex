@@ -14,6 +14,7 @@ namespace HelixToolkit.Nex.Tests.Interop;
 /// </summary>
 [TestClass]
 [TestCategory("GPURequired")]
+[TestCategory("HardwareGPURequired")]
 public class InteropDisposalPropertyTests
 {
     private static readonly Config FsCheckConfig = Config.Default.WithMaxTest(100);

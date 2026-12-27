@@ -360,7 +360,14 @@ public class Image
     [DoNotParallelize]
     public unsafe void Buffer_LargerThanStagingBuffer_RoundTrips()
     {
-        var data = new byte[150 * 1024 * 1024];
+        const int size = 150 * 1024 * 1024;
+        var maxSize = _vkContext!.GetMaxStorageBufferRange();
+        if (maxSize < size)
+        {
+            // The staging buffer is never larger than this limit, so no buffer can exceed it here.
+            Assert.Inconclusive($"The device limits buffers to {maxSize} bytes.");
+        }
+        var data = new byte[size];
         new Random(4).NextBytes(data);
         fixed (byte* p = data)
         {
