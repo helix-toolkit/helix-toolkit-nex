@@ -99,6 +99,20 @@ public class RenderGraphTests
         Assert.AreEqual("Producer", names[0]);
     }
 
+    /// <summary>
+    /// Bloom must not rely on an anti-aliasing node to register its ping-pong group.
+    /// </summary>
+    [TestMethod]
+    [TestCategory("RenderGraph")]
+    public void Compile_BloomNodeAlone_IsIncluded()
+    {
+        var graph = new RenderGraph();
+        using var node = new BloomNode();
+        node.AddToGraph(graph);
+
+        Assert.AreEqual(nameof(BloomNode), GetSortedPassNames(graph).Single());
+    }
+
     // -----------------------------------------------------------------------
     // Two-pass linear dependency
     // -----------------------------------------------------------------------
