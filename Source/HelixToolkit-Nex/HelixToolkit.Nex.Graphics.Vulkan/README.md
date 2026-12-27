@@ -218,6 +218,10 @@ commandBuffer.EndRendering();
 
 ## Architecture Notes
 
+Transfers through `VulkanStagingDevice`:
+- The staging buffer is at most 128 MiB. Larger buffer transfers and texture uploads are split automatically. A single texture download is limited to that size, so read larger textures in regions; otherwise `ResultCode.OutOfMemory` is returned.
+- Texture uploads and downloads return `ResultCode.ArgumentOutOfRange` when the data size is smaller than the requested range.
+
 Dependencies:
 - HelixToolkit.Nex.Maths
 - HelixToolkit.Nex.Shaders

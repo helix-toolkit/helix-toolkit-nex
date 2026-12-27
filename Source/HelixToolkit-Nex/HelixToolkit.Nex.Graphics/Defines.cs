@@ -1327,6 +1327,7 @@ public readonly struct TextureFormatProperties
         new(Format.BGRA_SRGB8, 4),
         new(Format.A2B10G10R10_UN, 4),
         new(Format.A2R10G10B10_UN, 4),
+        new(Format.A_UN8, 1),
         new(Format.ETC2_RGB8, 8, 4, 4, compressed: true),
         new(Format.ETC2_SRGB8, 8, 4, 4, compressed: true),
         new(Format.BC7_RGBA, 16, 4, 4, compressed: true),
