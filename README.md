@@ -49,6 +49,7 @@ Currently in development.
     - :white_check_mark: Object border highlighting effect.
     - :white_check_mark: Wireframe rendering.
     - :white_check_mark: Tone mapping post-processing effect.
+    - :white_check_mark: Cascade shadow map.
   - :white_check_mark: GPU picking.
   - :white_check_mark: Async Buffer/Texture upload with transfer queue.
   - :white_check_mark: Texture loading and caching system.
@@ -70,7 +71,7 @@ Currently in development.
 
 <img src="Source/HelixToolkit-Nex/Samples/Integration/gltfImporter/Screenshots/SkyAtmosphere.gif" width=400>
 
-<img src="Source/HelixToolkit-Nex/Samples/Integration/gltfImporter/Screenshots/Fox.gif" width=400>
+<img src="Source/HelixToolkit-Nex/Samples/Integration/gltfImporter/Screenshots/BrainStem.gif" width=400>
 
 <img src="Source/HelixToolkit-Nex/Samples/Integration/gltfImporter/Screenshots/Morph.gif" width=400>
 
