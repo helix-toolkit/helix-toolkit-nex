@@ -44,8 +44,8 @@ internal sealed class PointDrawStream : DrawStreamBase<PointDraw, PointDrawInfo>
             PointSize = pointComp.PointSize,
             RenderSpace = (uint)pointComp.RenderSpace,
             DrawType = (uint)pointComp.Variants,
-            TextureId = pointComp.TextureIndex,
-            SamplerId = pointComp.SamplerIndex,
+            TextureId = pointComp.Texture,
+            SamplerId = pointComp.Sampler,
         };
     }
 

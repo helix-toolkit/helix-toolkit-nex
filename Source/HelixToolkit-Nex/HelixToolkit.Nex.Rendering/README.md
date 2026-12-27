@@ -104,7 +104,7 @@ HelixToolkit.Nex.Rendering is responsible for managing the rendering pipeline of
 - **Instancing**: Updated to support dynamic and static instancing modes with ring buffers to prevent GPU stalls.
 - **SysEncodingKind**: Added to enumerate alternate encodings for system-specific rendering.
 - **SsaoMath**: Added to provide GPU-free reference implementations of SSAO effect math, including parameter validation and depth/normal reconstruction.
-- **LineDrawInfo Enhancements**: Added `TextureIndex` and `SamplerIndex` properties for bindless texture and sampler support.
+- **LineDrawInfo / PointDrawInfo Textures**: `Texture` (`TextureRef`) and `Sampler` (`SamplerRef`) configure the bindless texture and sampler, matching `BillboardDrawInfo`. They replace the former `TextureIndex` and `SamplerIndex` properties.
 - **SkeletonPostEffect**: Added to visualize skeleton bones of skinned meshes as lines, arrows, or octahedra. Bones are drawn on top of the scene by default; `UseDepthTest`, `Style` (`BoneStyle`), and `HeadSize` control depth testing and bone shape.
 
 ### Removed Features

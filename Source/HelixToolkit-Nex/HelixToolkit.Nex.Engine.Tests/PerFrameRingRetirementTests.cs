@@ -4,6 +4,7 @@ using HelixToolkit.Nex.ECS.Utils;
 using HelixToolkit.Nex.Engine.Data;
 using HelixToolkit.Nex.Geometries;
 using HelixToolkit.Nex.Rendering.Components;
+using HelixToolkit.Nex.Repository;
 using HelixToolkit.Nex.Scene;
 using HelixToolkit.Nex.Shaders;
 using TextureHandle = HelixToolkit.Nex.Handle<HelixToolkit.Nex.Graphics.Texture>;
@@ -136,6 +137,7 @@ public sealed class PerFrameRingRetirementTests
         Assert.AreEqual(ResultCode.Ok, context.Initialize());
         using World world = World.CreateWorld();
         using var geometryManager = new GeometryManager(context);
+        using var samplers = new SamplerRepository(context);
         using var drawStream = new LineDrawStream(
             context,
             world,
@@ -168,7 +170,7 @@ public sealed class PerFrameRingRetirementTests
             for (var u = 0; u < updatesPerSubmit; ++u)
             {
                 var changed = lines[(f * updatesPerSubmit + u) % lines.Count];
-                changed.TextureIndex = (uint)(f * 10 + u + 1);
+                changed.Sampler = samplers.GetOrCreate($"Sampler{f}_{u}", SamplerStateDesc.LinearClamp);
                 drawStream.EntityChanged(changed.Entity, new EntityChangedEvent(changed.Entity, default));
                 Assert.IsTrue(drawStream.Update());
 
@@ -180,8 +182,8 @@ public sealed class PerFrameRingRetirementTests
                     Assert.IsTrue(drawStream.TryGetDraw(i, out expected[i]));
                 }
                 Assert.AreEqual(
-                    changed.TextureIndex,
-                    drawStream.GetDraw(changed.Entity).Draw.TextureId,
+                    changed.Sampler.GetHandle().Index,
+                    drawStream.GetDraw(changed.Entity).Draw.SamplerId,
                     "The incremental update did not reach the CPU draw."
                 );
                 var bytes = Download(context, drawStream.Buffer, stride * count);
