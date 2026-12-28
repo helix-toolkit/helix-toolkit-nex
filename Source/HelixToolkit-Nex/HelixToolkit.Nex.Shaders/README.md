@@ -29,6 +29,7 @@ This package is integral to the HelixToolkit-Nex engine, facilitating the creati
 | `ShaderSources`               | Resolves the built-in GLSL files, from the embedded resources or from a source directory (`UseDirectory`). |
 | `ShaderSourceWatcher`         | Collects the GLSL files that change in a source directory.                  |
 | `ShaderDependencyTracker` / `IShaderReloadable` | Track the files used by the pipelines of an owner, and rebuild them when one changes. Used by shader hot reload, see the `HelixToolkit.Nex.Engine` README. |
+| `ShaderReloadResult`          | Enum returned by `IShaderReloadable.ReloadShaders` and `ShaderDependencyTracker.Reload`: `Unaffected`, `Reloaded`, or `Failed`. On `Failed`, the previous pipelines remain in use. |
 | `BillboardVertex`             | Struct for per-billboard input vertex data, now includes a `type` field for vertex type. |
 | `BillboardDrawData`           | Struct for per-visible-billboard data written by the compute shader, now includes a `type` field for vertex type. |
 | `BillboardDrawIndirectArgs`   | Struct for indirect draw arguments for DrawIndirect.                        |
@@ -106,6 +107,17 @@ if (!cache.TryGet(cacheKey, out var entry))
     {
         cache.Set(cacheKey, result.Source, "source hash");
     }
+}
+```
+
+`ShaderCache.Set` also accepts the GLSL files the shader was built from. The files are exposed through `ShaderCacheEntry.Dependencies`. They are not part of the cache key, so the cache must be cleared when one of them changes. `ShaderCompiler` records these dependencies automatically.
+
+```csharp
+cache.Set(cacheKey, result.Source, "source hash", dependencies: ["Frag/psBloom.glsl", "HxHeaders/HeaderFrag.glsl"]);
+
+if (cache.TryGet(cacheKey, out var cached))
+{
+    Console.WriteLine(string.Join(", ", cached.Dependencies));
 }
 ```
 

@@ -23,6 +23,7 @@ This package plays a crucial role in the rendering pipeline, providing the neces
 | `CustomMaterialBuffer<T>` | Manages GPU-side storage buffers for custom material properties. |
 | `ICustomMaterialBuffer` | Interface for managing custom material buffers. |
 | `IPBRMaterialManager` | Interface for managing PBR materials and their pipelines. |
+| `IShaderReloadable` | Interface for managers that rebuild their render pipelines when shader files change. Implemented by the PBR, point, line, and billboard material managers. |
 | `PBRMaterialManager` | Implements `IPBRMaterialManager` for managing PBR materials. |
 | `PBRMaterialProperties` | Manages PBR material properties for a single material instance. |
 | `PBRTextureSlot` | Flags enum selecting which PBR texture slots are sampled with the second UV set (`TEXCOORD_1`). |
@@ -166,6 +167,42 @@ var alphaMaskPipeline = materialManager.GetMaterialPipeline(alphaMaskMaterial.Ma
 // Bind and render with alpha mask pipeline
 commandBuffer.BindRenderPipeline(alphaMaskPipeline);
 // ... issue draw calls
+```
+
+### Reloading Shaders
+
+The PBR, point, line, and billboard material managers implement `IShaderReloadable`. When shader files change, call `ReloadShaders` with the set of changed files. Each manager rebuilds the pipelines that depend on those files and returns a `ShaderReloadResult`. The manager disposes the previous pipelines after it replaces them. Calling `ReloadShaders` on a disposed manager throws `ObjectDisposedException`.
+
+```csharp
+// PBRMaterialManager exposes ReloadShaders directly
+ShaderReloadResult pbrResult = materialManager.ReloadShaders(changedFiles);
+
+// The point, line, and billboard managers are typed as their interfaces,
+// so access the reload contract through IShaderReloadable
+if (billboardManager is IShaderReloadable reloadableBillboards)
+{
+    ShaderReloadResult billboardResult = reloadableBillboards.ReloadShaders(changedFiles);
+}
+```
+
+### Overriding Pipeline Reload in a Custom PBR Material
+
+`PBRMaterial.OnReloadPipelines` is a `protected virtual` method that the manager calls, instead of `OnCreate`, when it rebuilds pipelines after a shader change. The default implementation builds the same pipelines as `OnCreate` and does not call `OnCreate`. Override `OnReloadPipelines` when `OnCreate` modifies the pipeline descriptions.
+
+```csharp
+public class MyPBRMaterial : PBRMaterial
+{
+    public MyPBRMaterial(string name) : base(name) { }
+
+    protected override bool OnReloadPipelines(
+        IContext context,
+        IList<RenderPipelineDesc> pipelineDescSets
+    )
+    {
+        // Apply the same description changes that OnCreate makes, then rebuild
+        return base.OnReloadPipelines(context, pipelineDescSets);
+    }
+}
 ```
 
 ## Architecture Notes

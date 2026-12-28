@@ -147,11 +147,24 @@ tracer.EndScope("MyOperation", "Category", startTicks, endTicks, Environment.Cur
 
 ### Temporarily Disabling Assertions
 
+While a scope is active, failed assertions are only logged. The scope applies to the whole process, and scopes may overlap, also on different threads. Debug assertion failures resume once all scopes are disposed.
+
 ```csharp
 using (HxDebug.TemporarilyDisableAsserts())
 {
     // Code that should not trigger assertions
 }
+```
+
+### Replacing a Disposable
+
+`Disposer.Replace` assigns a new object to a reference and disposes the previous one. The replacement is created before the call, so the previous object stays in use if creating the new one throws.
+
+```csharp
+MyResource resource = new MyResource();
+
+// The previous resource is disposed after the assignment
+Disposer.Replace(ref resource, new MyResource());
 ```
 
 ### Taking a Snapshot of a Pool
