@@ -143,20 +143,29 @@ public sealed class YuvDescriptorTests
     [Timeout(60000)]
     public void YuvTexturesCreatedOnSeveralThreads_AreAllAdded()
     {
+        using (var probe = CreateContext())
+        {
+            // Skips the test if the device does not support them
+            CreateTexture(probe, Format.YUV_NV12).Dispose();
+            CreateTexture(probe, Format.YUV_420p).Dispose();
+        }
         using var context = CreateContext();
         var creating = Enumerable
             .Range(0, 4)
             .Select(thread =>
-                Task.Run(() =>
-                    Enumerable
-                        .Range(0, 10)
-                        .Select(i =>
-                            CreateTexture(
-                                context,
-                                (thread + i) % 2 == 0 ? Format.YUV_NV12 : Format.YUV_420p
+                // Not on the thread pool, which other tests need meanwhile
+                Task.Factory.StartNew(
+                    () =>
+                        Enumerable
+                            .Range(0, 10)
+                            .Select(i =>
+                                CreateTexture(
+                                    context,
+                                    (thread + i) % 2 == 0 ? Format.YUV_NV12 : Format.YUV_420p
+                                )
                             )
-                        )
-                        .ToArray()
+                            .ToArray(),
+                    TaskCreationOptions.LongRunning
                 )
             )
             .ToArray();

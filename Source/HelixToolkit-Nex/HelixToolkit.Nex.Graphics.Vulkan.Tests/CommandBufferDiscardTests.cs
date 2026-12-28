@@ -176,12 +176,14 @@ public sealed class CommandBufferDiscardTests
             var queue = new VulkanTransferQueue(context);
             using var idle = new ManualResetEventSlim();
             using var release = new ManualResetEventSlim();
-            var blocker = Task.Run(() =>
-                queue.RunWhileIdle(() =>
-                {
-                    idle.Set();
-                    release.Wait();
-                })
+            var blocker = Task.Factory.StartNew(
+                () =>
+                    queue.RunWhileIdle(() =>
+                    {
+                        idle.Set();
+                        release.Wait();
+                    }),
+                TaskCreationOptions.LongRunning
             );
             idle.Wait();
             // The first upload cannot be submitted, so the others stay in the queue
@@ -190,7 +192,8 @@ public sealed class CommandBufferDiscardTests
                 .Select(_ => queue.EnqueueBufferUpload(buffer.Handle, 0, data, (uint)data.Length).Task)
                 .ToArray();
 
-            var dispose = Task.Run(queue.Dispose);
+            // The thread pool may be too busy to start it in time
+            var dispose = Task.Factory.StartNew(queue.Dispose, TaskCreationOptions.LongRunning);
             Assert.IsTrue(SpinWait.SpinUntil(() => queue.IsDisposed, TimeSpan.FromSeconds(10)));
             release.Set();
             Assert.IsTrue(dispose.Wait(TimeSpan.FromSeconds(10)));
