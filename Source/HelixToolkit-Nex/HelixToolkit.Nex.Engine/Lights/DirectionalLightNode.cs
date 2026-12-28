@@ -27,7 +27,10 @@ public class DirectionalLightNode : Node
         get => Entity.Get<DirectionalLightInfo>().Direction;
         set
         {
-            Entity.Update<DirectionalLightInfo>((ref DirectionalLightInfo comp) => comp.Direction = value);
+            Entity.Update(
+                value,
+                static (ref DirectionalLightInfo comp, Vector3 v) => comp.Direction = v
+            );
         }
     }
 
@@ -39,7 +42,10 @@ public class DirectionalLightNode : Node
         get => Entity.Get<DirectionalLightInfo>().Color;
         set
         {
-            Entity.Update<DirectionalLightInfo>((ref DirectionalLightInfo comp) => comp.Color = value);
+            Entity.Update(
+                value,
+                static (ref DirectionalLightInfo comp, Color4 v) => comp.Color = v
+            );
         }
     }
 
@@ -51,7 +57,10 @@ public class DirectionalLightNode : Node
         get => Entity.Get<DirectionalLightInfo>().Intensity;
         set
         {
-            Entity.Update<DirectionalLightInfo>((ref DirectionalLightInfo comp) => comp.Intensity = value);
+            Entity.Update(
+                value,
+                static (ref DirectionalLightInfo comp, float v) => comp.Intensity = v
+            );
         }
     }
 }

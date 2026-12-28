@@ -32,6 +32,7 @@ HelixToolkit.Nex.ECS supports:
 | `FlushResult`      | Result of `CommandBuffer.Flush`, reporting success or the index and description of the failing command.                          |
 | `ResultCode`       | Shared `HelixToolkit.Nex` result enum returned by component operations (`Ok`, `InvalidState`, `NotFound`, `WorldNotValid`, ...). |
 | `RefAction<T>`     | Delegate for mutating a component in place without copying it in or out.                                                         |
+| `RefAction<T, TState>` | Same, with a value from the caller, so that the lambda does not need to capture it.                                              |
 
 > Note: `ComponentManager<T>` and `TagManager<T>` are internal storage managers. Consumers interact with components only through `World` and `Entity`.
 
@@ -64,12 +65,19 @@ if (entity.Has<Position>())
 ### Updating Components In-Place
 
 ```csharp
-entity.Update<Position>(ref pos => 
+entity.Update<Position>((ref Position pos) =>
 {
     pos.X += 1.0f;
     pos.Y += 1.0f;
     pos.Z += 1.0f;
 });
+```
+
+Pass outside values as an argument instead of capturing them. With a `static` lambda the call then
+allocates nothing:
+
+```csharp
+entity.Update(offset, static (ref Position pos, float v) => pos.X += v);
 ```
 
 ### Tag (Marker) Components
