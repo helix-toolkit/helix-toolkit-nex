@@ -262,6 +262,12 @@ internal sealed partial class VulkanContext
     public uint32_t CurrentMaxSamplers { private set; get; } = 16;
 
     public VkDescriptorSetLayout VkDesSetLayout => _vkDesSetLayout;
+
+    /// <summary>
+    /// Changes with <see cref="VkDesSetLayout"/>, whose handle can be the same as that of a destroyed
+    /// layout.
+    /// </summary>
+    public uint64_t DescriptorSetLayoutVersion { private set; get; } = 0;
     public VkDescriptorPool VkDesPool => _vkDesPool;
     public VkDescriptorSet VkDesSet => _vkDesSet;
 
@@ -1211,6 +1217,7 @@ internal sealed partial class VulkanContext
 
                 DeviceApi.vkCreateDescriptorSetLayout(&dslci, null, out _vkDesSetLayout)
                     .CheckResult();
+                ++DescriptorSetLayoutVersion;
 
                 if (GraphicsSettings.EnableDebug)
                 {
@@ -1915,21 +1922,28 @@ internal sealed partial class VulkanContext
             return VkPipeline.Null;
         }
 
-        if (rps!.LastVkDescriptorSetLayout != VkDesSetLayout || rps!.VewMask != viewMask)
+        if (
+            rps.LastDescriptorSetLayoutVersion != DescriptorSetLayoutVersion
+            || rps.VewMask != viewMask
+        )
         {
-            unsafe
+            // Frames in flight and the command buffer being recorded may still use them
+            var oldPipeline = rps.Pipeline;
+            var oldLayout = rps.PipelineLayout;
+            if (oldPipeline.IsNotNull || oldLayout.IsNotNull)
             {
-                if (rps.Pipeline.IsNotNull)
+                DeferredTask(() =>
                 {
-                    DeviceApi.vkDestroyPipeline(rps.Pipeline, null);
-                }
-                if (rps.PipelineLayout.IsNotNull)
-                {
-                    DeviceApi.vkDestroyPipelineLayout(rps.PipelineLayout, null);
-                }
+                    unsafe
+                    {
+                        DeviceApi.vkDestroyPipeline(oldPipeline, null);
+                        DeviceApi.vkDestroyPipelineLayout(oldLayout, null);
+                    }
+                });
             }
             rps.Pipeline = VkPipeline.Null;
-            rps.LastVkDescriptorSetLayout = VkDesSetLayout;
+            rps.PipelineLayout = VkPipelineLayout.Null;
+            rps.LastDescriptorSetLayoutVersion = DescriptorSetLayoutVersion;
             rps.VewMask = viewMask;
         }
 
@@ -2253,7 +2267,7 @@ internal sealed partial class VulkanContext
 
         CheckAndUpdateDescriptorSets();
 
-        if (cps.LastVkDescriptorSetLayout != VkDesSetLayout)
+        if (cps.LastDescriptorSetLayoutVersion != DescriptorSetLayoutVersion)
         {
             var pipeline = cps.Pipeline;
             DeferredTask(
@@ -2279,7 +2293,7 @@ internal sealed partial class VulkanContext
             );
             cps.Pipeline = VkPipeline.Null;
             cps.PipelineLayout = VkPipelineLayout.Null;
-            cps.LastVkDescriptorSetLayout = VkDesSetLayout;
+            cps.LastDescriptorSetLayoutVersion = DescriptorSetLayoutVersion;
         }
 
         if (cps.Pipeline == VkPipeline.Null)

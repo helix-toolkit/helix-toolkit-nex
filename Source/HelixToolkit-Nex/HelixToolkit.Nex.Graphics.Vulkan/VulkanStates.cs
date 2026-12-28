@@ -53,8 +53,8 @@ internal sealed class ComputePipelineState : IDisposable
     public readonly VulkanContext? Context;
     public readonly ComputePipelineDesc Desc;
 
-    // non-owning, the last seen VkDescriptorSetLayout from VulkanContext::vkDSL_ (invalidate all VkPipeline objects on new layout)
-    public VkDescriptorSetLayout LastVkDescriptorSetLayout = VkDescriptorSetLayout.Null;
+    // VulkanContext.DescriptorSetLayoutVersion the pipeline was created with. A new layout invalidates it.
+    public uint64_t LastDescriptorSetLayoutVersion = 0;
 
     public VkPipelineLayout PipelineLayout = VkPipelineLayout.Null;
     public VkPipeline Pipeline = VkPipeline.Null;
@@ -135,9 +135,8 @@ internal sealed class RenderPipelineState : IDisposable
     public readonly VkVertexInputAttributeDescription[] VkAttributes =
         new VkVertexInputAttributeDescription[VertexInput.MAX_VERTEX_ATTRIBUTES];
 
-    // non-owning, the last seen VkDescriptorSetLayout from VulkanContext::vkDSL_ (if the context has a new layout, invalidate all VkPipeline
-    // objects)
-    public VkDescriptorSetLayout LastVkDescriptorSetLayout = VkDescriptorSetLayout.Null;
+    // VulkanContext.DescriptorSetLayoutVersion the pipeline was created with. A new layout invalidates it.
+    public uint64_t LastDescriptorSetLayoutVersion = 0;
 
     public readonly VkShaderStageFlags ShaderStageFlags = 0;
     public VkPipelineLayout PipelineLayout = VkPipelineLayout.Null;

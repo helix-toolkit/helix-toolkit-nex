@@ -21,6 +21,79 @@ public sealed class PipelineCreationTests
         void main() { }
         """;
 
+    private static VulkanContext CreateContext() =>
+        (VulkanContext)
+            VulkanBuilder.CreateHeadless(
+                new VulkanContextConfig { TerminateOnValidationError = true }
+            );
+
+    private static TextureResource CreateTexture(IContext context)
+    {
+        context
+            .CreateTexture(
+                new TextureDesc
+                {
+                    Type = TextureType.Texture2D,
+                    Format = Format.RGBA_UN8,
+                    Dimensions = new(4, 4, 1),
+                    Usage = TextureUsageBits.Attachment | TextureUsageBits.Sampled,
+                },
+                out var texture,
+                "Texture"
+            )
+            .CheckResult();
+        return texture;
+    }
+
+    /// <summary>
+    /// Textures created while a frame is recorded can change the descriptor set layout, so that the
+    /// pipelines are created again. The frame still uses the old ones.
+    /// </summary>
+    [TestMethod]
+    public void LayoutChangeWhileRecording_KeepsTheBoundPipelines()
+    {
+        using var context = CreateContext();
+        context.CreateShaderModuleGlsl(Vs, ShaderStage.Vertex, out var vs).CheckResult();
+        context.CreateShaderModuleGlsl(Fs, ShaderStage.Fragment, out var fs).CheckResult();
+        using var vertexShader = vs;
+        using var fragmentShader = fs;
+        var desc = new RenderPipelineDesc { VertexShader = vs, FragmentShader = fs };
+        desc.Colors[0].Format = Format.RGBA_UN8;
+        context.CreateRenderPipeline(desc, out var pipeline).CheckResult();
+        using var renderPipeline = pipeline;
+        using var target = CreateTexture(context);
+        var pass = new RenderPass();
+        pass.Colors[0] = new RenderPass.AttachmentDesc
+        {
+            LoadOp = LoadOp.Clear,
+            StoreOp = StoreOp.Store,
+        };
+        var framebuffer = new Framebuffer();
+        framebuffer.Colors[0].Texture = target.Handle;
+        var textures = new List<TextureResource>();
+
+        var commands = context.AcquireCommandBuffer();
+        for (var i = 0; i < 2; ++i)
+        {
+            commands.BeginRendering(pass, framebuffer, Dependencies.Empty);
+            commands.BindRenderPipeline(pipeline);
+            commands.Draw(3);
+            commands.EndRendering();
+            var layout = context.CurrentMaxTextures;
+            while (textures.Count <= layout)
+            {
+                textures.Add(CreateTexture(context));
+            }
+        }
+        context.Submit(commands, default, default);
+        context.WaitDeviceIdle();
+
+        foreach (var texture in textures)
+        {
+            texture.Dispose();
+        }
+    }
+
     /// <summary>
     /// The names of the entry points must stay valid until the pipeline is created.
     /// </summary>
@@ -28,10 +101,7 @@ public sealed class PipelineCreationTests
     [Timeout(60000)]
     public void GarbageCollections_DoNotAffectPipelines()
     {
-        using var context = (VulkanContext)
-            VulkanBuilder.CreateHeadless(
-                new VulkanContextConfig { TerminateOnValidationError = true }
-            );
+        using var context = CreateContext();
         context.CreateShaderModuleGlsl(Vs, ShaderStage.Vertex, out var vs).CheckResult();
         context.CreateShaderModuleGlsl(Fs, ShaderStage.Fragment, out var fs).CheckResult();
         context.CreateShaderModuleGlsl(Cs, ShaderStage.Compute, out var cs).CheckResult();
