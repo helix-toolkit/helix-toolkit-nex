@@ -10,6 +10,15 @@ namespace HelixToolkit.Nex.ECS;
 public delegate void RefAction<T>(ref T value);
 
 /// <summary>
+/// Mutates <paramref name="value"/> in place, using data from the caller.
+/// </summary>
+/// <typeparam name="T">The component type.</typeparam>
+/// <typeparam name="TState">The type of the data.</typeparam>
+/// <param name="value">The component, passed by reference.</param>
+/// <param name="state">The data given by the caller.</param>
+public delegate void RefAction<T, TState>(ref T value, TState state);
+
+/// <summary>
 /// Entity structure.
 /// </summary>
 /// <seealso cref="System.IDisposable" />
@@ -203,7 +212,9 @@ public struct Entity : IDisposable, IEquatable<Entity>
     /// </summary>
     /// <remarks>This method applies the provided <paramref name="updateAction"/> directly to the stored
     /// component by reference, so no copy is made. If the entity does not have the specified component, the
-    /// method does nothing. A <see cref="ComponentChangedEvent{T}"/> is raised afterwards, same as <see cref="Set{T}(ref T)"/>.</remarks>
+    /// method does nothing. A <see cref="ComponentChangedEvent{T}"/> is raised afterwards, same as <see cref="Set{T}(ref T)"/>.
+    /// The action must not add, remove, sort or trim components of type <typeparamref name="T"/> or dispose
+    /// entities, since that can move the component and its later changes would be lost.</remarks>
     /// <typeparam name="T">The type of the component to update.</typeparam>
     /// <param name="updateAction">An action that mutates the current component of type <typeparamref name="T"/> in place.</param>
     public readonly void Update<
@@ -218,6 +229,36 @@ public struct Entity : IDisposable, IEquatable<Entity>
         if (world != null && updateAction != null && world.HasComponent<T>(this))
         {
             updateAction(ref world.GetComponent<T>(this));
+            world.NotifyComponentChanged<T>(this);
+        }
+    }
+
+    /// <summary>
+    /// Updates the component in place with data from the caller. Unlike <see cref="Update{T}"/> the action
+    /// does not need to capture the data, so with a <see langword="static"/> lambda nothing is allocated:
+    /// <code>entity.Update(speed, static (ref Motor motor, float value) => motor.Speed = value);</code>
+    /// </summary>
+    /// <remarks>If the entity does not have the component, the method does nothing. A
+    /// <see cref="ComponentChangedEvent{T}"/> is raised afterwards. The action must not add, remove, sort or
+    /// trim components of type <typeparamref name="T"/> or dispose entities, since that can move the
+    /// component and its later changes would be lost.</remarks>
+    /// <typeparam name="T">The type of the component to update.</typeparam>
+    /// <typeparam name="TState">The type of the data. Use a tuple for several values.</typeparam>
+    /// <param name="state">The data passed to <paramref name="updateAction"/>.</param>
+    /// <param name="updateAction">An action that mutates the component in place.</param>
+    public readonly void Update<
+        [DynamicallyAccessedMembers(
+            DynamicallyAccessedMemberTypes.PublicFields
+                | DynamicallyAccessedMemberTypes.NonPublicFields
+        )]
+    T,
+        TState
+    >(TState state, RefAction<T, TState> updateAction)
+    {
+        var world = World;
+        if (world != null && updateAction != null && world.HasComponent<T>(this))
+        {
+            updateAction(ref world.GetComponent<T>(this), state);
             world.NotifyComponentChanged<T>(this);
         }
     }

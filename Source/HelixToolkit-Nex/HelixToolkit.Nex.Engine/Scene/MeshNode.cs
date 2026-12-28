@@ -33,7 +33,10 @@ public class MeshNode : Node
         get => Entity.Get<MeshDrawInfo>().Geometry;
         set
         {
-            Entity.Update<MeshDrawInfo>((ref MeshDrawInfo comp) => comp.Geometry = value);
+            Entity.Update(
+                value,
+                static (ref MeshDrawInfo comp, Geometry? v) => comp.Geometry = v
+            );
         }
     }
 
@@ -45,7 +48,10 @@ public class MeshNode : Node
         get => Entity.Get<MeshDrawInfo>().MaterialProperties;
         set
         {
-            Entity.Update<MeshDrawInfo>((ref MeshDrawInfo comp) => comp.MaterialProperties = value);
+            Entity.Update(
+                value,
+                static (ref MeshDrawInfo comp, PBRMaterialProperties? v) => comp.MaterialProperties = v
+            );
         }
     }
 
@@ -57,7 +63,10 @@ public class MeshNode : Node
         get => Entity.Get<MeshDrawInfo>().Instancing;
         set
         {
-            Entity.Update<MeshDrawInfo>((ref MeshDrawInfo comp) => comp.Instancing = value);
+            Entity.Update(
+                value,
+                static (ref MeshDrawInfo comp, Instancing? v) => comp.Instancing = v
+            );
         }
     }
 
@@ -70,7 +79,10 @@ public class MeshNode : Node
         get => Entity.Get<MeshDrawInfo>().Skinning;
         set
         {
-            Entity.Update<MeshDrawInfo>((ref MeshDrawInfo comp) => comp.Skinning = value);
+            Entity.Update(
+                value,
+                static (ref MeshDrawInfo comp, Skinning? v) => comp.Skinning = v
+            );
         }
     }
 
@@ -83,7 +95,10 @@ public class MeshNode : Node
         get => Entity.Get<MeshDrawInfo>().Morphing;
         set
         {
-            Entity.Update<MeshDrawInfo>((ref MeshDrawInfo comp) => comp.Morphing = value);
+            Entity.Update(
+                value,
+                static (ref MeshDrawInfo comp, Morphing? v) => comp.Morphing = v
+            );
         }
     }
 
@@ -95,7 +110,10 @@ public class MeshNode : Node
         get => Entity.Get<MeshDrawInfo>().Cullable;
         set
         {
-            Entity.Update<MeshDrawInfo>((ref MeshDrawInfo comp) => comp.Cullable = value);
+            Entity.Update(
+                value,
+                static (ref MeshDrawInfo comp, bool v) => comp.Cullable = v
+            );
         }
     }
 
@@ -107,7 +125,10 @@ public class MeshNode : Node
         get => Entity.Get<MeshDrawInfo>().Hitable;
         set
         {
-            Entity.Update<MeshDrawInfo>((ref MeshDrawInfo comp) => comp.Hitable = value);
+            Entity.Update(
+                value,
+                static (ref MeshDrawInfo comp, bool v) => comp.Hitable = v
+            );
         }
     }
 
@@ -120,7 +141,10 @@ public class MeshNode : Node
         get => Entity.Get<MeshDrawInfo>().CastShadow;
         set
         {
-            Entity.Update<MeshDrawInfo>((ref MeshDrawInfo comp) => comp.CastShadow = value);
+            Entity.Update(
+                value,
+                static (ref MeshDrawInfo comp, bool v) => comp.CastShadow = v
+            );
         }
     }
 
