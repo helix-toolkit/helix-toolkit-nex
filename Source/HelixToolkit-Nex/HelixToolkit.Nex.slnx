@@ -20,6 +20,7 @@
     <Project Path="Samples/GraphicsAPI/MeshCulling/MeshCulling.csproj" />
     <Project Path="Samples/GraphicsAPI/RenderToCubeMap/RenderToCubeMap.csproj" />
     <Project Path="Samples/GraphicsAPI/RenderToCubeMapSinglePass/RenderToCubeMapSinglePass.csproj" />
+    <Project Path="Samples/GraphicsAPI/YuvTexture/YuvTexture.csproj" />
   </Folder>
   <Folder Name="/Samples/Integration/">
     <Project Path="Samples/Integration/Billboard/Billboard.csproj">
