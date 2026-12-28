@@ -2679,12 +2679,9 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         }
         unsafe
         {
-            VkDebugUtilsLabelEXT utilsLabel = new()
-            {
-                pNext = null,
-                pLabelName = new VkUtf8ReadOnlyString(label),
-            };
-            _ctx.DeviceApi.vkCmdSetCheckpointNV(CmdBuffer, &utilsLabel);
+            // The driver only keeps the pointer, which is read after the device was lost
+            byte* marker = System.Text.Encoding.UTF8.GetString(label).ToVkUtf8ReadOnlyString();
+            _ctx.DeviceApi.vkCmdSetCheckpointNV(CmdBuffer, marker);
         }
     }
 
