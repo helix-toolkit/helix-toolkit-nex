@@ -173,6 +173,11 @@ internal class HxVkUtils
         return 0;
     }
 
+    public static ResultCode GetAllocationError(VkResult reason) =>
+        reason is VkResult.ErrorOutOfDeviceMemory or VkResult.ErrorOutOfHostMemory
+            ? ResultCode.OutOfMemory
+            : ResultCode.RuntimeError;
+
     public static VkResult AllocateMemory2(
         VulkanContext ctx,
         in VkMemoryRequirements2 memRequirements,

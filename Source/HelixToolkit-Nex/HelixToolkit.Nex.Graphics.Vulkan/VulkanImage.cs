@@ -197,7 +197,7 @@ internal sealed class VulkanImage : IDisposable
                         ImageFormat
                     );
                     _logger.LogError("VmaCreateImage() failed");
-                    return ResultCode.RuntimeError;
+                    return HxVkUtils.GetAllocationError(ret);
                 }
                 // handle memory-mapped buffers
                 if (memFlags.HasAllFlags(VK.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
@@ -259,12 +259,17 @@ internal sealed class VulkanImage : IDisposable
                         &((VkImageMemoryRequirementsInfo2*)pImageReq.Pointer)[p],
                         &((VkMemoryRequirements2*)pMemReq.Pointer)[p]
                     );
-                    HxVkUtils.AllocateMemory2(
+                    var ret = HxVkUtils.AllocateMemory2(
                         _ctx!,
                         memRequirements[p],
                         memFlags,
                         out _memory[p]
                     );
+                    if (ret != VkResult.Success)
+                    {
+                        _logger.LogError("Failed to allocate memory for image: {REASON}", ret);
+                        return HxVkUtils.GetAllocationError(ret);
+                    }
                 }
                 for (int i = 0; i < kNumMaxImagePlanes; i++)
                 {

@@ -914,25 +914,37 @@ internal sealed partial class VulkanContext : Initializable, IContext
                         or TextureType.Texture3D
             );
             HxDebug.Assert(desc.DataNumMipLevels <= desc.NumMipLevels);
-            ResultCode res = Upload(
-                handle,
-                new TextureRangeDesc()
+            var initialized = false;
+            try
+            {
+                ResultCode res = Upload(
+                    handle,
+                    new TextureRangeDesc()
+                    {
+                        Dimensions = desc.Dimensions,
+                        NumLayers = numLayers,
+                        NumMipLevels = desc.DataNumMipLevels,
+                    },
+                    desc.Data,
+                    desc.DataSize
+                );
+                if (res != ResultCode.Ok)
                 {
-                    Dimensions = desc.Dimensions,
-                    NumLayers = numLayers,
-                    NumMipLevels = desc.DataNumMipLevels,
-                },
-                desc.Data,
-                desc.DataSize
-            );
-            if (res != ResultCode.Ok)
-            {
-                new TextureResource(this, handle).Dispose();
-                return res;
+                    return res;
+                }
+                if (desc.GenerateMipmaps)
+                {
+                    GenerateMipmap(handle);
+                }
+                initialized = true;
             }
-            if (desc.GenerateMipmaps)
+            finally
             {
-                GenerateMipmap(handle);
+                // Also if waiting for the GPU timed out
+                if (!initialized)
+                {
+                    new TextureResource(this, handle).Dispose();
+                }
             }
         }
 
@@ -1172,10 +1184,22 @@ internal sealed partial class VulkanContext : Initializable, IContext
 
         if (desc.Data != IntPtr.Zero)
         {
-            result = Upload(handle, 0, desc.Data, desc.DataSize);
-            if (result != ResultCode.Ok)
+            var uploaded = false;
+            try
             {
-                Destroy(handle);
+                result = Upload(handle, 0, desc.Data, desc.DataSize);
+                uploaded = result == ResultCode.Ok;
+            }
+            finally
+            {
+                // Also if waiting for the GPU timed out
+                if (!uploaded)
+                {
+                    Destroy(handle);
+                }
+            }
+            if (!uploaded)
+            {
                 return result;
             }
         }

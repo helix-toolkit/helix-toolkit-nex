@@ -268,6 +268,68 @@ public sealed class GpuWaitRecoveryTests
 
     [TestMethod]
     [Timeout(60000)]
+    public unsafe void ResourcesWhoseUploadThrows_AreDestroyed()
+    {
+        using var context = CreateContext();
+        var data = new byte[64];
+        var commands = context.UploadImmediate!;
+        commands.WaitAll();
+        var acquired = Enumerable
+            .Range(0, (int)VulkanImmediateCommands.KUploadCommandBuffers)
+            .Select(_ => commands.Acquire())
+            .ToArray();
+        var numTextures = context.TexturesPool.Count;
+        fixed (byte* p = data)
+        {
+            var source = (nint)p;
+            using (HxDebug.TemporarilyDisableAsserts())
+            {
+                // The first one also creates the staging buffer
+                ThrowWhenCreatingBuffer();
+                var numBuffers = context.BuffersPool.Count;
+                ThrowWhenCreatingBuffer();
+                Assert.AreEqual(numBuffers, context.BuffersPool.Count);
+
+                Assert.ThrowsExactly<InvalidOperationException>(() =>
+                    context.CreateTexture(
+                        new TextureDesc
+                        {
+                            Type = TextureType.Texture2D,
+                            Format = Format.RGBA_UN8,
+                            Dimensions = new(4, 4, 1),
+                            Usage = TextureUsageBits.Sampled,
+                            Data = source,
+                            DataSize = (uint)data.Length,
+                        },
+                        out _,
+                        "Texture"
+                    )
+                );
+            }
+            Assert.AreEqual(numTextures, context.TexturesPool.Count);
+
+            void ThrowWhenCreatingBuffer() =>
+                Assert.ThrowsExactly<InvalidOperationException>(() =>
+                    context.CreateBuffer(
+                        new BufferDesc
+                        {
+                            DataSize = (uint)data.Length,
+                            Usage = BufferUsageBits.Storage,
+                            Data = source,
+                        },
+                        out _,
+                        "Buffer"
+                    )
+                );
+        }
+        foreach (var commandBuffer in acquired)
+        {
+            commands.Discard(commandBuffer);
+        }
+    }
+
+    [TestMethod]
+    [Timeout(60000)]
     public void TextureCreatedDuringADescriptorUpdate_IsNotForgotten()
     {
         using var context = CreateContext();
