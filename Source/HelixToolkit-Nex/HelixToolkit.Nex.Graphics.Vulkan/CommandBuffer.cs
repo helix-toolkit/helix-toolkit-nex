@@ -673,7 +673,6 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         {
             LastPipelineBound = pipeline;
             _ctx.DeviceApi.vkCmdBindPipeline(CmdBuffer, VK.VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-            _ctx.CheckAndUpdateDescriptorSets();
             _ctx.BindDefaultDescriptorSets(
                 CmdBuffer,
                 VK.VK_PIPELINE_BIND_POINT_COMPUTE,
