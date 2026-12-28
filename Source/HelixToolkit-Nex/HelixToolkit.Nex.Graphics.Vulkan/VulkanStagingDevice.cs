@@ -85,7 +85,7 @@ internal sealed class VulkanStagingDevice : IDisposable
                     size = chunkSize,
                 };
 
-                var cmdBuf = _ctx.UploadImmediate!.Acquire();
+                var cmdBuf = Acquire(desc);
                 unsafe
                 {
                     _ctx.DeviceApi.vkCmdCopyBuffer(
@@ -153,8 +153,7 @@ internal sealed class VulkanStagingDevice : IDisposable
                         0,
                         null
                     );
-                    desc.Handle = _ctx.UploadImmediate!.Submit(cmdBuf);
-                    InsertRegion(desc);
+                    Submit(cmdBuf, desc);
 
                     size -= chunkSize;
                     data = (nint)((uint8_t*)data + chunkSize);
@@ -274,7 +273,7 @@ internal sealed class VulkanStagingDevice : IDisposable
                 return result;
             }
 
-            var cmdBuf = _ctx.UploadImmediate!.Acquire();
+            var cmdBuf = Acquire(desc);
 
             uint32_t offset = 0;
 
@@ -413,8 +412,7 @@ internal sealed class VulkanStagingDevice : IDisposable
             cmdBuf.RecordImageLayoutBeforeTransition(image);
             image.ImageLayout = VK.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
-            desc.Handle = _ctx.UploadImmediate!.Submit(cmdBuf);
-            InsertRegion(desc);
+            Submit(cmdBuf, desc);
             return ResultCode.Ok;
         }
     }
@@ -468,7 +466,7 @@ internal sealed class VulkanStagingDevice : IDisposable
                         return result;
                     }
 
-                    var cmdBuf = _ctx.UploadImmediate!.Acquire();
+                    var cmdBuf = Acquire(desc);
                     if (row == 0)
                     {
                         BeginImageUpload(cmdBuf, image, subresource);
@@ -518,8 +516,7 @@ internal sealed class VulkanStagingDevice : IDisposable
                             image.ImageLayout = VK.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
                         }
                     }
-                    desc.Handle = _ctx.UploadImmediate!.Submit(cmdBuf);
-                    InsertRegion(desc);
+                    Submit(cmdBuf, desc);
                 }
             }
         }
@@ -774,7 +771,7 @@ internal sealed class VulkanStagingDevice : IDisposable
                 return result;
             }
 
-            var cmdBuf = _ctx.UploadImmediate!.Acquire();
+            var cmdBuf = Acquire(desc);
             if (z == 0)
             {
                 BeginImageUpload(cmdBuf, image, range);
@@ -816,8 +813,7 @@ internal sealed class VulkanStagingDevice : IDisposable
                 image.ImageLayout = VK.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             }
 
-            desc.Handle = _ctx.UploadImmediate!.Submit(cmdBuf);
-            InsertRegion(desc);
+            Submit(cmdBuf, desc);
         }
         return ResultCode.Ok;
     }
@@ -871,7 +867,7 @@ internal sealed class VulkanStagingDevice : IDisposable
             return result;
         }
 
-        var cmdBuf = _ctx.UploadImmediate!.Acquire();
+        var cmdBuf = Acquire(desc);
 
         // 1. Transition to VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
         _ctx.BufferBarrier2(
@@ -911,8 +907,7 @@ internal sealed class VulkanStagingDevice : IDisposable
             desc.Size
         );
 
-        desc.Handle = _ctx.UploadImmediate!.Submit(cmdBuf);
-        InsertRegion(desc);
+        Submit(cmdBuf, desc);
 
         WaitAndReset();
 
@@ -996,7 +991,7 @@ internal sealed class VulkanStagingDevice : IDisposable
                 return result;
             }
 
-            var cmdBuf = _ctx.UploadImmediate!.Acquire();
+            var cmdBuf = Acquire(desc);
 
             // 1. Transition to VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
             _ctx.ImageMemoryBarrier2(
@@ -1057,8 +1052,7 @@ internal sealed class VulkanStagingDevice : IDisposable
                 desc.Size
             );
 
-            desc.Handle = _ctx.UploadImmediate!.Submit(cmdBuf);
-            InsertRegion(desc);
+            Submit(cmdBuf, desc);
 
             WaitAndReset();
 
@@ -1314,6 +1308,39 @@ internal sealed class VulkanStagingDevice : IDisposable
 
         _regions.Clear();
         _regions.Add(new MemoryRegionDesc(0, _stagingBufferSize));
+    }
+
+    /// <summary>
+    /// Acquires a command buffer that uses a reserved region. The region is free again if that fails.
+    /// </summary>
+    private CommandBuffer Acquire(in MemoryRegionDesc region)
+    {
+        try
+        {
+            return _ctx.UploadImmediate!.Acquire();
+        }
+        catch
+        {
+            InsertRegion(region);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Submits a command buffer that uses a reserved region. The region is free once it completed, or
+    /// right away if nothing was submitted.
+    /// </summary>
+    private void Submit(CommandBuffer cmdBuf, MemoryRegionDesc region)
+    {
+        region.Handle = new SubmitHandle();
+        try
+        {
+            region.Handle = _ctx.UploadImmediate!.Submit(cmdBuf);
+        }
+        finally
+        {
+            InsertRegion(region);
+        }
     }
 
     private void InsertRegion(MemoryRegionDesc region)
