@@ -53,9 +53,10 @@ public struct Entity : IDisposable, IEquatable<Entity>
     {
         set
         {
-            if (World?.SetStateEnabled(Id, Generation, value) ?? false)
+            var world = World;
+            if (world?.SetStateEnabled(Id, Generation, value) ?? false)
             {
-                ECSEventBus.Send(WorldId, new EntityEnableEvent(this, value));
+                ECSEventBus.Send(world, new EntityEnableEvent(this, value));
             }
         }
         get { return World?.GetStateEnabled(Id, Generation) ?? false; }
@@ -213,11 +214,11 @@ public struct Entity : IDisposable, IEquatable<Entity>
     T
     >(RefAction<T> updateAction)
     {
-        if (Has<T>() && updateAction != null)
+        var world = World;
+        if (world != null && updateAction != null && world.HasComponent<T>(this))
         {
-            ref var component = ref Get<T>();
-            updateAction(ref component);
-            NotifyComponentChanged<T>();
+            updateAction(ref world.GetComponent<T>(this));
+            world.NotifyComponentChanged<T>(this);
         }
     }
 
@@ -239,13 +240,41 @@ public struct Entity : IDisposable, IEquatable<Entity>
     T
     >(out T? component)
     {
-        if (!Has<T>())
+        ref var value = ref TryGetRef<T>(out var exists);
+        component = exists ? value : default;
+        return exists;
+    }
+
+    /// <summary>
+    /// Gets a reference to the component if the entity has one. Unlike
+    /// <see cref="TryGet{T}(out T)"/> this does not copy the component, which matters for large structs.
+    /// </summary>
+    /// <remarks>
+    /// The reference points into the component storage. Do not use it after anything that can move the
+    /// components of type <typeparamref name="T"/>: adding or removing one on any entity, disposing an
+    /// entity that has one, sorting or trimming them, or disposing the world. The reference may then
+    /// silently point to the component of another entity. Call
+    /// <see cref="NotifyComponentChanged{T}()"/> after changing the component through it.
+    /// </remarks>
+    /// <typeparam name="T">The type of the component to retrieve.</typeparam>
+    /// <param name="exists">Whether the entity is valid and has the component.</param>
+    /// <returns>The component, or a null reference that must not be accessed when
+    /// <paramref name="exists"/> is <see langword="false"/>.</returns>
+    public readonly ref T TryGetRef<
+        [DynamicallyAccessedMembers(
+            DynamicallyAccessedMemberTypes.PublicFields
+                | DynamicallyAccessedMemberTypes.NonPublicFields
+        )]
+    T
+    >(out bool exists)
+    {
+        var world = World;
+        exists = world != null && world.HasComponent<T>(this);
+        if (!exists)
         {
-            component = default;
-            return false;
+            return ref Unsafe.NullRef<T>();
         }
-        component = World!.GetComponent<T>(this);
-        return true;
+        return ref world!.GetComponent<T>(this);
     }
 
     /// <summary>
@@ -261,7 +290,8 @@ public struct Entity : IDisposable, IEquatable<Entity>
     T
     >()
     {
-        return World!.HasAnyComponent<T>() ? World!.GetComponentManager<T>()!.GetIndex(this) : -1;
+        var world = World!;
+        return world.HasAnyComponent<T>() ? world.GetComponentManager<T>()!.GetIndex(this) : -1;
     }
 
     /// <summary>
@@ -367,10 +397,11 @@ public struct Entity : IDisposable, IEquatable<Entity>
     /// </summary>
     public void Dispose()
     {
-        if (Valid)
+        var world = World;
+        if (world?.HasEntity(Id, Generation) ?? false)
         {
-            ECSEventBus.Send(WorldId, new EntityBeforeDisposeEvent(this));
-            ECSEventBus.Send(WorldId, new EntityDisposingEvent(this));
+            ECSEventBus.Send(world, new EntityBeforeDisposeEvent(this));
+            ECSEventBus.Send(world, new EntityDisposingEvent(this));
             Generation = default;
             Id = 0;
         }

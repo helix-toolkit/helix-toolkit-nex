@@ -2,6 +2,10 @@ namespace HelixToolkit.Nex.ECS.Events;
 
 internal static class ECSEventBus
 {
+    // One entry per message type in use. Replaced as a whole under _cleanersLock.
+    private static volatile Action<int>[] _cleaners = [];
+    private static readonly object _cleanersLock = new();
+
     private static class Subscriptions<T>
     {
         public static readonly SubscriptionHandler<T>[] Containers = new SubscriptionHandler<T>[
@@ -10,46 +14,55 @@ internal static class ECSEventBus
 
         static Subscriptions()
         {
-            for (var i = 0; i < Containers.Length; ++i)
+            var containers = Containers;
+            for (var i = 0; i < containers.Length; ++i)
             {
-                Containers[i] = new SubscriptionHandler<T>();
-                Register<WorldDisposedEvent>(i, OnWorldDisposed);
+                containers[i] = new SubscriptionHandler<T>();
+            }
+            lock (_cleanersLock)
+            {
+                _cleaners = [.. _cleaners, worldId => containers[worldId].Clear()];
             }
         }
-
-        private static void OnWorldDisposed(World world, WorldDisposedEvent msg)
-        {
-            Containers[world.Id].Clear();
-        }
     }
 
+    /// <summary>
+    /// Sends a message to the handlers of a world. Does nothing when the world was disposed.
+    /// </summary>
     public static void Send<TMessage>(World world, TMessage message)
     {
-        Subscriptions<TMessage>.Containers[world.Id].Publish(world, message);
-    }
-
-    public static void Send<TMessage>(int worldId, TMessage message)
-    {
-        var world = World.GetWorldById(worldId);
-        if (world == null)
+        var worldId = world.Id;
+        if (worldId == 0)
         {
             return;
         }
         Subscriptions<TMessage>.Containers[worldId].Publish(world, message);
     }
 
-    public static Subscription Register<TMessage>(World world, Action<World, TMessage> action)
+    /// <summary>
+    /// Removes the subscriptions of all message types for a world. Must be called before the id is
+    /// released, otherwise it could remove those of the next world with the same id.
+    /// </summary>
+    public static void ClearWorld(int worldId)
     {
-        return Subscriptions<TMessage>.Containers[world.Id].Subscribe(action);
+        foreach (var clean in _cleaners)
+        {
+            clean(worldId);
+        }
     }
 
-    public static Subscription Register<TMessage>(int worldId, Action<World, TMessage> action)
+    /// <summary>
+    /// Registers a handler for the messages of a world. The handler of a disposed world is never called.
+    /// </summary>
+    public static Subscription Register<TMessage>(World world, Action<World, TMessage> action)
     {
-        Debug.Assert(
-            worldId >= 0 && worldId <= Limits.MaxWorldId,
-            $"World ID {worldId} is out of bounds."
-        );
-        return Subscriptions<TMessage>.Containers[worldId].Subscribe(action);
+        var worldId = world.Id;
+        // Nothing would ever clear the container of id 0, so it would keep the handler alive
+        var container =
+            worldId == 0
+                ? new SubscriptionHandler<TMessage>()
+                : Subscriptions<TMessage>.Containers[worldId];
+        return container.Subscribe(action);
     }
 
     /// <summary>
@@ -61,6 +74,9 @@ internal static class ECSEventBus
     {
         private Action<World, TMessage>?[] _handlers = [];
         private int _count;
+
+        // Incremented by Clear, so that older subscriptions cannot remove a newer handler in their slot
+        private int _version;
         private readonly object _lock = new();
 
         /// <summary>
@@ -86,7 +102,7 @@ internal static class ECSEventBus
                     {
                         _handlers[i] = action;
                         _count++;
-                        return new Subscription.SubscriptionT<TMessage>(this, i);
+                        return new Subscription.SubscriptionT<TMessage>(this, i, _version);
                     }
                 }
 
@@ -96,7 +112,7 @@ internal static class ECSEventBus
                 Array.Resize(ref _handlers, newSize);
                 _handlers[newIndex] = action;
                 _count++;
-                return new Subscription.SubscriptionT<TMessage>(this, newIndex);
+                return new Subscription.SubscriptionT<TMessage>(this, newIndex, _version);
             }
         }
 
@@ -112,6 +128,10 @@ internal static class ECSEventBus
             for (var i = 0; i < handlers.Length; i++)
             {
                 handlers[i]?.Invoke(sender, message);
+                if (sender.Id == 0)
+                {
+                    return; // The handler disposed the world
+                }
             }
         }
 
@@ -122,16 +142,23 @@ internal static class ECSEventBus
         {
             lock (_lock)
             {
-                Array.Clear(_handlers, 0, _handlers.Length);
+                // Not cleared in place: a running Publish must not see the handlers of the next world
+                _handlers = [];
                 _count = 0;
+                _version++;
             }
         }
 
-        internal void Unsubscribe(int index)
+        internal void Unsubscribe(int index, int version)
         {
             lock (_lock)
             {
-                if (index >= 0 && index < _handlers.Length && _handlers[index] is not null)
+                if (
+                    version == _version
+                    && index >= 0
+                    && index < _handlers.Length
+                    && _handlers[index] is not null
+                )
                 {
                     _handlers[index] = null;
                     _count--;
@@ -172,16 +199,22 @@ public abstract class Subscription : IDisposable
     internal sealed class SubscriptionT<TMessage> : Subscription
     {
         private readonly ECSEventBus.SubscriptionHandler<TMessage> _handler;
+        private readonly int _version;
 
-        internal SubscriptionT(ECSEventBus.SubscriptionHandler<TMessage> handler, int index)
+        internal SubscriptionT(
+            ECSEventBus.SubscriptionHandler<TMessage> handler,
+            int index,
+            int version
+        )
             : base(index)
         {
             _handler = handler;
+            _version = version;
         }
 
         protected override void OnDispose()
         {
-            _handler.Unsubscribe(_index);
+            _handler.Unsubscribe(_index, _version);
         }
     }
 }

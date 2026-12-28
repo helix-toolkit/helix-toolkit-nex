@@ -97,6 +97,19 @@ foreach (var e in collection)
 }
 ```
 
+### Reading Large Components
+
+`TryGet` copies the component. Use `TryGetRef` to avoid the copy or to change the component in place:
+
+```csharp
+ref var position = ref entity.TryGetRef<Position>(out var exists);
+if (exists)
+{
+    position.X += 1;
+    entity.NotifyComponentChanged<Position>();
+}
+```
+
 ### Handling Events
 
 The per-world event bus raises a public `ComponentChangedEvent<T>` whenever a component of type `T`
@@ -115,7 +128,7 @@ var subscription = world.Register<ComponentChangedEvent<Position>>((w, evt) =>
 readonly record struct ScoreChanged(int EntityId, int Score);
 world.Send(new ScoreChanged(entity.Id, 42));
 
-// Unsubscribe when done.
+// Unsubscribe when done. Disposing the world removes its remaining subscriptions.
 subscription.Dispose();
 ```
 
