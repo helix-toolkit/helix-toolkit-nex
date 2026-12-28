@@ -1564,6 +1564,11 @@ internal sealed partial class VulkanContext
         }
     }
 
+    /// <summary>
+    /// Creating larger host visible buffers fails. Lets tests simulate a lack of memory.
+    /// </summary>
+    internal ulong HostVisibleBufferLimit { get; set; } = ulong.MaxValue;
+
     public ResultCode CreateBuffer(
         in VkDeviceSize bufferSize,
         VkBufferUsageFlags usageFlags,
@@ -1600,12 +1605,19 @@ internal sealed partial class VulkanContext
             return ResultCode.ArgumentOutOfRange;
         }
 
+        if (
+            bufferSize > HostVisibleBufferLimit
+            && memFlags.HasAllFlags(VK.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
+        )
+        {
+            return ResultCode.OutOfMemory;
+        }
+
         VulkanBuffer buf = new(this, bufferSize, usageFlags, memFlags);
 
         var ret = buf.Create(debugName);
         if (ret.HasError())
         {
-            HxDebug.Assert(false);
             _logger.LogError("Failed to create buffer: {ERROR}", ret.ToString());
             buf.Dispose();
             return ret;

@@ -223,6 +223,10 @@ Transfers through `VulkanStagingDevice`:
 - Texture uploads and downloads return `ResultCode.ArgumentOutOfRange` when the data size is smaller than the requested range. Texture uploads also return `ResultCode.ArgumentOutOfRange` when the requested mip levels or layers exceed the texture's.
 - 3D textures are uploaded as a whole: uploading a part of one returns `ResultCode.NotSupported`. A 3D upload can cover several consecutive mip levels starting at `TextureRangeDesc.MipLevel`, with each level's slices tightly packed and followed by the next level.
 
+Asynchronous uploads on GPUs with a dedicated transfer queue:
+- Buffer uploads use a separate staging buffer. It is created by the first upload, grows with larger ones to at most 64 MiB and is kept until the context is disposed. Larger uploads are split automatically.
+- Texture uploads run on the same background thread but go through `VulkanStagingDevice`.
+
 Cube textures:
 - `TextureDesc.NumLayers` is the number of cubes, while `TextureViewDesc.Layer` and `NumLayers` count faces: use 6 layers for a view of a single cube.
 - Arrays of cubemaps need the `imageCubeArray` device feature. On other GPUs, creating them or a view of several cubes returns `ResultCode.NotSupported`.

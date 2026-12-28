@@ -125,7 +125,7 @@ internal sealed class VulkanBuffer : IDisposable
             vmaAllocInfo.usage = VmaMemoryUsage.Auto;
             unsafe
             {
-                Vma.vmaCreateBufferWithAlignment(
+                var ret = Vma.vmaCreateBufferWithAlignment(
                     _ctx!.VmaAllocator,
                     &ci,
                     &vmaAllocInfo,
@@ -134,6 +134,10 @@ internal sealed class VulkanBuffer : IDisposable
                     out _vmaAllocation,
                     out _
                 );
+                if (ret != VkResult.Success)
+                {
+                    return AllocationFailed(ret);
+                }
 
                 // handle memory-mapped buffers
                 if (VkMemFlags.HasAllFlags(VK.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
@@ -173,8 +177,7 @@ internal sealed class VulkanBuffer : IDisposable
                     );
                     if (ret != VkResult.Success)
                     {
-                        _logger.LogError("Failed to allocate memory for buffer: {REASON}", ret);
-                        return ResultCode.RuntimeError;
+                        return AllocationFailed(ret);
                     }
                     _ctx!.DeviceApi.vkBindBufferMemory(_vkBuffer, _vkMemory, 0).CheckResult();
                 }
@@ -213,6 +216,14 @@ internal sealed class VulkanBuffer : IDisposable
             HxDebug.Assert(_vkDeviceAddress != 0);
         }
         return ResultCode.Ok;
+    }
+
+    private static ResultCode AllocationFailed(VkResult reason)
+    {
+        _logger.LogError("Failed to allocate memory for buffer: {REASON}", reason);
+        return reason is VkResult.ErrorOutOfDeviceMemory or VkResult.ErrorOutOfHostMemory
+            ? ResultCode.OutOfMemory
+            : ResultCode.RuntimeError;
     }
 
     public ResultCode BufferSubData(size_t offset, size_t size, nint data)
