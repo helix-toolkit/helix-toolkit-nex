@@ -1,4 +1,4 @@
-using System.Text;
+using System.Collections.Concurrent;
 
 namespace HelixToolkit.Nex.Graphics.Vulkan;
 
@@ -635,9 +635,22 @@ internal static class HxVkExtensions
             : VkShaderModule.Null;
     }
 
-    public static VkUtf8ReadOnlyString ToVkUtf8ReadOnlyString(this string str)
+    private static readonly ConcurrentDictionary<string, nint> _utf8Names = new();
+
+    /// <summary>
+    /// Gets a null-terminated UTF-8 copy of a name, such as the entry point of a shader.
+    /// </summary>
+    /// <remarks>
+    /// The copy is never freed, so that native structures can point to it. Use it only for names of
+    /// which there are few.
+    /// </remarks>
+    public static unsafe VkUtf8ReadOnlyString ToVkUtf8ReadOnlyString(this string str)
     {
-        return Encoding.UTF8.GetBytes(str);
+        return new VkUtf8ReadOnlyString(
+            MemoryMarshal.CreateReadOnlySpanFromNullTerminated(
+                (byte*)_utf8Names.GetOrAdd(str, static name => Marshal.StringToCoTaskMemUTF8(name))
+            )
+        );
     }
 
     public static VkIndexType ToVk(this IndexFormat index)
