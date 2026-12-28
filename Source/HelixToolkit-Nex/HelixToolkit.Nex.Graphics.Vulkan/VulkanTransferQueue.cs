@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Numerics;
 
 namespace HelixToolkit.Nex.Graphics.Vulkan;
 
@@ -26,7 +27,8 @@ internal sealed class VulkanTransferQueue : IDisposable
 {
     private const int KMaxInflightTransfers = 16;
     private const uint KStagingAlignment = 16;
-    private const uint KStagingBufferSize = 64u * 1024u * 1024u; // 64 MB staging buffer
+    private const uint KMinStagingBufferSize = 1024u * 1024u;
+    private const uint KMaxStagingBufferSize = 64u * 1024u * 1024u;
 
     private static readonly ILogger _logger = LogManager.Create<VulkanTransferQueue>();
 
@@ -44,7 +46,9 @@ internal sealed class VulkanTransferQueue : IDisposable
     /// </summary>
     private readonly object _queueSubmitLock;
 
-    // Staging buffer for CPU→GPU copies
+    // Staging buffer for CPU→GPU copies. Created by the worker thread for the first buffer upload and
+    // replaced when an upload needs a larger one.
+    private readonly uint _maxStagingBufferSize;
     private BufferResource _stagingBuffer = BufferResource.Null;
     private uint32_t _stagingBufferOffset = 0;
 
@@ -59,6 +63,9 @@ internal sealed class VulkanTransferQueue : IDisposable
 
     /// <summary>Whether <see cref="Dispose()"/> was called, even if it is still waiting.</summary>
     internal bool IsDisposed => _disposed;
+
+    /// <summary>Size of the staging buffer, 0 before the first buffer upload.</summary>
+    internal ulong StagingBufferSize => _ctx.BuffersPool.Get(_stagingBuffer.Handle)?.BufferSize ?? 0;
 
     private struct TransferSlot
     {
@@ -210,8 +217,8 @@ internal sealed class VulkanTransferQueue : IDisposable
             }
         }
 
-        // Create staging buffer
-        CreateStagingBuffer();
+        ref readonly var limits = ref _ctx.GetVkPhysicalDeviceProperties().limits;
+        _maxStagingBufferSize = Math.Min(KMaxStagingBufferSize, limits.maxStorageBufferRange);
 
         // Start worker thread
         _workerThread = new Thread(WorkerLoop)
@@ -395,7 +402,19 @@ internal sealed class VulkanTransferQueue : IDisposable
     private void ProcessBufferUpload(BufferUploadRequest request)
     {
         var destBuffer = _ctx.BuffersPool.Get(request.DestBuffer);
-        if (destBuffer is null || !destBuffer.TryBeginTransfer())
+        if (destBuffer is null)
+        {
+            request.Complete(ResultCode.InvalidState);
+            return;
+        }
+        // Before the transfer begins: the GPU does not use the destination if this times out
+        var stagingResult = EnsureStagingBuffer(request.DataSize, out var stagingBuf);
+        if (stagingBuf is null)
+        {
+            request.Complete(stagingResult);
+            return;
+        }
+        if (!destBuffer.TryBeginTransfer())
         {
             request.Complete(ResultCode.InvalidState);
             return;
@@ -404,7 +423,7 @@ internal sealed class VulkanTransferQueue : IDisposable
         ResultCode result;
         try
         {
-            result = TransferToBuffer(request, destBuffer);
+            result = TransferToBuffer(request, stagingBuf, destBuffer);
         }
         catch (GpuWaitTimeoutException)
         {
@@ -422,18 +441,16 @@ internal sealed class VulkanTransferQueue : IDisposable
         request.Complete(result);
     }
 
-    private ResultCode TransferToBuffer(BufferUploadRequest request, VulkanBuffer destBuffer)
+    private ResultCode TransferToBuffer(
+        BufferUploadRequest request,
+        VulkanBuffer stagingBuf,
+        VulkanBuffer destBuffer
+    )
     {
         var dstVersion = destBuffer.DirtyVersion;
 
-        var stagingBuf = _ctx.BuffersPool.Get(_stagingBuffer.Handle);
-        if (stagingBuf is null || !stagingBuf.Valid)
-        {
-            return ResultCode.InvalidState;
-        }
-
         // Data larger than the staging buffer is transferred in several steps
-        var capacity = (uint)Math.Min(stagingBuf.BufferSize, KStagingBufferSize);
+        var capacity = (uint)stagingBuf.BufferSize;
         unsafe
         {
             using var src = request.Pin();
@@ -716,26 +733,65 @@ internal sealed class VulkanTransferQueue : IDisposable
         }
     }
 
-    private void CreateStagingBuffer()
+    /// <summary>
+    /// Gets a staging buffer for the data. It is smaller than the data if that exceeds the maximum size
+    /// or memory is short. Only for the worker thread.
+    /// </summary>
+    private ResultCode EnsureStagingBuffer(uint dataSize, out VulkanBuffer? stagingBuf)
     {
-        ref readonly var limits = ref _ctx.GetVkPhysicalDeviceProperties().limits;
-        uint bufferSize = Math.Min(KStagingBufferSize, limits.maxStorageBufferRange);
-
-        var ret = _ctx.CreateBuffer(
-            bufferSize,
-            VK.VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-            VK.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-            out var bufHandle,
-            "Buffer: async transfer staging"
+        var bufferSize = Math.Clamp(
+            BitOperations.RoundUpToPowerOf2(Math.Min(dataSize, _maxStagingBufferSize)),
+            Math.Min(KMinStagingBufferSize, _maxStagingBufferSize),
+            _maxStagingBufferSize
         );
-
-        if (ret.HasError())
+        stagingBuf = _ctx.BuffersPool.Get(_stagingBuffer.Handle);
+        if (stagingBuf is not null)
         {
-            _logger.LogError("Failed to create async staging buffer: {ERROR}", ret);
-            return;
+            if (stagingBuf.BufferSize >= bufferSize)
+            {
+                return ResultCode.Ok;
+            }
+            // If this times out, the GPU may still read the buffer and it is kept
+            lock (_lock)
+            {
+                WaitAllSlots();
+            }
+            // Only the transfers just waited for used it, so there is no need to wait for other submits
+            stagingBuf.DisposeImmediately();
+            stagingBuf = null;
+            _stagingBuffer.Dispose();
+            _stagingBuffer = BufferResource.Null;
         }
+        _stagingBufferOffset = 0;
 
-        _stagingBuffer = new BufferResource(_ctx, bufHandle);
+        while (true)
+        {
+            var ret = _ctx.CreateBuffer(
+                bufferSize,
+                VK.VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                VK.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                out var bufHandle,
+                "Buffer: async transfer staging"
+            );
+            if (ret == ResultCode.Ok)
+            {
+                _stagingBuffer = new BufferResource(_ctx, bufHandle);
+                stagingBuf = _ctx.BuffersPool.Get(bufHandle);
+                return ResultCode.Ok;
+            }
+            if (bufferSize <= KMinStagingBufferSize)
+            {
+                // The next upload tries again
+                _logger.LogError("Failed to create async staging buffer: {ERROR}", ret);
+                return ret;
+            }
+            _logger.LogWarning(
+                "Failed to create async staging buffer of {SIZE} bytes, trying a smaller one: {ERROR}",
+                bufferSize,
+                ret
+            );
+            bufferSize = Math.Max(bufferSize / 2, KMinStagingBufferSize);
+        }
     }
 
     #region Dispose

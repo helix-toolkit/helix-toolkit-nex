@@ -20,6 +20,9 @@ internal sealed class VulkanStagingDevice : IDisposable
 
     private BufferResource _stagingBuffer = BufferResource.Null;
     private uint32_t _stagingBufferSize = 0;
+
+    /// <summary>Why there is no staging buffer.</summary>
+    private ResultCode _stagingBufferError = ResultCode.InvalidState;
     private uint32_t _stagingBufferCounter = 0;
 
     public VulkanStagingDevice(in VulkanContext ctx)
@@ -52,32 +55,18 @@ internal sealed class VulkanStagingDevice : IDisposable
         // read-back use of this same instance. Reentrant, so the nested Acquire/Submit calls are fine.
         lock (_ctx.UploadImmediate!.SubmitLock)
         {
-            var stagingBuffer = _ctx.BuffersPool.Get(this._stagingBuffer.Handle);
-
-            HxDebug.Assert(stagingBuffer);
-
-            if (!stagingBuffer)
-            {
-                _logger.LogError("Staging buffer is not valid, cannot upload data.");
-                return ResultCode.InvalidState;
-            }
-
             while (size > 0)
             {
                 // get next staging buffer free offset
-                MemoryRegionDesc desc = GetNextFreeOffset(size, out var bufferChanged);
+                MemoryRegionDesc desc = GetNextFreeOffset(size);
                 uint32_t chunkSize = Math.Min(size, desc.Size);
 
-                if (bufferChanged)
+                // Resolved last, since reserving a region can replace the staging buffer
+                var stagingBuffer = _ctx.BuffersPool.Get(this._stagingBuffer.Handle);
+                if (!stagingBuffer)
                 {
-                    stagingBuffer = _ctx.BuffersPool.Get(this._stagingBuffer.Handle);
-                    HxDebug.Assert(stagingBuffer);
-
-                    if (!stagingBuffer)
-                    {
-                        _logger.LogError("Staging buffer is not valid, cannot upload data.");
-                        return ResultCode.InvalidState;
-                    }
+                    _logger.LogError("Staging buffer is not valid, cannot upload data.");
+                    return _stagingBufferError;
                 }
 
                 // copy data into staging buffer
@@ -450,7 +439,7 @@ internal sealed class VulkanStagingDevice : IDisposable
         uint32_t blockHeight = Math.Max((uint32_t)props.BlockHeight, 1u);
         // Smaller than the staging buffer, so that the CPU can fill one chunk while the GPU copies another
         uint32_t maxChunkSize = _maxBufferSize / 4;
-        EnsureStagingBufferSize(2 * maxChunkSize, out _);
+        EnsureStagingBufferSize(2 * maxChunkSize);
 
         for (uint32_t mip = 0; mip < numMipLevels; ++mip)
         {
@@ -576,11 +565,11 @@ internal sealed class VulkanStagingDevice : IDisposable
             return ResultCode.OutOfMemory;
         }
 
-        desc = GetNextFreeOffset(size, out _);
-        if (desc.Size < size)
+        desc = GetNextFreeOffset(size);
+        if (desc.Size < size && !_stagingBuffer.Empty)
         {
             WaitAndReset();
-            desc = GetNextFreeOffset(size, out _);
+            desc = GetNextFreeOffset(size);
         }
 
         // Resolved last, since reserving a region can replace the staging buffer
@@ -588,7 +577,7 @@ internal sealed class VulkanStagingDevice : IDisposable
         if (!stagingBuffer || desc.Size < size)
         {
             _logger.LogError("Staging buffer is not valid, cannot transfer {SIZE} bytes.", size);
-            return ResultCode.InvalidState;
+            return stagingBuffer ? ResultCode.InvalidState : _stagingBufferError;
         }
         return ResultCode.Ok;
     }
@@ -1111,11 +1100,19 @@ internal sealed class VulkanStagingDevice : IDisposable
         }
     }
 
-    public MemoryRegionDesc GetNextFreeOffset(uint32_t size, out bool bufferChanged)
+    /// <summary>
+    /// Takes a free region, which may be smaller than requested. May replace the staging buffer.
+    /// </summary>
+    /// <returns>An empty region if there is no staging buffer because creating it failed.</returns>
+    public MemoryRegionDesc GetNextFreeOffset(uint32_t size)
     {
         uint32_t requestedAlignedSize = Alignment.GetAlignedSize(size, KStagingBufferAlignment);
 
-        EnsureStagingBufferSize(requestedAlignedSize, out bufferChanged);
+        EnsureStagingBufferSize(requestedAlignedSize);
+        if (_stagingBuffer.Empty)
+        {
+            return default;
+        }
 
         HxDebug.Assert(_regions.Count > 0);
 
@@ -1245,9 +1242,8 @@ internal sealed class VulkanStagingDevice : IDisposable
         };
     }
 
-    public void EnsureStagingBufferSize(uint32_t sizeNeeded, out bool bufferChanged)
+    public void EnsureStagingBufferSize(uint32_t sizeNeeded)
     {
-        bufferChanged = false;
         uint32_t alignedSize = Math.Max(
             Alignment.GetAlignedSize(sizeNeeded, KStagingBufferAlignment),
             KMinBufferSize
@@ -1291,6 +1287,10 @@ internal sealed class VulkanStagingDevice : IDisposable
                 "Failed to create staging buffer of size {SIZE} bytes.",
                 _stagingBufferSize
             );
+            // The next transfer tries again
+            _stagingBufferError = ret;
+            _stagingBufferSize = 0;
+            _regions.Clear();
             return;
         }
 
@@ -1299,7 +1299,6 @@ internal sealed class VulkanStagingDevice : IDisposable
 
         _regions.Clear();
         _regions.Add(new MemoryRegionDesc() { Offset = 0, Size = _stagingBufferSize });
-        bufferChanged = true;
     }
 
     public void WaitAndReset()

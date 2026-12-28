@@ -1167,7 +1167,12 @@ internal sealed partial class VulkanContext : Initializable, IContext
 
         if (desc.Data != IntPtr.Zero)
         {
-            Upload(handle, 0, desc.Data, desc.DataSize);
+            result = Upload(handle, 0, desc.Data, desc.DataSize);
+            if (result != ResultCode.Ok)
+            {
+                Destroy(handle);
+                return result;
+            }
         }
 
         buffer = new BufferResource(this, handle);
