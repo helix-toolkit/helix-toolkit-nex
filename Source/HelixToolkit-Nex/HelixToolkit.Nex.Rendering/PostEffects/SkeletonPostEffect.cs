@@ -121,6 +121,12 @@ public sealed class SkeletonPostEffect : PostEffect
         return ResultCode.Ok;
     }
 
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        return CreatePipeline() == ResultCode.Ok;
+    }
+
     protected override ResultCode OnTearingDown()
     {
         _pipeline.Dispose();
@@ -321,7 +327,7 @@ public sealed class SkeletonPostEffect : PostEffect
         desc.Colors[0] = ColorAttachment.CreateOpaque(GraphicsSettings.IntermediateTargetFormat);
         desc.DepthFormat = GraphicsSettings.DepthBufferFormat;
 
-        _pipeline = Context.CreateRenderPipeline(desc);
+        Disposer.Replace(ref _pipeline, Context.CreateRenderPipeline(desc));
         if (!_pipeline.Valid)
         {
             _logger.LogError("Skeleton pipeline failed to create.");

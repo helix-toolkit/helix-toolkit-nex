@@ -636,58 +636,73 @@ public sealed class SsaoPostEffect : PostEffect
         );
 
         // Pass 1 — occlusion → AO buffer (single-channel R_F16).
-        _occlusionPipeline = CreateStagePipeline(
-            vs,
-            fs,
-            StageOcclusion,
-            BlurAxisH,
-            SsaoDebugMode.Normal,
-            Format.R_F16,
-            "Ssao_Occlusion"
+        Disposer.Replace(
+            ref _occlusionPipeline,
+            CreateStagePipeline(
+                vs,
+                fs,
+                StageOcclusion,
+                BlurAxisH,
+                SsaoDebugMode.Normal,
+                Format.R_F16,
+                "Ssao_Occlusion"
+            )
         );
 
         // Pass 2a — horizontal blur → AO_Blur (single-channel R_F16).
-        _blurHPipeline = CreateStagePipeline(
-            vs,
-            fs,
-            StageBlur,
-            BlurAxisH,
-            SsaoDebugMode.Normal,
-            Format.R_F16,
-            "Ssao_Blur_H"
+        Disposer.Replace(
+            ref _blurHPipeline,
+            CreateStagePipeline(
+                vs,
+                fs,
+                StageBlur,
+                BlurAxisH,
+                SsaoDebugMode.Normal,
+                Format.R_F16,
+                "Ssao_Blur_H"
+            )
         );
 
         // Pass 2b — vertical blur → AO buffer (single-channel R_F16).
-        _blurVPipeline = CreateStagePipeline(
-            vs,
-            fs,
-            StageBlur,
-            BlurAxisV,
-            SsaoDebugMode.Normal,
-            Format.R_F16,
-            "Ssao_Blur_V"
+        Disposer.Replace(
+            ref _blurVPipeline,
+            CreateStagePipeline(
+                vs,
+                fs,
+                StageBlur,
+                BlurAxisV,
+                SsaoDebugMode.Normal,
+                Format.R_F16,
+                "Ssao_Blur_V"
+            )
         );
 
         // Pass 3 — composite (normal darkening) → HDR ping-pong slot.
-        _compositePipeline = CreateStagePipeline(
-            vs,
-            fs,
-            StageComposite,
-            BlurAxisH,
-            SsaoDebugMode.Normal,
-            GraphicsSettings.IntermediateTargetFormat,
-            "Ssao_Composite"
+        Disposer.Replace(
+            ref _compositePipeline,
+            CreateStagePipeline(
+                vs,
+                fs,
+                StageComposite,
+                BlurAxisH,
+                SsaoDebugMode.Normal,
+                GraphicsSettings.IntermediateTargetFormat,
+                "Ssao_Composite"
+            )
         );
 
         // Pass 3 (debug) — composite (RawAO grayscale) → HDR ping-pong slot.
-        _compositeDebugPipeline = CreateStagePipeline(
-            vs,
-            fs,
-            StageComposite,
-            BlurAxisH,
-            SsaoDebugMode.RawAO,
-            GraphicsSettings.IntermediateTargetFormat,
-            "Ssao_Composite_Debug"
+        Disposer.Replace(
+            ref _compositeDebugPipeline,
+            CreateStagePipeline(
+                vs,
+                fs,
+                StageComposite,
+                BlurAxisH,
+                SsaoDebugMode.RawAO,
+                GraphicsSettings.IntermediateTargetFormat,
+                "Ssao_Composite_Debug"
+            )
         );
 
         if (
@@ -744,6 +759,12 @@ public sealed class SsaoPostEffect : PostEffect
         desc.WriteSpecInfo(1, blurAxis);
         desc.WriteSpecInfo(2, (uint)debugMode);
         return Context!.CreateRenderPipeline(desc);
+    }
+
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        return CreatePipelines() == ResultCode.Ok;
     }
 
     /// <inheritdoc/>

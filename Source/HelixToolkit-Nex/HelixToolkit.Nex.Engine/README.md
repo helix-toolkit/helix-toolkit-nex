@@ -32,6 +32,7 @@ HelixToolkit.Nex.Engine is a core component of the HelixToolkit.Nex suite, respo
 | `DirectionalLightNode`        | Represents a directional light node in the scene graph.                         |
 | `PointLightNode`              | Represents a point light node in the scene graph.                               |
 | `SpotLightNode`               | Represents a spotlight node in the scene graph.                                 |
+| `ShaderHotReload`             | Applies changes to the GLSL source files while the application runs. Enabled by `EngineBuilder.WithShaderHotReload()`. |
 | `EngineBuilder`               | Fluent builder for creating and configuring an `Engine` instance.               |
 | `BillboardData`               | Manages billboard entities and their data for rendering.                        |
 | `DynamicMeshDrawData`         | Represents dynamic mesh draw data.                                              |
@@ -67,6 +68,30 @@ viewport.WindowSize = new Size(width, height);
 viewport.CameraParams = camera.ToCameraParams(aspectRatio);
 engine.Render(viewport, worldData);
 ```
+
+### Editing Shaders While the Application Runs
+
+```csharp
+using var engine = EngineBuilder.Create(context)
+#if DEBUG
+    .WithShaderHotReload() // or pass the path of the HelixToolkit.Nex.Shaders project
+#endif
+    .WithDefaultNodes()
+    .Build();
+
+// Optional: show the outcome in the UI
+engine.ShaderHotReload?.Reloaded += report => status = report.Succeeded ? "OK" : "Shader error, see log";
+```
+
+Save a `.glsl` file of `HelixToolkit.Nex.Shaders`, and the next `BeginFrame()` rebuilds the pipelines that use it, directly or through an include. If a shader does not compile, the error is logged and the previous pipelines stay in use until the file is fixed.
+
+- Some errors are only found when the driver creates the pipeline, after the previous one was replaced, for example a varying that the vertex shader does not write. The pass then renders incorrectly until the file is fixed. Set `VulkanContextConfig.TerminateOnValidationError` to `false` while editing, so that such an error does not end the application.
+- A file that another application has locked is reloaded as soon as it can be read.
+- Without a path, the project is searched in the parent directories of the application. If it is not found, a warning is logged and the embedded shaders are used.
+- The fields of `@code_gen` structs have a generated C# counterpart. Changing them logs a warning, because the application must be rebuilt.
+- GLSL that is passed as a C# string, such as custom material code, is not watched.
+- Custom `RenderNode`s and `PostEffect`s that use the built-in shader files must override `OnReloadShaders()`. A custom `PBRMaterial` that changes the pipeline descriptions in `OnCreate` must override `OnReloadPipelines()`.
+- Compilation blocks the frame. Changing a header that the PBR shaders include takes the longest.
 
 ### Using a First-Person Camera Controller
 

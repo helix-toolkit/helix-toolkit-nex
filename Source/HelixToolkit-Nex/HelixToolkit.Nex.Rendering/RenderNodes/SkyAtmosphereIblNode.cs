@@ -109,6 +109,11 @@ public sealed class SkyAtmosphereIblNode : RenderNode
             "SkyAtmosphereIblNode_FS"
         );
 
+        if (!vs.Valid || !fs.Valid)
+        {
+            return false;
+        }
+
         var pipelineDesc = new RenderPipelineDesc
         {
             DebugName = nameof(SkyAtmosphereIblNode),
@@ -121,7 +126,7 @@ public sealed class SkyAtmosphereIblNode : RenderNode
             GraphicsSettings.IntermediateTargetFormat
         );
 
-        _pipeline = Context.CreateRenderPipeline(pipelineDesc);
+        Disposer.Replace(ref _pipeline, Context.CreateRenderPipeline(pipelineDesc));
 
         // Every face is fully covered by the full-screen triangle, so the previous contents
         // never need to be loaded. The view mask broadcasts the draw to all six face layers.
@@ -131,6 +136,17 @@ public sealed class SkyAtmosphereIblNode : RenderNode
         _pass.Colors[0].Level = 0;
         _pass.ViewMask = CubeFacesViewMask;
         return _pipeline.Valid;
+    }
+
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        if (!OnSetup())
+        {
+            return false;
+        }
+        _bakeStates.Clear(); // Bake with the new shader now, not after the update interval
+        return true;
     }
 
     protected override void OnTeardown()

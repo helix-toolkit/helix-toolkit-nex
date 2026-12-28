@@ -8,6 +8,7 @@ namespace HelixToolkit.Nex;
 public sealed class HxDebug
 {
     private static readonly ILogger logger = LogManager.Create<HxDebug>();
+    private static int _disabledScopes;
 
     /// <summary>
     /// Gets or sets a value indicating whether debug assertions are enabled for the application.
@@ -33,13 +34,17 @@ public sealed class HxDebug
         if (!cond)
         {
             logger.LogError($"Assertion failed in {function}: {message}");
-            if (EnableDebugAssertions)
+            if (EnableDebugAssertions && Volatile.Read(ref _disabledScopes) == 0)
             {
                 Debug.Assert(false, message);
             }
         }
     }
 
+    /// <summary>
+    /// Only logs failed assertions, in the whole process, until the returned scope is disposed. Scopes may
+    /// overlap, also on different threads.
+    /// </summary>
     public static DisableAssertScope TemporarilyDisableAsserts() => new DisableAssertScope();
 
     static HxDebug()
@@ -53,20 +58,21 @@ public sealed class HxDebug
 
     public struct DisableAssertScope : IDisposable
     {
-        private bool _previousState;
+        private bool _active;
 
         public DisableAssertScope()
         {
-            _previousState = EnableDebugAssertions;
-            if (_previousState)
-            {
-                EnableDebugAssertions = false;
-                logger.LogInformation("Debug assertions temporarily disabled.");
-            }
+            _active = true;
+            Interlocked.Increment(ref _disabledScopes);
         }
+
         public void Dispose()
         {
-            EnableDebugAssertions = _previousState;
+            if (_active)
+            {
+                _active = false;
+                Interlocked.Decrement(ref _disabledScopes);
+            }
         }
     }
 }

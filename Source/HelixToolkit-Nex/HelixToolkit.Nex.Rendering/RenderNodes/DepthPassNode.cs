@@ -14,6 +14,12 @@ public sealed class DepthPassNode() : RenderNode
         return CreatePipeline();
     }
 
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        return CreatePipeline();
+    }
+
     protected override void OnTeardown()
     {
         _pipelineOpaque.Dispose();
@@ -109,7 +115,7 @@ public sealed class DepthPassNode() : RenderNode
             Topology = Topology.Triangle,
         };
 
-        _pipelineOpaque = Context.CreateRenderPipeline(pipelineDesc);
+        Disposer.Replace(ref _pipelineOpaque, Context.CreateRenderPipeline(pipelineDesc));
 
         return _pipelineOpaque.Valid;
     }

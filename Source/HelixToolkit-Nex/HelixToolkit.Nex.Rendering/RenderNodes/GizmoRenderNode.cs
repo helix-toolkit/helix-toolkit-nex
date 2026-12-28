@@ -75,6 +75,22 @@ public sealed class GizmoRenderNode : RenderNode
     }
 
     /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        var result = GizmoSolidHandlePipeline.Create(
+            Context,
+            Renderer!.ShaderRepository,
+            out var pipeline
+        );
+        if (result != ResultCode.Ok)
+        {
+            return false;
+        }
+        Disposer.Replace(ref _solidPipeline, pipeline);
+        return true;
+    }
+
+    /// <inheritdoc />
     protected override void OnTeardown()
     {
         _solidPipeline.Dispose();

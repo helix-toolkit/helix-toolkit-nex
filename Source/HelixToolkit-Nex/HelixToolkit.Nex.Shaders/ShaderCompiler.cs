@@ -52,6 +52,7 @@ public sealed class ShaderCompiler
 
             if (cache.TryGet(cacheKey, out var cachedEntry) && cachedEntry != null)
             {
+                ShaderDependencyTracker.Record(cachedEntry.Dependencies);
                 return new ShaderBuildResult
                 {
                     Success = true,
@@ -61,14 +62,18 @@ public sealed class ShaderCompiler
             }
 
             // Build the shader
-            var builder = new ShaderBuilder(stage, options);
-            var result = builder.Build(source);
+            var dependencies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            ShaderBuildResult result;
+            using (new ShaderDependencyTracker.RecordingScope(dependencies))
+            {
+                result = new ShaderBuilder(stage, options).Build(source);
+            }
 
             // Cache the result if successful
             if (result.Success && result.Source != null)
             {
                 var sourceHash = ComputeHash(source);
-                cache.Set(cacheKey, result.Source, sourceHash);
+                cache.Set(cacheKey, result.Source, sourceHash, dependencies);
             }
 
             return result;

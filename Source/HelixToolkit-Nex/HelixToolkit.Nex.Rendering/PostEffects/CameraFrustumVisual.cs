@@ -107,6 +107,12 @@ public sealed class CameraFrustumVisual : PostEffect
         return CreatePipeline();
     }
 
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        return CreatePipeline() == ResultCode.Ok;
+    }
+
     protected override ResultCode OnTearingDown()
     {
         _frustumPipeline.Dispose();
@@ -241,7 +247,7 @@ public sealed class CameraFrustumVisual : PostEffect
         desc.Colors[0] = ColorAttachment.CreateOpaque(GraphicsSettings.IntermediateTargetFormat);
         desc.DepthFormat = GraphicsSettings.DepthBufferFormat;
 
-        _frustumPipeline = Context.CreateRenderPipeline(desc);
+        Disposer.Replace(ref _frustumPipeline, Context.CreateRenderPipeline(desc));
 
         if (!_frustumPipeline.Valid)
         {

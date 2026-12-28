@@ -60,7 +60,8 @@ public interface IBillboardMaterialManager : IDisposable
 /// </para>
 /// </summary>
 public sealed class BillboardMaterialManager(IContext context, IShaderRepository shaderRepository)
-    : IBillboardMaterialManager
+    : IBillboardMaterialManager,
+        IShaderReloadable
 {
     private static readonly ILogger _logger = LogManager.Create<BillboardMaterialManager>();
 
@@ -69,6 +70,7 @@ public sealed class BillboardMaterialManager(IContext context, IShaderRepository
 
     private readonly IShaderRepository _shaderRepository = shaderRepository;
     private readonly ShaderCompiler _shaderCompiler = GlslHeaders.CreateCompiler();
+    private readonly ShaderDependencyTracker _shaderDependencies = new();
     private bool _disposed;
 
     /// <inheritdoc/>
@@ -86,6 +88,22 @@ public sealed class BillboardMaterialManager(IContext context, IShaderRepository
     public int CreatePipelinesFromRegistry()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        return _shaderDependencies.Track(CreatePipelines);
+    }
+
+    /// <inheritdoc/>
+    public ShaderReloadResult ReloadShaders(IReadOnlySet<string> changedFiles)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _shaderDependencies.Reload(
+            nameof(BillboardMaterialManager),
+            changedFiles,
+            () => CreatePipelines() == BillboardMaterialRegistry.GetAllRegistrations().Count
+        );
+    }
+
+    private int CreatePipelines()
+    {
         var vsResult = _shaderCompiler.CompileVertexShader(
             GlslUtils.GetEmbeddedGlslShader("Billboard.vsBillboard")
         );
@@ -211,7 +229,9 @@ public sealed class BillboardMaterialManager(IContext context, IShaderRepository
             return false;
         }
 
+        _pipelines.TryGetValue(registration.TypeId, out var previous);
         _pipelines[registration.TypeId] = pipeline;
+        previous?.Dispose();
         _logger.LogInformation(
             "Created billboard material pipeline: {Name} (ID={Id})",
             registration.Name,
