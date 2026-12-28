@@ -2318,8 +2318,8 @@ internal sealed partial class VulkanContext
                     {
                         setLayoutCount = 4,
                         pSetLayouts = dsls,
-                        pushConstantRangeCount = 1,
-                        pPushConstantRanges = &range,
+                        pushConstantRangeCount = range.size > 0 ? 1u : 0u,
+                        pPushConstantRanges = range.size > 0 ? &range : null,
                     };
                     DeviceApi.vkCreatePipelineLayout(&ci, null, out cps.PipelineLayout)
                         .CheckResult();
