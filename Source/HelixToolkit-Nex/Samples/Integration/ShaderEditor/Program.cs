@@ -67,9 +67,9 @@ internal sealed class App : Application
 
     protected override void OnDisplayScaleChanged(float scale)
     {
-        if (_demo?.ImGui != null && scale != 0)
+        if (_demo?.ImGui is { } imGui && scale > 0)
         {
-            _demo.ImGui.DisplayScale = scale;
+            imGui.DisplayScale = scale;
         }
         base.OnDisplayScaleChanged(scale);
     }
@@ -83,10 +83,10 @@ internal sealed class App : Application
 
     protected override void OnMouseMove(int x, int y, int xrel, int yrel)
     {
-        if (_demo?.ImGui != null)
+        if (_demo?.ImGui is { } imGui)
         {
             var io = ImGui.GetIO();
-            io.AddMousePosEvent(x / _demo.ImGui.DisplayScale, y / _demo.ImGui.DisplayScale);
+            io.AddMousePosEvent(x / imGui.DisplayScale, y / imGui.DisplayScale);
         }
     }
 
