@@ -108,8 +108,12 @@ T
 > : IComponents<T>, IDisposable
 {
     public static readonly ComponentIdProxy<T> Id = new();
-    private static readonly FastList<TagManager<T>?> _managerStorage = [];
-    private static readonly ReaderWriterLockSlim _managerStorageLock = new();
+
+    // One slot per world id; slot 0 stays empty. Read without a lock, written under _managerStorageLock.
+    private static readonly TagManager<T>?[] _managerStorage = new TagManager<T>?[
+        World.MaxNumberOfWorlds
+    ];
+    private static readonly object _managerStorageLock = new();
 
     public static TagManager<T>? GetOrCreateManager(int worldId)
     {
@@ -118,37 +122,24 @@ T
         {
             return manager;
         }
-        _managerStorageLock.EnterWriteLock();
-        try
+        lock (_managerStorageLock)
         {
-            _managerStorage.Resize(Math.Max(_managerStorage.Count, worldId + 1));
-            if (_managerStorage[worldId] == null)
+            // Another thread may have created it in the meantime
+            manager = _managerStorage[worldId];
+            if (manager == null)
             {
-                _managerStorage[worldId] = new TagManager<T>(worldId);
+                manager = new TagManager<T>(worldId);
+                Volatile.Write(ref _managerStorage[worldId], manager);
             }
-            return _managerStorage[worldId];
-        }
-        finally
-        {
-            _managerStorageLock.ExitWriteLock();
+            return manager;
         }
     }
 
     public static TagManager<T>? GetManager(int worldId)
     {
-        _managerStorageLock.EnterReadLock();
-        try
-        {
-            if (worldId == 0 || _managerStorage.Count <= worldId)
-            {
-                return null;
-            }
-            return _managerStorage[worldId];
-        }
-        finally
-        {
-            _managerStorageLock.ExitReadLock();
-        }
+        return (uint)worldId < (uint)_managerStorage.Length
+            ? Volatile.Read(ref _managerStorage[worldId])
+            : null;
     }
 
     public static void RemoveManager(int worldId)
@@ -157,19 +148,11 @@ T
         {
             return;
         }
-        TagManager<T>? manager = null;
-        _managerStorageLock.EnterWriteLock();
-        try
+        TagManager<T>? manager;
+        lock (_managerStorageLock)
         {
-            if (_managerStorage.Count > worldId)
-            {
-                manager = _managerStorage[worldId];
-                _managerStorage[worldId] = null;
-            }
-        }
-        finally
-        {
-            _managerStorageLock.ExitWriteLock();
+            manager = _managerStorage[worldId];
+            Volatile.Write(ref _managerStorage[worldId], null);
         }
         manager?.Dispose();
     }
@@ -329,8 +312,12 @@ T
 {
     #region Manager Storage
     internal static readonly ComponentTypeId TypeId = ComponentIdProxy<T>.TypeId;
-    private static readonly FastList<ComponentManager<T>?> _managerStorage = [];
-    private static readonly ReaderWriterLockSlim _managerStorageLock = new();
+
+    // One slot per world id; slot 0 stays empty. Read without a lock, written under _managerStorageLock.
+    private static readonly ComponentManager<T>?[] _managerStorage = new ComponentManager<T>?[
+        World.MaxNumberOfWorlds
+    ];
+    private static readonly object _managerStorageLock = new();
     private static Func<int, World?>? _getWorldFunc;
     private static readonly bool _isReferenceType = !typeof(T).GetTypeInfo().IsValueType;
 
@@ -355,19 +342,16 @@ T
         {
             return manager;
         }
-        _managerStorageLock.EnterWriteLock();
-        try
+        lock (_managerStorageLock)
         {
-            _managerStorage.Resize(Math.Max(_managerStorage.Count, worldId + 1));
-            if (_managerStorage[worldId] == null)
+            // Another thread may have created it in the meantime
+            manager = _managerStorage[worldId];
+            if (manager == null)
             {
-                _managerStorage[worldId] = new ComponentManager<T>(worldId, defaultCapacity);
+                manager = new ComponentManager<T>(worldId, defaultCapacity);
+                Volatile.Write(ref _managerStorage[worldId], manager);
             }
-            return _managerStorage[worldId];
-        }
-        finally
-        {
-            _managerStorageLock.ExitWriteLock();
+            return manager;
         }
     }
 
@@ -378,19 +362,9 @@ T
     /// <returns></returns>
     public static ComponentManager<T>? GetManager(int worldId)
     {
-        _managerStorageLock.EnterReadLock();
-        try
-        {
-            if (worldId == 0 || _managerStorage.Count <= worldId)
-            {
-                return null;
-            }
-            return _managerStorage[worldId];
-        }
-        finally
-        {
-            _managerStorageLock.ExitReadLock();
-        }
+        return (uint)worldId < (uint)_managerStorage.Length
+            ? Volatile.Read(ref _managerStorage[worldId])
+            : null;
     }
 
     /// <summary>
@@ -403,50 +377,13 @@ T
         {
             return;
         }
-        ComponentManager<T>? manager = null;
-        _managerStorageLock.EnterWriteLock();
-        try
+        ComponentManager<T>? manager;
+        lock (_managerStorageLock)
         {
-            if (_managerStorage.Count > worldId)
-            {
-                manager = _managerStorage[worldId];
-                _managerStorage[worldId] = null;
-            }
-        }
-        finally
-        {
-            _managerStorageLock.ExitWriteLock();
+            manager = _managerStorage[worldId];
+            Volatile.Write(ref _managerStorage[worldId], null);
         }
         manager?.Dispose();
-    }
-
-    public static int ManagerCount
-    {
-        get
-        {
-            _managerStorageLock.EnterReadLock();
-            try
-            {
-                return _managerStorage.Count;
-            }
-            finally
-            {
-                _managerStorageLock.ExitReadLock();
-            }
-        }
-    }
-
-    public static bool HasWorld(int worldId)
-    {
-        _managerStorageLock.EnterReadLock();
-        try
-        {
-            return _managerStorage.Count > worldId && _managerStorage[worldId]?.Count > 0;
-        }
-        finally
-        {
-            _managerStorageLock.ExitReadLock();
-        }
     }
 
     #endregion
