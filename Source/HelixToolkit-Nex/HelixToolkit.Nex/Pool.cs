@@ -12,7 +12,8 @@ namespace HelixToolkit.Nex;
 /// Each object is associated with a generation number to prevent the ABA problem and ensure handle validity.
 /// <para>
 /// Creating, destroying and getting objects by handle is thread-safe. Enumerating the pool, <see cref="Objects"/>,
-/// references returned by <c>GetRef</c> and <see cref="Clear"/> are not.
+/// references returned by <c>GetRef</c> and <see cref="Clear"/> are not. Use <see cref="GetSnapshot"/> to go
+/// through the objects while other threads use the pool.
 /// </para>
 /// </remarks>
 public sealed class Pool<ObjectType, ImplObjectType> : IEnumerable<ImplObjectType>, IDisposable
@@ -186,6 +187,23 @@ public sealed class Pool<ObjectType, ImplObjectType> : IEnumerable<ImplObjectTyp
         // Another thread may have reused the slot since the first check
         Volatile.ReadBarrier();
         return entry.Gen == handle.Gen ? obj : default;
+    }
+
+    /// <summary>
+    /// Copies the objects of the first slots, indexed like their handles. Free slots are empty.
+    /// </summary>
+    /// <param name="maxCount">The maximum number of slots to copy.</param>
+    public ImplObjectType?[] GetSnapshot(int32_t maxCount = int32_t.MaxValue)
+    {
+        lock (_lock)
+        {
+            var objects = new ImplObjectType?[Math.Min(_objects.Count, maxCount)];
+            for (var i = 0; i < objects.Length; ++i)
+            {
+                objects[i] = _objects.At(i).Obj;
+            }
+            return objects;
+        }
     }
 
     /// <summary>
