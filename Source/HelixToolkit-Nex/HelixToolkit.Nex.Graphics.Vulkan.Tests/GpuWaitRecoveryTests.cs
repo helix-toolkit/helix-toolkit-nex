@@ -229,6 +229,43 @@ public sealed class GpuWaitRecoveryTests
         context.WaitDeferredTasks();
     }
 
+    [TestMethod]
+    [Timeout(60000)]
+    public void UploadWithoutFreeCommandBuffer_KeepsItsStagingRegion()
+    {
+        using var context = CreateContext();
+        var data = new byte[16 * 1024 * 1024]; // The whole staging buffer
+        context
+            .CreateBuffer(
+                new BufferDesc { DataSize = (uint)data.Length, Usage = BufferUsageBits.Storage },
+                out var buffer,
+                "Upload target"
+            )
+            .CheckResult();
+        using (buffer)
+        {
+            Upload(context, buffer.Handle, data, data.Length);
+            var commands = context.UploadImmediate!;
+            commands.WaitAll();
+            var acquired = Enumerable
+                .Range(0, (int)VulkanImmediateCommands.KUploadCommandBuffers)
+                .Select(_ => commands.Acquire())
+                .ToArray();
+            using (HxDebug.TemporarilyDisableAsserts())
+            {
+                Assert.ThrowsExactly<InvalidOperationException>(() =>
+                    Upload(context, buffer.Handle, data, data.Length)
+                );
+            }
+            foreach (var commandBuffer in acquired)
+            {
+                commands.Discard(commandBuffer);
+            }
+
+            Upload(context, buffer.Handle, data, data.Length);
+        }
+    }
+
     private static unsafe void Upload(VulkanContext context, BufferHandle buffer, byte[] data, int size)
     {
         fixed (byte* source = data)
