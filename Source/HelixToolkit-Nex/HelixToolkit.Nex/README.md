@@ -154,6 +154,27 @@ using (HxDebug.TemporarilyDisableAsserts())
 }
 ```
 
+### Taking a Snapshot of a Pool
+
+`Pool<ObjectType, ImplObjectType>` is thread-safe for creating, getting and destroying objects by handle. Enumerating the pool, using `GetRef` references and `Clear` are not thread-safe. To read all objects while other threads use the pool, take a snapshot with `GetSnapshot`. The snapshot is a copy indexed like the handles, and free slots are `null`:
+
+```csharp
+var pool = new Pool<MyMarker, MyObject>();
+var handle = pool.Create(new MyObject());
+
+// Safe while other threads create, get and destroy objects
+ImplObjectType?[] snapshot = pool.GetSnapshot();
+foreach (var obj in snapshot)
+{
+    if (obj is not null)
+    {
+        // Use obj
+    }
+}
+
+pool.Destroy(handle);
+```
+
 ## Architecture Notes
 
 - **Entity Component System (ECS)**: HelixToolkit.Nex uses its own custom `HelixToolkit.Nex.ECS` framework for efficient entity management, allowing for a flexible and scalable component-based architecture.
