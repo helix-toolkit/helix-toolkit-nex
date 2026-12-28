@@ -97,6 +97,10 @@
                     "value": "Samples/GraphicsAPI/RenderToCubeMapSinglePass/bin/LinuxDebug/net10.0/RenderToCubeMapSinglePass"
                 },
                 {
+                    "label": "GraphicsAPI / YuvTexture",
+                    "value": "Samples/GraphicsAPI/YuvTexture/bin/LinuxDebug/net10.0/YuvTexture"
+                },
+                {
                     "label": "Integration / Billboard",
                     "value": "Samples/Integration/Billboard/bin/LinuxDebug/net10.0/Billboard"
                 },
@@ -189,6 +193,10 @@
                 {
                     "label": "GraphicsAPI / RenderToCubeMapSinglePass",
                     "value": "Samples/GraphicsAPI/RenderToCubeMapSinglePass/bin/Debug/net10.0/RenderToCubeMapSinglePass.exe"
+                },
+                {
+                    "label": "GraphicsAPI / YuvTexture",
+                    "value": "Samples/GraphicsAPI/YuvTexture/bin/Debug/net10.0/YuvTexture.exe"
                 },
                 {
                     "label": "Integration / Billboard",
