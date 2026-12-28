@@ -113,6 +113,7 @@
     <BuildType Solution="LinuxDebug|*" Project="Release" />
     <BuildType Solution="LinuxRelease|*" Project="Release" />
   </Project>
+  <Project Path="HelixToolkit.Nex.Material.Tests/HelixToolkit.Nex.Material.Tests.csproj" />
   <Project Path="HelixToolkit.Nex.Material/HelixToolkit.Nex.Material.csproj" />
   <Project Path="HelixToolkit.Nex.Maths.Tests/HelixToolkit.Nex.Maths.Tests.csproj" />
   <Project Path="HelixToolkit.Nex.Maths/HelixToolkit.Nex.Maths.csproj" />
