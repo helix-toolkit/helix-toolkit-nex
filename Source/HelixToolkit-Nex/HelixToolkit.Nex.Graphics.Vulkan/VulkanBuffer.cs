@@ -221,9 +221,7 @@ internal sealed class VulkanBuffer : IDisposable
     private static ResultCode AllocationFailed(VkResult reason)
     {
         _logger.LogError("Failed to allocate memory for buffer: {REASON}", reason);
-        return reason is VkResult.ErrorOutOfDeviceMemory or VkResult.ErrorOutOfHostMemory
-            ? ResultCode.OutOfMemory
-            : ResultCode.RuntimeError;
+        return HxVkUtils.GetAllocationError(reason);
     }
 
     public ResultCode BufferSubData(size_t offset, size_t size, nint data)
