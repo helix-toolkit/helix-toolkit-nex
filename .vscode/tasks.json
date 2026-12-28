@@ -141,6 +141,10 @@
                     "value": "Samples/Integration/Points/bin/LinuxDebug/net10.0/Points"
                 },
                 {
+                    "label": "Integration / ShaderEditor",
+                    "value": "Samples/Integration/ShaderEditor/bin/LinuxDebug/net10.0/ShaderEditor"
+                },
+                {
                     "label": "Integration / TextureTest",
                     "value": "Samples/Integration/TextureTest/bin/LinuxDebug/net10.0/TextureTest"
                 },
@@ -237,6 +241,10 @@
                 {
                     "label": "Integration / Points",
                     "value": "Samples/Integration/Points/bin/Debug/net10.0/Points.exe"
+                },
+                {
+                    "label": "Integration / ShaderEditor",
+                    "value": "Samples/Integration/ShaderEditor/bin/Debug/net10.0/ShaderEditor.exe"
                 },
                 {
                     "label": "Integration / TextureTest",
