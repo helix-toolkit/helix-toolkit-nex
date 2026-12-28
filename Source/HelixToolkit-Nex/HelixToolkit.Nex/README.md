@@ -37,7 +37,7 @@ HelixToolkit.Nex is part of the HelixToolkit suite, focusing on providing a robu
 | `NativeHelper`         | Helper methods for working with native memory and types.                            |
 | `NumericHelpers`       | Provides parsing methods for numeric types from character spans.                    |
 | `ObjectPool`           | Manages reusable objects with a maximum capacity.                                   |
-| `Pool`                 | Generic object pool with generational handles.                                      |
+| `Pool`                 | Generic object pool with generational handles and thread-safe create, get and destroy. |
 | `ResultCode`           | Enum for result codes in graphics operations.                                       |
 | `RingBuffer`           | Lock-free single-producer/single-consumer ring buffer.                              |
 | `Scope`                | Disposable scope that executes an action on disposal.                               |
