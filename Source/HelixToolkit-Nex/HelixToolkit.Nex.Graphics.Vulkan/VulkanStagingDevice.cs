@@ -608,13 +608,15 @@ internal sealed class VulkanStagingDevice : IDisposable
         in VkImageSubresourceRange range
     )
     {
+        // Earlier frames may still read or write an image that was used before
+        var isNew = image.ImageLayout == VK.VK_IMAGE_LAYOUT_UNDEFINED;
         _ctx.ImageMemoryBarrier2(
             cmdBuf.CmdBuffer,
             image.Image,
             new StageAccess2
             {
-                Stage = VkPipelineStageFlags2.TopOfPipe,
-                Access = VkAccessFlags2.None,
+                Stage = isNew ? VkPipelineStageFlags2.TopOfPipe : VkPipelineStageFlags2.AllCommands,
+                Access = isNew ? VkAccessFlags2.None : VkAccessFlags2.MemoryWrite,
             },
             new StageAccess2
             {
@@ -993,13 +995,13 @@ internal sealed class VulkanStagingDevice : IDisposable
 
             var cmdBuf = Acquire(desc);
 
-            // 1. Transition to VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+            // 1. Transition to VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, after all commands that may write to it
             _ctx.ImageMemoryBarrier2(
                 cmdBuf.CmdBuffer,
                 image.Image,
                 new StageAccess2
                 {
-                    Stage = VkPipelineStageFlags2.BottomOfPipe,
+                    Stage = VkPipelineStageFlags2.AllCommands,
                     Access = VkAccessFlags2.MemoryRead | VkAccessFlags2.MemoryWrite,
                 },
                 new StageAccess2
