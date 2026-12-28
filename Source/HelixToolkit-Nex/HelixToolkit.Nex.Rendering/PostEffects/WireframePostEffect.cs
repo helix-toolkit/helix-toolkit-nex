@@ -127,6 +127,12 @@ public sealed class WireframePostEffect : PostEffect
         return CreatePipelines();
     }
 
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        return CreatePipelines() == ResultCode.Ok;
+    }
+
     protected override ResultCode OnTearingDown()
     {
         _wireframePipeline.Dispose();
@@ -372,7 +378,7 @@ public sealed class WireframePostEffect : PostEffect
         );
         desc.DepthFormat = GraphicsSettings.DepthBufferFormat;
 
-        _wireframePipeline = Context.CreateRenderPipeline(desc);
+        Disposer.Replace(ref _wireframePipeline, Context.CreateRenderPipeline(desc));
 
         if (!_wireframePipeline.Valid)
         {

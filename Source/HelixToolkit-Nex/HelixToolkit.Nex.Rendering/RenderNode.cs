@@ -10,7 +10,7 @@ public readonly record struct RenderResources(
     Dictionary<string, BufferHandle> Buffers
 );
 
-public abstract class RenderNode : IDisposable
+public abstract class RenderNode : IDisposable, IShaderReloadable
 {
     private static readonly ILogger _logger = LogManager.Create<RenderNode>();
     protected Renderer? Renderer { private set; get; }
@@ -29,6 +29,8 @@ public abstract class RenderNode : IDisposable
     public IResourceManager? ResourceManager => Renderer?.ResourceManager;
 
     private bool _isAttached = false;
+
+    private readonly ShaderDependencyTracker _shaderDependencies = new();
 
     private ITracer? _tracer;
 
@@ -59,12 +61,33 @@ public abstract class RenderNode : IDisposable
         using var scope = _tracer.BeginScope($"Attaching renderer: {Name}");
         NameBytes = System.Text.Encoding.UTF8.GetBytes(Name);
         Renderer = renderer;
-        _isAttached = OnSetup();
+        _isAttached = _shaderDependencies.Track(OnSetup);
         _logger.LogInformation("RenderNode {Name} setup complete. Attached: {IsAttached}", Name, IsAttached);
         return IsAttached;
     }
 
     protected abstract bool OnSetup();
+
+    /// <inheritdoc />
+    public virtual ShaderReloadResult ReloadShaders(IReadOnlySet<string> changedFiles)
+    {
+        return IsAttached
+            ? _shaderDependencies.Reload(Name, changedFiles, OnReloadShaders)
+            : ShaderReloadResult.Unaffected;
+    }
+
+    /// <summary>
+    /// Called when a shader file loaded by <see cref="OnSetup"/> has changed. Override it to create
+    /// the pipelines again and replace the current ones, for example with
+    /// <see cref="Disposer.Replace{T}"/>. If a shader does not compile, keep the current pipelines and
+    /// return <c>false</c> or throw.
+    /// </summary>
+    /// <returns><c>true</c> if the new pipelines are in use.</returns>
+    protected virtual bool OnReloadShaders()
+    {
+        _logger.LogWarning("RenderNode {Name} does not support reloading its shaders.", Name);
+        return false;
+    }
 
     internal void TearDown()
     {

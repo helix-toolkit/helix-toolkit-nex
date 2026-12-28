@@ -218,6 +218,12 @@ public sealed class SMAANode : RenderNode
         return CreatePipelines().CheckResult() == ResultCode.Ok;
     }
 
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        return CreatePipelines() == ResultCode.Ok;
+    }
+
     protected override void OnTeardown()
     {
         ResourceManager?.TextureRepository.Remove(_areaTexDX11Name);
@@ -306,57 +312,75 @@ public sealed class SMAANode : RenderNode
         );
 
         // Edge-detection pipeline writes to an RG8 intermediate texture.
-        _edgePipeline = CreateStagePipeline(
-            vs,
-            fs,
-            SmaaMode.EdgeDetection,
-            Format.RG_UN8,
-            "Smaa_EdgeDetection"
+        Disposer.Replace(
+            ref _edgePipeline,
+            CreateStagePipeline(
+                vs,
+                fs,
+                SmaaMode.EdgeDetection,
+                Format.RG_UN8,
+                "Smaa_EdgeDetection"
+            )
         );
 
         // Weight-computation pipeline writes to an RGBA8 intermediate texture.
-        _weightPipeline = CreateStagePipeline(
-            vs,
-            fs,
-            SmaaMode.BlendingWeights,
-            Format.RGBA_UN8,
-            "Smaa_BlendingWeights"
+        Disposer.Replace(
+            ref _weightPipeline,
+            CreateStagePipeline(
+                vs,
+                fs,
+                SmaaMode.BlendingWeights,
+                Format.RGBA_UN8,
+                "Smaa_BlendingWeights"
+            )
         );
 
         // Neighbourhood-blending pipeline writes to the same HDR format as all
         // other post-processing effects (the ping-pong colour buffer).
-        _blendPipeline = CreateStagePipeline(
-            vs,
-            fs,
-            SmaaMode.NeighbourhoodBlending,
-            GraphicsSettings.IntermediateTargetFormat,
-            "Smaa_NeighbourhoodBlending"
+        Disposer.Replace(
+            ref _blendPipeline,
+            CreateStagePipeline(
+                vs,
+                fs,
+                SmaaMode.NeighbourhoodBlending,
+                GraphicsSettings.IntermediateTargetFormat,
+                "Smaa_NeighbourhoodBlending"
+            )
         );
 
         // Debug variants of the blend stage (same output format), one per SMAADebugMode.
-        _blendDebugEdges = CreateStagePipeline(
-            vs,
-            fs,
-            SmaaMode.NeighbourhoodBlending,
-            GraphicsSettings.IntermediateTargetFormat,
-            "Smaa_Debug_Edges",
-            SMAADebugMode.Edges
+        Disposer.Replace(
+            ref _blendDebugEdges,
+            CreateStagePipeline(
+                vs,
+                fs,
+                SmaaMode.NeighbourhoodBlending,
+                GraphicsSettings.IntermediateTargetFormat,
+                "Smaa_Debug_Edges",
+                SMAADebugMode.Edges
+            )
         );
-        _blendDebugWeights = CreateStagePipeline(
-            vs,
-            fs,
-            SmaaMode.NeighbourhoodBlending,
-            GraphicsSettings.IntermediateTargetFormat,
-            "Smaa_Debug_Weights",
-            SMAADebugMode.Weights
+        Disposer.Replace(
+            ref _blendDebugWeights,
+            CreateStagePipeline(
+                vs,
+                fs,
+                SmaaMode.NeighbourhoodBlending,
+                GraphicsSettings.IntermediateTargetFormat,
+                "Smaa_Debug_Weights",
+                SMAADebugMode.Weights
+            )
         );
-        _blendDebugStrength = CreateStagePipeline(
-            vs,
-            fs,
-            SmaaMode.NeighbourhoodBlending,
-            GraphicsSettings.IntermediateTargetFormat,
-            "Smaa_Debug_BlendStrength",
-            SMAADebugMode.BlendStrength
+        Disposer.Replace(
+            ref _blendDebugStrength,
+            CreateStagePipeline(
+                vs,
+                fs,
+                SmaaMode.NeighbourhoodBlending,
+                GraphicsSettings.IntermediateTargetFormat,
+                "Smaa_Debug_BlendStrength",
+                SMAADebugMode.BlendStrength
+            )
         );
 
         if (

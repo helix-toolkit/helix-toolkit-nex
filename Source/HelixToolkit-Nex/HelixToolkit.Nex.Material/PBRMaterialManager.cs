@@ -3,13 +3,17 @@ using System.Collections.Concurrent;
 namespace HelixToolkit.Nex.Material;
 
 public class PBRMaterialManager(IContext context, IPBRMaterialPropertyManager propertyManager)
-    : IPBRMaterialManager
+    : IPBRMaterialManager,
+        IShaderReloadable
 {
+    private static readonly ILogger _logger = LogManager.Create<PBRMaterialManager>();
+
     private readonly ConcurrentDictionary<MaterialTypeId, PBRMaterial> _materials = new();
     private readonly ConcurrentDictionary<string, MaterialTypeId> _nameToId = new();
     private readonly MaterialShaderResult?[] _uberShaderResults = new MaterialShaderResult?[
         (int)MaterialPassType.Count
     ];
+    private readonly ShaderDependencyTracker _shaderDependencies = new();
 
     public IContext Context { get; } = context;
 
@@ -192,7 +196,10 @@ public class PBRMaterialManager(IContext context, IPBRMaterialPropertyManager pr
         ArgumentNullException.ThrowIfNullOrEmpty(name);
         var material = builderFunc(name);
 
-        if (!material.Initialize(Context, CreateDefaultUberPipelineDesc(name)))
+        if (!material.Initialize(
+                Context,
+                _shaderDependencies.Track(() => CreateDefaultUberPipelineDesc(name))
+            ))
         {
             throw new InvalidOperationException("Failed to create material pipeline");
         }
@@ -203,6 +210,59 @@ public class PBRMaterialManager(IContext context, IPBRMaterialPropertyManager pr
         }
         _nameToId.TryAdd(name, material.MaterialId);
         return new MaterialPropertyCreator(name, MaterialPropertyManager);
+    }
+
+    /// <inheritdoc />
+    public ShaderReloadResult ReloadShaders(IReadOnlySet<string> changedFiles)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _shaderDependencies.Reload(nameof(PBRMaterialManager), changedFiles, RebuildPipelines);
+    }
+
+    private bool RebuildPipelines()
+    {
+        var previous = _uberShaderResults.ToArray();
+        Array.Clear(_uberShaderResults);
+        var compiled = false;
+        try
+        {
+            CreateDefaultUberPipelineDesc(null);
+            foreach (var result in _uberShaderResults)
+            {
+                if (result is { Success: false })
+                {
+                    _logger.LogError(
+                        "Failed to rebuild the PBR shaders: {ERRORS}",
+                        string.Join("\n", result.Errors)
+                    );
+                    return false;
+                }
+            }
+            compiled = true;
+        }
+        finally
+        {
+            // Keep the set that compiled, and dispose the other one
+            var unused = compiled ? previous : _uberShaderResults.ToArray();
+            if (!compiled)
+            {
+                previous.CopyTo(_uberShaderResults, 0);
+            }
+            foreach (var result in unused)
+            {
+                result?.Dispose();
+            }
+        }
+
+        var succeeded = true;
+        foreach (var material in _materials.Values)
+        {
+            succeeded &= material.ReloadPipelines(
+                Context,
+                CreateDefaultUberPipelineDesc(material.Name)
+            );
+        }
+        return succeeded;
     }
 
     public int CreatePBRMaterialsFromRegistry()

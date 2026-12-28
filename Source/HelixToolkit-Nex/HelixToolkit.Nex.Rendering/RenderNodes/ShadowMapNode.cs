@@ -81,7 +81,32 @@ public sealed class ShadowMapNode : RenderNode
             hostVisible: true,
             debugName: "ShadowFPConst"
         );
-        return CreatePipeline();
+        if (CreatePipeline() is not { } pipeline)
+        {
+            return false;
+        }
+        Disposer.Replace(ref _pipeline, pipeline);
+        return _pipeline.Valid;
+    }
+
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        if (CreatePipeline() is not { } pipeline)
+        {
+            return false;
+        }
+        try
+        {
+            _culler?.CreatePipelines();
+        }
+        catch
+        {
+            pipeline.Dispose();
+            throw;
+        }
+        Disposer.Replace(ref _pipeline, pipeline);
+        return _pipeline.Valid;
     }
 
     protected override void OnTeardown()
@@ -289,7 +314,7 @@ public sealed class ShadowMapNode : RenderNode
             && node is { Enabled: true, IsAttached: true };
     }
 
-    private bool CreatePipeline()
+    private RenderPipelineResource? CreatePipeline()
     {
         var shaderCompiler = new ShaderCompiler();
         var result = shaderCompiler.CompileVertexShader(
@@ -298,7 +323,7 @@ public sealed class ShadowMapNode : RenderNode
         if (!result.Success)
         {
             _logger.LogError("Failed to compile shadow vertex shader: {ERRORS}", result.Errors);
-            return false;
+            return null;
         }
         // Same depth-only vertex shader as the depth pre-pass: it reads viewProjection from the
         // per-cascade FPConstants.
@@ -311,7 +336,7 @@ public sealed class ShadowMapNode : RenderNode
             ],
             "ShadowMap_VS"
         );
-        _pipeline = Context!.CreateRenderPipeline(
+        return Context!.CreateRenderPipeline(
             new RenderPipelineDesc
             {
                 VertexShader = vs,
@@ -323,7 +348,6 @@ public sealed class ShadowMapNode : RenderNode
                 Topology = Topology.Triangle,
             }
         );
-        return _pipeline.Valid;
     }
 
     public override void AddToGraph(RenderGraph graph)

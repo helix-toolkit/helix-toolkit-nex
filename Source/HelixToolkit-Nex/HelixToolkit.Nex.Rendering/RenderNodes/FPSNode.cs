@@ -23,6 +23,12 @@ public sealed class FPSNode : RenderNode
         return CreatePipeline().CheckResult() == ResultCode.Ok;
     }
 
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        return CreatePipeline() == ResultCode.Ok;
+    }
+
     protected override void OnTeardown()
     {
         _pipeline.Dispose();
@@ -106,12 +112,16 @@ public sealed class FPSNode : RenderNode
             ShaderStage.Vertex,
             "FullScreenQuad_Vertex"
         );
+        if (!vertexShader.Valid || !fragmentShader.Valid)
+        {
+            return ResultCode.CompileError;
+        }
         pipelineDesc.VertexShader = vertexShader;
         pipelineDesc.FragmentShader = fragmentShader;
         pipelineDesc.Colors[0] = ColorAttachment.CreateAlphaBlend(
             GraphicsSettings.IntermediateTargetFormat
         );
-        _pipeline = Context.CreateRenderPipeline(pipelineDesc);
+        Disposer.Replace(ref _pipeline, Context.CreateRenderPipeline(pipelineDesc));
         Debug.Assert(_pipeline.Valid);
         return ResultCode.Ok;
     }

@@ -38,6 +38,13 @@ public sealed class FrustumCullNode : ComputeNode
         return true;
     }
 
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        _culler?.CreatePipelines();
+        return true;
+    }
+
     protected override void OnTeardown()
     {
         Disposer.DisposeAndRemove(ref _culler);

@@ -4,6 +4,10 @@ namespace HelixToolkit.Nex.Shaders;
 
 public static class GlslUtils
 {
+    /// <summary>
+    /// Gets the source of a built-in shader, for example <c>Frag/psBloom.glsl</c>. While
+    /// <see cref="ShaderSources.UseDirectory"/> is in effect, it is read from that directory.
+    /// </summary>
     public static string GetEmbeddedGlslShader(string shaderPath)
     {
         if (string.IsNullOrEmpty(shaderPath))
@@ -15,17 +19,10 @@ public static class GlslUtils
         {
             shaderPath += ".glsl";
         }
-        var assembly = typeof(GlslHeaders).Assembly;
-        var assemblyName =
-            assembly.GetName().Name
-            ?? throw new InvalidOperationException("Assembly name cannot be null.");
-        using var stream =
-            assembly.GetManifestResourceStream($"{assemblyName}.{shaderPath}")
+        return ShaderSources.TryLoad(shaderPath)
             ?? throw new FileNotFoundException(
                 $"Shader file '{shaderPath}' not found in embedded resources."
             );
-        using var reader = new StreamReader(stream);
-        return reader.ReadToEnd();
     }
 }
 

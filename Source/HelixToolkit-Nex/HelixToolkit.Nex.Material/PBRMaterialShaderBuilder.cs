@@ -189,15 +189,22 @@ public class PBRMaterialShaderBuilder
             $"{debugName}_Vertex"
         );
 
-        Debug.Assert(vertexModule.Valid, "Vertex shader module creation failed.");
-
         var fragmentModule = context.CreateShaderModuleGlsl(
             fragmentResult.Source!,
             ShaderStage.Fragment,
             $"{debugName}_Fragment"
         );
 
-        Debug.Assert(fragmentModule.Valid, "Fragment shader module creation failed.");
+        if (!vertexModule.Valid || !fragmentModule.Valid)
+        {
+            vertexModule.Dispose();
+            fragmentModule.Dispose();
+            return new MaterialShaderResult
+            {
+                Success = false,
+                Errors = [$"Failed to create the shader modules of '{debugName}'."],
+            };
+        }
 
         return new MaterialShaderResult
         {
@@ -452,26 +459,8 @@ public class PBRMaterialShaderBuilder
 
     private string LoadTemplate(string templateName)
     {
-        var assembly = typeof(PBRMaterialShaderBuilder).Assembly; // Actually it's in Shaders assembly?
-        // No, based on file context, templates are in HelixToolkit.Nex.Shaders project.
-        // We need to access them from there.
-
-        // Assuming HelixToolkit.Nex.Shaders assembly is loaded or referenced.
-        // We can use a type from that assembly to locate it.
-        var shaderAssembly = typeof(HelixToolkit.Nex.Shaders.GlslHeaders).Assembly;
-        var resourceName = $"HelixToolkit.Nex.Shaders.Vert.{templateName}";
-
-        if (templateName.StartsWith("ps"))
-            resourceName = $"HelixToolkit.Nex.Shaders.Frag.{templateName}";
-
-        using var stream = shaderAssembly.GetManifestResourceStream(resourceName);
-        if (stream == null)
-            throw new FileNotFoundException(
-                $"Shader template '{templateName}' not found in resources: {resourceName}"
-            );
-
-        using var reader = new StreamReader(stream);
-        return reader.ReadToEnd();
+        var directory = templateName.StartsWith("ps") ? "Frag" : "Vert";
+        return GlslUtils.GetEmbeddedGlslShader($"{directory}/{templateName}");
     }
 }
 

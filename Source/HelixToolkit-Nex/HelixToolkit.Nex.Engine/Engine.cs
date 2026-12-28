@@ -132,6 +132,11 @@ public partial class Engine : Initializable
     /// </summary>
     public RenderGraph RenderGraph { get; }
 
+    /// <summary>
+    /// Gets the shader hot reload of this engine, or <c>null</c> if it is not enabled.
+    /// </summary>
+    public ShaderHotReload? ShaderHotReload { get; private set; }
+
     public override string Name => nameof(Engine);
 
     /// <summary>
@@ -189,6 +194,8 @@ public partial class Engine : Initializable
         // Dispose the engine-hosted gizmo service first, stopping tracking of every gizmo it owned
         // (Requirement 4.2). Done before node teardown so component removals run against a live world.
         TeardownGizmoService();
+        ShaderHotReload?.Dispose();
+        ShaderHotReload = null;
 
         for (var i = _initializables.Length - 1; i >= 0; --i)
         {
@@ -204,6 +211,18 @@ public partial class Engine : Initializable
             }
         }
         return ResultCode.Ok;
+    }
+
+    /// <inheritdoc/>
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing)
+        {
+            // Still active if the engine was never initialized, since there is no teardown then
+            ShaderHotReload?.Dispose();
+            ShaderHotReload = null;
+        }
     }
 
     /// <summary>
@@ -413,6 +432,7 @@ public partial class Engine : Initializable
         CancelRecordedPickings(); // The caller discarded the last frame
         ProcessPickingResults();
         ProcessEvents();
+        ShaderHotReload?.Update();
 
         _frameBegun = true;
         return frameIndex;
@@ -426,6 +446,38 @@ public partial class Engine : Initializable
     {
         ResourceManager.ProcessEvents();
         EventBus.Instance.ProcessEvents();
+    }
+
+    /// <summary>
+    /// Reads the built-in shaders from their source files and applies changes to them while the
+    /// application runs. Use it during development only. Prefer
+    /// <see cref="EngineBuilder.WithShaderHotReload"/>: pipelines that already exist are only rebuilt
+    /// once one of their files is saved.
+    /// </summary>
+    /// <param name="sourceDirectory">
+    /// The <c>HelixToolkit.Nex.Shaders</c> project directory. If <c>null</c>, it is searched in the
+    /// parent directories of the application.
+    /// </param>
+    /// <returns>
+    /// <c>false</c> if the directory was not found. The embedded shaders are used in this case.
+    /// </returns>
+    public bool EnableShaderHotReload(string? sourceDirectory = null)
+    {
+        if (ShaderHotReload is not null)
+        {
+            return true;
+        }
+        var directory = sourceDirectory ?? ShaderSources.FindSourceDirectory();
+        if (directory is null || !Directory.Exists(directory))
+        {
+            _logger.LogWarning(
+                "Shader hot reload is not available: source directory '{DIRECTORY}' not found.",
+                directory ?? "HelixToolkit.Nex.Shaders"
+            );
+            return false;
+        }
+        ShaderHotReload = new ShaderHotReload(this, directory);
+        return true;
     }
 
     private void EnsureResources(RenderContext context)

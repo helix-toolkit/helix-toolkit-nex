@@ -178,6 +178,12 @@ public sealed class FXAANode : RenderNode
         return CreatePipeline().CheckResult() == ResultCode.Ok;
     }
 
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        return CreatePipeline() == ResultCode.Ok;
+    }
+
     protected override void OnTeardown()
     {
         _pipeline.Dispose();
@@ -237,18 +243,24 @@ public sealed class FXAANode : RenderNode
             "Fxaa_Fragment"
         );
 
-        _pipeline = CreateVariantPipeline(vs, fs, FxaaDebugMode.None, "Fxaa");
-        _debugEdgePipeline = CreateVariantPipeline(
-            vs,
-            fs,
-            FxaaDebugMode.EdgeMask,
-            "Fxaa_DebugEdge"
+        Disposer.Replace(ref _pipeline, CreateVariantPipeline(vs, fs, FxaaDebugMode.None, "Fxaa"));
+        Disposer.Replace(
+            ref _debugEdgePipeline,
+            CreateVariantPipeline(
+                vs,
+                fs,
+                FxaaDebugMode.EdgeMask,
+                "Fxaa_DebugEdge"
+            )
         );
-        _debugBlendPipeline = CreateVariantPipeline(
-            vs,
-            fs,
-            FxaaDebugMode.BlendHeatMap,
-            "Fxaa_DebugBlend"
+        Disposer.Replace(
+            ref _debugBlendPipeline,
+            CreateVariantPipeline(
+                vs,
+                fs,
+                FxaaDebugMode.BlendHeatMap,
+                "Fxaa_DebugBlend"
+            )
         );
 
         if (!_pipeline.Valid || !_debugEdgePipeline.Valid || !_debugBlendPipeline.Valid)

@@ -94,6 +94,8 @@ public sealed class EngineBuilder
     private GizmoManager? _gizmoManager;
     private GizmoOcclusionMode _gizmoOcclusionMode = GizmoOcclusionMode.AlwaysOnTop;
     private Action<IResourceManager>? _onResourceManagerReady;
+    private bool _withShaderHotReload;
+    private string? _shaderSourceDirectory;
 
     private EngineBuilder(IContext context)
     {
@@ -383,6 +385,23 @@ public sealed class EngineBuilder
     }
 
     /// <summary>
+    /// Applies changes to the built-in GLSL files while the application runs. Use it during
+    /// development only. If the source directory is not found, a warning is logged and the embedded
+    /// shaders are used. See <see cref="Engine.ShaderHotReload"/> for the results.
+    /// </summary>
+    /// <param name="sourceDirectory">
+    /// The <c>HelixToolkit.Nex.Shaders</c> project directory. If <c>null</c>, it is searched in the
+    /// parent directories of the application.
+    /// </param>
+    /// <returns>This builder for method chaining.</returns>
+    public EngineBuilder WithShaderHotReload(string? sourceDirectory = null)
+    {
+        _withShaderHotReload = true;
+        _shaderSourceDirectory = sourceDirectory;
+        return this;
+    }
+
+    /// <summary>
     /// Configures the engine builder to target Windows Presentation Foundation (WPF) interop.
     /// </summary>
     /// <remarks>Call this method when building an engine that will be used in a WPF application. This method
@@ -463,6 +482,24 @@ public sealed class EngineBuilder
         // --- Resource manager setup ---
         var config = new EngineConfig(serviceProvider);
         var engine = new Engine(config);
+        try
+        {
+            Setup(engine);
+            return engine;
+        }
+        catch
+        {
+            engine.Dispose(); // Otherwise the shader directory stays in use for the whole process
+            throw;
+        }
+    }
+
+    private void Setup(Engine engine)
+    {
+        if (_withShaderHotReload)
+        {
+            engine.EnableShaderHotReload(_shaderSourceDirectory);
+        }
 
         engine.ResourceManager.PBRMaterialManager.CreatePBRMaterialsFromRegistry();
         engine.ResourceManager.PointMaterialManager.CreatePipelinesFromRegistry();
@@ -593,7 +630,5 @@ public sealed class EngineBuilder
                 $"Engine initialization failed with result: {result}"
             );
         }
-
-        return engine;
     }
 }

@@ -20,6 +20,12 @@ public sealed class ShaderCacheEntry
     public required string SourceHash { get; init; }
 
     /// <summary>
+    /// The files included by the shader. They are not part of the cache key, so the cache must be
+    /// cleared when one of them changes.
+    /// </summary>
+    public IReadOnlyCollection<string> Dependencies { get; init; } = [];
+
+    /// <summary>
     /// Timestamp when the entry was created
     /// </summary>
     public DateTime CreatedAt { get; init; } = DateTime.UtcNow;
@@ -114,7 +120,12 @@ public sealed class ShaderCache
     /// <summary>
     /// Add or update a cache entry
     /// </summary>
-    public void Set(string cacheKey, string processedSource, string sourceHash)
+    public void Set(
+        string cacheKey,
+        string processedSource,
+        string sourceHash,
+        IReadOnlyCollection<string>? dependencies = null
+    )
     {
         // Check if we need to evict entries
         if (_maxEntries > 0 && _cache.Count >= _maxEntries)
@@ -126,6 +137,7 @@ public sealed class ShaderCache
         {
             ProcessedSource = processedSource,
             SourceHash = sourceHash,
+            Dependencies = dependencies ?? [],
             AccessCount = 1, // Initialize to 1 since it's being accessed/used when created
         };
 

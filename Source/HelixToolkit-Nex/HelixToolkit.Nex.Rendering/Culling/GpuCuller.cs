@@ -36,11 +36,11 @@ public sealed class GpuCuller : IDisposable
     );
 
     private readonly IContext _context;
-    private readonly ComputePipelineResource _meshPipeline;
-    private readonly ComputePipelineResource _instancingPipeline;
-    private readonly ComputePipelineResource _resetInstanceCountPipeline;
-    private readonly ComputePipelineResource _linePipeline;
-    private readonly ComputePipelineResource _pointPipeline;
+    private ComputePipelineResource _meshPipeline = ComputePipelineResource.Null;
+    private ComputePipelineResource _instancingPipeline = ComputePipelineResource.Null;
+    private ComputePipelineResource _resetInstanceCountPipeline = ComputePipelineResource.Null;
+    private ComputePipelineResource _linePipeline = ComputePipelineResource.Null;
+    private ComputePipelineResource _pointPipeline = ComputePipelineResource.Null;
     private readonly RingFixSizeBuffer<CullingConstants> _constants;
     private CullingConstants _cullConst;
     private bool _disposed;
@@ -59,31 +59,42 @@ public sealed class GpuCuller : IDisposable
         ArgumentNullException.ThrowIfNull(context);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxViewsPerFrame, 1);
         _context = context;
-        _meshPipeline = CreatePipeline(
-            GpuFrustumCulling.CullMode.MultiMeshSingleInstance,
-            "FrustumCulling"
-        );
-        _instancingPipeline = CreatePipeline(
-            GpuFrustumCulling.CullMode.SingleMeshInstancing,
-            "FrustumCullingCompute"
-        );
-        _resetInstanceCountPipeline = CreatePipeline(
-            GpuFrustumCulling.CullMode.ResetInstanceCount,
-            "ResetDrawInstanceCount"
-        );
-        _linePipeline = CreatePipeline(
-            GpuFrustumCulling.CullMode.MultiLineSingleInstance,
-            "LineCulling"
-        );
-        _pointPipeline = CreatePipeline(
-            GpuFrustumCulling.CullMode.MultiPointSingleInstance,
-            "PointCulling"
-        );
+        CreatePipelines();
         _constants = new RingFixSizeBuffer<CullingConstants>(
             context,
             (int)GraphicsSettings.MaxFrameInFlight * maxViewsPerFrame,
             debugName: debugName
         );
+    }
+
+    /// <summary>
+    /// Creates the culling pipelines, and replaces the existing ones. Throws if a shader does not
+    /// compile, in which case all previous pipelines stay in use.
+    /// </summary>
+    internal void CreatePipelines()
+    {
+        var created = new List<ComputePipelineResource>();
+        try
+        {
+            Create(GpuFrustumCulling.CullMode.MultiMeshSingleInstance, "FrustumCulling");
+            Create(GpuFrustumCulling.CullMode.SingleMeshInstancing, "FrustumCullingCompute");
+            Create(GpuFrustumCulling.CullMode.ResetInstanceCount, "ResetDrawInstanceCount");
+            Create(GpuFrustumCulling.CullMode.MultiLineSingleInstance, "LineCulling");
+            Create(GpuFrustumCulling.CullMode.MultiPointSingleInstance, "PointCulling");
+        }
+        catch
+        {
+            created.ForEach(p => p.Dispose());
+            throw;
+        }
+        Disposer.Replace(ref _meshPipeline, created[0]);
+        Disposer.Replace(ref _instancingPipeline, created[1]);
+        Disposer.Replace(ref _resetInstanceCountPipeline, created[2]);
+        Disposer.Replace(ref _linePipeline, created[3]);
+        Disposer.Replace(ref _pointPipeline, created[4]);
+
+        void Create(GpuFrustumCulling.CullMode mode, string name) =>
+            created.Add(CreatePipeline(mode, name));
     }
 
     /// <summary>
@@ -263,6 +274,10 @@ public sealed class GpuCuller : IDisposable
     {
         var shader = GpuFrustumCulling.GenerateComputeShader(mode);
         using var module = _context.CreateShaderModuleGlsl(shader, ShaderStage.Compute, debugName);
+        if (!module.Valid)
+        {
+            throw new InvalidOperationException($"Failed to compile compute shader '{debugName}'.");
+        }
         var pipeline = _context.CreateComputePipeline(
             new ComputePipelineDesc { ComputeShader = module }
         );

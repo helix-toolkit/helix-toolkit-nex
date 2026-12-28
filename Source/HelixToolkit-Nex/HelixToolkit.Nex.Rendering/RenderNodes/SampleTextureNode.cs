@@ -207,8 +207,14 @@ public abstract class SampleTextureNode(SampleTextureMode mode, Format targetFor
         pipelineDesc.Colors[0].BlendEnabled = false;
         pipelineDesc.WriteSpecInfo(0, (uint)_mode);
 
-        _pipeline = Context.CreateRenderPipeline(pipelineDesc);
+        Disposer.Replace(ref _pipeline, Context.CreateRenderPipeline(pipelineDesc));
         return _pipeline.Valid;
+    }
+
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        return CreatePipeline();
     }
 
     protected override void OnTeardown()

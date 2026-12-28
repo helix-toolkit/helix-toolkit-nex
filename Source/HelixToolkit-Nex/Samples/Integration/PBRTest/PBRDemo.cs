@@ -177,6 +177,9 @@ internal partial class PBRDemo : IDisposable
 
         _engine = EngineBuilder
             .Create(_context)
+#if DEBUG
+            .WithShaderHotReload()
+#endif
             .WithDefaultNodes(false)
             .WithPostEffects(post =>
             {

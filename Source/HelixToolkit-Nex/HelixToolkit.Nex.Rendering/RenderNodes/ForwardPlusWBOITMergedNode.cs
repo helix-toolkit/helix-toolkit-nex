@@ -149,7 +149,7 @@ public sealed class ForwardPlusWBOITMergedNode : RenderNode
             pipelineDesc.DepthFormat = GraphicsSettings.DepthBufferFormat;
         }
 
-        _compositePipeline = Context.CreateRenderPipeline(pipelineDesc);
+        Disposer.Replace(ref _compositePipeline, Context.CreateRenderPipeline(pipelineDesc));
         if (!_compositePipeline.Valid)
         {
             _logger.LogError("Failed to create WBOIT subpass composite pipeline.");
@@ -160,6 +160,12 @@ public sealed class ForwardPlusWBOITMergedNode : RenderNode
             SamplerStateDesc.PointClamp
         );
         return true;
+    }
+
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        return OnSetup();
     }
 
     protected override void OnTeardown()

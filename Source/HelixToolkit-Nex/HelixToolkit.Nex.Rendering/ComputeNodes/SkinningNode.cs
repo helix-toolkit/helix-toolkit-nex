@@ -44,8 +44,31 @@ public sealed class SkinningNode : ComputeNode
         {
             return false;
         }
-        _palettePipeline = CreatePipeline(GpuSkinning.Pass.Palette, "SkinPalette");
-        _verticesPipeline = CreatePipeline(GpuSkinning.Pass.Vertices, "SkinVertices");
+        return CreatePipelines();
+    }
+
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        return CreatePipelines();
+    }
+
+    private bool CreatePipelines()
+    {
+        // Both or none, since the passes share their buffers
+        var palette = CreatePipeline(GpuSkinning.Pass.Palette, "SkinPalette");
+        ComputePipelineResource vertices;
+        try
+        {
+            vertices = CreatePipeline(GpuSkinning.Pass.Vertices, "SkinVertices");
+        }
+        catch
+        {
+            palette.Dispose();
+            throw;
+        }
+        Disposer.Replace(ref _palettePipeline, palette);
+        Disposer.Replace(ref _verticesPipeline, vertices);
         return _palettePipeline.Valid && _verticesPipeline.Valid;
     }
 
@@ -53,6 +76,10 @@ public sealed class SkinningNode : ComputeNode
     {
         var shader = GpuSkinning.GenerateComputeShader(pass);
         using var module = Context!.CreateShaderModuleGlsl(shader, ShaderStage.Compute, debugName);
+        if (!module.Valid)
+        {
+            throw new InvalidOperationException($"Failed to compile compute shader '{debugName}'.");
+        }
         var pipeline = Context!.CreateComputePipeline(
             new ComputePipelineDesc { ComputeShader = module }
         );

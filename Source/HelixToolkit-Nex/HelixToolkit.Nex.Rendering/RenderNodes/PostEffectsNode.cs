@@ -11,8 +11,12 @@ public enum PostEffectPriority : uint
     Highlight = 100,
 }
 
-public abstract class PostEffect() : Initializable
+public abstract class PostEffect() : Initializable, IShaderReloadable
 {
+    private static readonly ILogger _logger = LogManager.Create<PostEffect>();
+
+    private readonly ShaderDependencyTracker _shaderDependencies = new();
+
     internal byte[] NameBytes { private set; get; } = [];
 
     public IContext? Context => Renderer?.Context;
@@ -60,6 +64,35 @@ public abstract class PostEffect() : Initializable
         NameBytes = System.Text.Encoding.UTF8.GetBytes(Name);
         return ResultCode.Ok;
     }
+
+    /// <summary>
+    /// Initializes the effect and remembers the shader files it loads.
+    /// </summary>
+    internal ResultCode Setup() => _shaderDependencies.Track(Initialize);
+
+    /// <inheritdoc />
+    public ShaderReloadResult ReloadShaders(IReadOnlySet<string> changedFiles)
+    {
+        if (IsInitialized)
+        {
+            return _shaderDependencies.Reload(Name, changedFiles, OnReloadShaders);
+        }
+        // The shaders were already broken when the effect was added. Try again now that one has changed.
+        return Renderer is not null
+            ? _shaderDependencies.Reload(Name, changedFiles, () => Initialize() == ResultCode.Ok)
+            : ShaderReloadResult.Unaffected;
+    }
+
+    /// <summary>
+    /// Called when a shader file loaded during initialization has changed. See
+    /// <see cref="RenderNode.OnReloadShaders"/>.
+    /// </summary>
+    /// <returns><c>true</c> if the new pipelines are in use.</returns>
+    protected virtual bool OnReloadShaders()
+    {
+        _logger.LogWarning("Post effect {Name} does not support reloading its shaders.", Name);
+        return false;
+    }
 }
 
 public sealed class PostEffectsNode : RenderNode
@@ -95,7 +128,7 @@ public sealed class PostEffectsNode : RenderNode
         _changed = true;
         if (IsAttached)
         {
-            effect.Initialize().CheckResult();
+            effect.Setup().CheckResult();
         }
     }
 
@@ -234,9 +267,24 @@ public sealed class PostEffectsNode : RenderNode
         foreach (var effect in _effects)
         {
             effect.Renderer = Renderer;
-            effect.Initialize().CheckResult();
+            effect.Setup().CheckResult();
         }
         return true;
+    }
+
+    /// <inheritdoc />
+    public override ShaderReloadResult ReloadShaders(IReadOnlySet<string> changedFiles)
+    {
+        var result = ShaderReloadResult.Unaffected;
+        foreach (var effect in _effects)
+        {
+            var effectResult = effect.ReloadShaders(changedFiles);
+            if (effectResult > result)
+            {
+                result = effectResult; // A failure outweighs the effects that were reloaded
+            }
+        }
+        return result;
     }
 
     protected override void OnTeardown()

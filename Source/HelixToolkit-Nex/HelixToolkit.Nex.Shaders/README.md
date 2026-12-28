@@ -26,6 +26,9 @@ This package is integral to the HelixToolkit-Nex engine, facilitating the creati
 | `ShaderBuilder`               | Processes shader source code and includes necessary headers.                |
 | `ShaderCache`                 | Manages a cache of processed shader sources for efficient reuse.            |
 | `ShaderCompiler`              | High-level API for building shaders with automatic header inclusion.        |
+| `ShaderSources`               | Resolves the built-in GLSL files, from the embedded resources or from a source directory (`UseDirectory`). |
+| `ShaderSourceWatcher`         | Collects the GLSL files that change in a source directory.                  |
+| `ShaderDependencyTracker` / `IShaderReloadable` | Track the files used by the pipelines of an owner, and rebuild them when one changes. Used by shader hot reload, see the `HelixToolkit.Nex.Engine` README. |
 | `BillboardVertex`             | Struct for per-billboard input vertex data, now includes a `type` field for vertex type. |
 | `BillboardDrawData`           | Struct for per-visible-billboard data written by the compute shader, now includes a `type` field for vertex type. |
 | `BillboardDrawIndirectArgs`   | Struct for indirect draw arguments for DrawIndirect.                        |

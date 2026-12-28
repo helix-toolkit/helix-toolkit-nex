@@ -107,6 +107,12 @@ public sealed class BoundingBoxPostEffect : PostEffect
         return CreatePipeline();
     }
 
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        return CreatePipeline() == ResultCode.Ok;
+    }
+
     protected override ResultCode OnTearingDown()
     {
         _bboxPipeline.Dispose();
@@ -286,7 +292,7 @@ public sealed class BoundingBoxPostEffect : PostEffect
         desc.Colors[0] = ColorAttachment.CreateOpaque(GraphicsSettings.IntermediateTargetFormat);
         desc.DepthFormat = GraphicsSettings.DepthBufferFormat;
 
-        _bboxPipeline = Context.CreateRenderPipeline(desc);
+        Disposer.Replace(ref _bboxPipeline, Context.CreateRenderPipeline(desc));
 
         if (!_bboxPipeline.Valid)
         {
