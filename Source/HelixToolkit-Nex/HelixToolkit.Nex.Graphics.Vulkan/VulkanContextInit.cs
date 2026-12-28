@@ -509,7 +509,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
         private unsafe void InitDescriptorSets()
         {
             using var t = _tracer.BeginScope(nameof(InitDescriptorSets), nameof(VulkanContext));
-            GrowDescriptorPool(CurrentMaxTextures, CurrentMaxSamplers);
+            GrowDescriptorPool(CurrentMaxTextures, CurrentMaxSamplers, TexturesPool.GetSnapshot());
             QuerySurfaceCapabilities();
             var bindings = stackalloc VkDescriptorSetLayoutBinding[Constants.MAX_COLOR_ATTACHMENTS];
             for (uint32_t i = 0; i < Constants.MAX_COLOR_ATTACHMENTS; i++)

@@ -872,12 +872,17 @@ internal sealed partial class VulkanContext : Initializable, IContext
                 }
             }
             vkCreateFlags |= VK.VK_IMAGE_CREATE_ALIAS_BIT | VK.VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
-            AwaitingNewImmutableSamplers = true;
         }
 
         VkSamplerYcbcrConversionInfo? ycbcrInfo = isMultiplanar
             ? GetOrCreateYcbcrConversionInfo(desc.Format)
             : null;
+        if (isMultiplanar && ycbcrInfo is null)
+        {
+            // Its slot in the descriptor set layout would have no valid sampler
+            image.Dispose();
+            return ResultCode.NotSupported;
+        }
         var ret = image.Create(
             vkCreateFlags,
             memFlags,

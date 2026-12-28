@@ -252,7 +252,7 @@ internal sealed class VulkanImage : IDisposable
                     };
                 }
 
-                uint numMemoryAllocations = isMultiPlanar ? numPlanes : 1;
+                uint numMemoryAllocations = isDisjoint ? numPlanes : 1;
                 for (uint32_t p = 0; p != numMemoryAllocations; p++)
                 {
                     _ctx!.DeviceApi.vkGetImageMemoryRequirements2(
@@ -270,7 +270,7 @@ internal sealed class VulkanImage : IDisposable
                 {
                     bindImagePlaneMemoryInfo[i] = new VkBindImagePlaneMemoryInfo
                     {
-                        planeAspect = (VkImageAspectFlags)(1 << i), // VK_IMAGE_ASPECT_PLANE_0_BIT, VK_IMAGE_ASPECT_PLANE_1_BIT, etc.
+                        planeAspect = planes[i].planeAspect,
                     };
                     bindInfo[i] = new VkBindImageMemoryInfo
                     {
@@ -895,7 +895,7 @@ internal sealed class VulkanImage : IDisposable
                     );
                 }
 
-                if (_ctx.UseVmaAllocator && _memory[1].IsNull)
+                if (_vmaAllocation.IsNotNull)
                 {
                     if (MappedPtr.Valid())
                     {
