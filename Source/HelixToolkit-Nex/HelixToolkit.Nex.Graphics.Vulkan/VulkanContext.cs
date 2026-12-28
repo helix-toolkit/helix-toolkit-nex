@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using HelixToolkit.Nex.Trace;
 
 namespace HelixToolkit.Nex.Graphics.Vulkan;
@@ -179,7 +180,13 @@ internal sealed partial class VulkanContext
     private VmaAllocator _vma = VmaAllocator.Null;
     private CommandBuffer? _currentCommandBuffer;
     private readonly SubmitTimeline _submitTimeline;
-    private uint32_t _numYcbcrSamplers = 0;
+    private readonly Lock _ycbcrLock = new();
+
+    /// <summary>
+    /// Immutable samplers of the YUV binding in the current descriptor set layout, one for each texture
+    /// slot. Empty if there was no YUV texture.
+    /// </summary>
+    private VkSampler[] _yuvSamplers = [];
     private uint32_t _maxCombinedImageSamplerDescriptorCount = 1;
     private TextureResource _dummyTexture = TextureResource.Null;
     private SamplerResource _defaultSampler = SamplerResource.Null;
@@ -271,7 +278,6 @@ internal sealed partial class VulkanContext
         set => Volatile.Write(ref _awaitingCreation, value);
         get => Volatile.Read(ref _awaitingCreation);
     }
-    public bool AwaitingNewImmutableSamplers { set; get; } = false;
 
     public VulkanContextConfig Config { get; }
     public bool UseVmaAllocator => Config.EnableVma && _vma.IsNotNull;
@@ -1025,10 +1031,67 @@ internal sealed partial class VulkanContext
         return ResultCode.Ok;
     }
 
-    private ResultCode GrowDescriptorPool(uint32_t maxTextures, uint32_t maxSamplers)
+    private static bool IsYuvImage([NotNullWhen(true)] VulkanImage? image) =>
+        image is not null
+        && image.IsSampledImage
+        // multisampled images cannot be directly accessed from shaders
+        && image.SampleCount.HasAllFlags(VK.VK_SAMPLE_COUNT_1_BIT)
+        && image.ImageFormat.GetNumImagePlanes() > 1;
+
+    /// <summary>
+    /// Whether the current descriptor set layout has the samplers that the YUV textures need.
+    /// </summary>
+    private bool HasYuvSamplers(VulkanImage?[] textures)
     {
-        CurrentMaxTextures = maxTextures;
-        CurrentMaxSamplers = maxSamplers;
+        for (var i = 0; i < textures.Length; ++i)
+        {
+            var image = textures[i];
+            if (
+                IsYuvImage(image)
+                && (
+                    i >= _yuvSamplers.Length
+                    || _yuvSamplers[i] != GetOrCreateYcbcrSampler(image.ImageFormat.ToFormat())
+                )
+            )
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Gets the samplers for all texture slots, so that the layout still fits when other textures are
+    /// created.
+    /// </summary>
+    private VkSampler[] CreateYuvSamplers(VulkanImage?[] textures, uint32_t maxTextures)
+    {
+        VkSampler[] samplers = [];
+        for (var i = 0; i < textures.Length; ++i)
+        {
+            var image = textures[i];
+            if (!IsYuvImage(image))
+            {
+                continue;
+            }
+            var sampler = GetOrCreateYcbcrSampler(image.ImageFormat.ToFormat());
+            if (samplers.Length == 0)
+            {
+                samplers = new VkSampler[maxTextures];
+                // Immutable samplers must be valid, even those of unused slots
+                Array.Fill(samplers, sampler);
+            }
+            samplers[i] = sampler;
+        }
+        return samplers;
+    }
+
+    private ResultCode GrowDescriptorPool(
+        uint32_t maxTextures,
+        uint32_t maxSamplers,
+        VulkanImage?[] textures
+    )
+    {
         if (
             maxTextures
             > _vkPhysicalDeviceVulkan12Properties.maxDescriptorSetUpdateAfterBindSampledImages
@@ -1058,6 +1121,7 @@ internal sealed partial class VulkanContext
         if (VkDesSetLayout.IsNotNull)
         {
             var layout = VkDesSetLayout;
+            _vkDesSetLayout = VkDescriptorSetLayout.Null;
             DeferredTask(() =>
             {
                 unsafe
@@ -1069,6 +1133,7 @@ internal sealed partial class VulkanContext
         if (VkDesPool.IsNotNull)
         {
             var pool = VkDesPool;
+            _vkDesPool = VkDescriptorPool.Null;
             DeferredTask(() =>
             {
                 unsafe
@@ -1078,67 +1143,17 @@ internal sealed partial class VulkanContext
             });
         }
 
-        VkSampler firstYcbcrSampler = VkSampler.Null;
+        var yuvSamplers = CreateYuvSamplers(textures, maxTextures);
         unsafe
         {
-            // check if we have any YUV images
-            foreach (var texture in TexturesPool.Objects)
             {
-                var img = texture.Obj;
-                if (img is null)
-                {
-                    continue;
-                }
-                // multisampled images cannot be directly accessed from shaders
-                bool isTextureAvailable =
-                    (img.SampleCount & VK.VK_SAMPLE_COUNT_1_BIT) == VK.VK_SAMPLE_COUNT_1_BIT;
-                var isYUVImage =
-                    isTextureAvailable
-                    && img.IsSampledImage
-                    && img.ImageFormat.GetNumImagePlanes() > 1;
-                if (isYUVImage)
-                {
-                    firstYcbcrSampler = GetOrCreateYcbcrSampler(img.ImageFormat.ToFormat());
-                    break;
-                }
-            }
-            FastList<VkSampler> immutableSamplers = [];
-            {
-                if (firstYcbcrSampler.IsNotNull)
-                {
-                    immutableSamplers.EnsureCapacity(TexturesPool.Objects.Count);
-                    foreach (var obj in TexturesPool.Objects)
-                    {
-                        if (obj.Obj is null)
-                        {
-                            continue;
-                        }
-                        var img = obj.Obj;
-                        // multisampled images cannot be directly accessed from shaders
-                        bool isTextureAvailable =
-                            (img.SampleCount & VK.VK_SAMPLE_COUNT_1_BIT)
-                            == VK.VK_SAMPLE_COUNT_1_BIT;
-                        bool isYUVImage =
-                            isTextureAvailable
-                            && img.IsSampledImage
-                            && img.ImageFormat.GetNumImagePlanes() > 1;
-                        immutableSamplers.Add(
-                            isYUVImage
-                                ? GetOrCreateYcbcrSampler(img.ImageFormat.ToFormat())
-                                : firstYcbcrSampler
-                        );
-                    }
-                }
-
                 VkShaderStageFlags stageFlags =
                     VK.VK_SHADER_STAGE_VERTEX_BIT
                     | VK.VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT
                     | VK.VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT
                     | VK.VK_SHADER_STAGE_FRAGMENT_BIT
                     | VK.VK_SHADER_STAGE_COMPUTE_BIT;
-                using var pImmutableSamplers = immutableSamplers
-                    .GetInternalArray()
-                    .Pin(0, immutableSamplers.Count);
+                using var pImmutableSamplers = yuvSamplers.Pin();
 
                 var bindings =
                     stackalloc VkDescriptorSetLayoutBinding[(int)Bindings.NumBindings] {
@@ -1163,7 +1178,7 @@ internal sealed partial class VulkanContext
                         HxVkUtils.GetDSLBinding(
                             (uint)Bindings.YUVImages,
                             VK.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                            (uint32_t)immutableSamplers.Count,
+                            (uint32_t)yuvSamplers.Length,
                             stageFlags,
                             (VkSampler*)pImmutableSamplers.Pointer
                         ),
@@ -1234,7 +1249,7 @@ internal sealed partial class VulkanContext
                         },
                     };
                 uint numPoolSizes = 3;
-                if (!immutableSamplers.Empty)
+                if (yuvSamplers.Length > 0)
                 {
                     poolSizes[numPoolSizes++] = new VkDescriptorPoolSize
                     {
@@ -1262,22 +1277,36 @@ internal sealed partial class VulkanContext
                 DeviceApi.vkAllocateDescriptorSets(&ai, &vkDSet).CheckResult();
                 _vkDesSet = vkDSet;
             }
-
-            AwaitingNewImmutableSamplers = false;
         }
+        // Not before everything is created: otherwise the next update would not try again
+        CurrentMaxTextures = maxTextures;
+        CurrentMaxSamplers = maxSamplers;
+        _yuvSamplers = yuvSamplers;
         return ResultCode.Ok;
     }
 
     private VkSampler GetOrCreateYcbcrSampler(Format format)
     {
-        var info = GetOrCreateYcbcrConversionInfo(format);
+        lock (_ycbcrLock)
+        {
+            var info = GetOrCreateYcbcrConversionInfo(format);
 
-        return info is null
-            ? VkSampler.Null
-            : SamplersPool.Get(_ycbcrConversionData[(int)format].Sampler.Handle);
+            return info is null
+                ? VkSampler.Null
+                : SamplersPool.Get(_ycbcrConversionData[(int)format].Sampler.Handle);
+        }
     }
 
-    private VkSamplerYcbcrConversionInfo? GetOrCreateYcbcrConversionInfo(Format format)
+    internal VkSamplerYcbcrConversionInfo? GetOrCreateYcbcrConversionInfo(Format format)
+    {
+        // Textures can be created on any thread. Reentrant, as creating the sampler needs the conversion.
+        lock (_ycbcrLock)
+        {
+            return GetOrCreateYcbcrConversionInfoLocked(format);
+        }
+    }
+
+    private VkSamplerYcbcrConversionInfo? GetOrCreateYcbcrConversionInfoLocked(Format format)
     {
         if (_ycbcrConversionData[(int)format].Info.sType != 0)
         {
@@ -1285,7 +1314,7 @@ internal sealed partial class VulkanContext
         }
         if (!_vkFeatures11.samplerYcbcrConversion)
         {
-            HxDebug.Assert(false, "Ycbcr samplers are not supported.");
+            _logger.LogError("Ycbcr samplers are not supported.");
             return null;
         }
         var vkFormat = format.ToVk();
@@ -1301,7 +1330,7 @@ internal sealed partial class VulkanContext
         bool isDisjoint = (props.formatProperties.optimalTilingFeatures & VK.VK_FORMAT_FEATURE_DISJOINT_BIT) != 0;
         if (!cosited && !midpoint)
         {
-            HxDebug.Assert(false, "Ycbcr samplers are not supported for this format.");
+            _logger.LogError("Ycbcr samplers are not supported for {FORMAT}.", format);
             return null;
         }
         VkSamplerYcbcrConversionCreateInfo ci = new()
@@ -1371,8 +1400,6 @@ internal sealed partial class VulkanContext
             return null;
         }
         _ycbcrConversionData[(int)format].Sampler = new SamplerResource(this, sampler);
-        _numYcbcrSamplers++;
-        AwaitingNewImmutableSamplers = true;
 
         return _ycbcrConversionData[(int)format].Info;
     }
@@ -1680,41 +1707,36 @@ internal sealed partial class VulkanContext
         HxDebug.Assert(TexturesPool.Count >= 1);
         HxDebug.Assert(SamplersPool.Count >= 1);
 
+        // Other threads may create more at any time
+        var textures = TexturesPool.GetSnapshot();
+        var samplers = SamplersPool.GetSnapshot();
+
         uint32_t newMaxTextures = CurrentMaxTextures;
         uint32_t newMaxSamplers = CurrentMaxSamplers;
 
-        while (TexturesPool.Objects.Count > newMaxTextures)
+        while (textures.Length > newMaxTextures)
         {
             newMaxTextures *= 2;
         }
-        while (SamplersPool.Objects.Count > newMaxSamplers)
+        while (samplers.Length > newMaxSamplers)
         {
             newMaxSamplers *= 2;
         }
         if (
             newMaxTextures != CurrentMaxTextures
             || newMaxSamplers != CurrentMaxSamplers
-            || AwaitingNewImmutableSamplers
+            || !HasYuvSamplers(textures)
         )
         {
-            GrowDescriptorPool(newMaxTextures, newMaxSamplers);
+            GrowDescriptorPool(newMaxTextures, newMaxSamplers, textures);
         }
-
-        // Other threads may have created more since the descriptor sets were resized
-        var textures = TexturesPool.GetSnapshot((int)CurrentMaxTextures);
-        var samplers = SamplersPool.GetSnapshot((int)CurrentMaxSamplers);
 
         // 1. Sampled and storage images
         FastList<VkDescriptorImageInfo> infoSampledImages = new(textures.Length);
         FastList<VkDescriptorImageInfo> infoStorageImages = new(textures.Length);
+        // Only slots of YUV textures: the others have no view that matches their immutable sampler
         FastList<VkDescriptorImageInfo> infoYUVImages = [];
-
-        bool hasYcbcrSamplers = _numYcbcrSamplers > 0;
-
-        if (hasYcbcrSamplers)
-        {
-            infoYUVImages.Capacity = textures.Length;
-        }
+        FastList<uint32_t> yuvSlots = [];
 
         // use the dummy texture to avoid sparse array
         if (textures[0] is null)
@@ -1724,8 +1746,9 @@ internal sealed partial class VulkanContext
         }
         var dummyImageView = textures[0]!.ImageView;
 
-        foreach (var img in textures)
+        for (var slot = 0; slot < textures.Length; ++slot)
         {
+            var img = textures[slot];
             var view = img?.ImageView ?? VkImageView.Null;
             // The view is missing if the image was destroyed in the meantime
             if (img is null || view.IsNull)
@@ -1749,16 +1772,6 @@ internal sealed partial class VulkanContext
                         imageLayout = VK.VK_IMAGE_LAYOUT_GENERAL,
                     }
                 );
-                if (hasYcbcrSamplers)
-                {
-                    infoYUVImages.Add(
-                        new VkDescriptorImageInfo
-                        {
-                            imageView = dummyImageView,
-                            imageLayout = VK.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        }
-                    );
-                }
                 continue;
             }
             var storageView = img.ImageViewStorage;
@@ -1768,8 +1781,7 @@ internal sealed partial class VulkanContext
             }
             // multisampled images cannot be directly accessed from shaders
             bool isTextureAvailable = img.SampleCount.HasAllFlags(VK.VK_SAMPLE_COUNT_1_BIT);
-            bool isYUVImage =
-                isTextureAvailable && img.IsSampledImage && img.ImageFormat.GetNumImagePlanes() > 1;
+            bool isYUVImage = IsYuvImage(img);
             bool isSampledImage = isTextureAvailable && img.IsSampledImage && !isYUVImage;
             bool isStorageImage = isTextureAvailable && img.IsStorageImage;
             infoSampledImages.Add(
@@ -1789,16 +1801,16 @@ internal sealed partial class VulkanContext
                     imageLayout = VK.VK_IMAGE_LAYOUT_GENERAL,
                 }
             );
-            if (hasYcbcrSamplers)
+            if (isYUVImage)
             {
-                // we don't need to update this if there're no YUV samplers
                 infoYUVImages.Add(
                     new VkDescriptorImageInfo
                     {
-                        imageView = isYUVImage ? view : dummyImageView,
+                        imageView = view,
                         imageLayout = VK.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                     }
                 );
+                yuvSlots.Add((uint32_t)slot);
             }
         }
 
@@ -1827,7 +1839,7 @@ internal sealed partial class VulkanContext
 
             using var pYUVImages = infoYUVImages.GetInternalArray().Pin();
 
-            var write = stackalloc VkWriteDescriptorSet[(int)Bindings.NumBindings];
+            var write = new VkWriteDescriptorSet[(int)Bindings.NumBindings + yuvSlots.Count];
             uint32_t numWrites = 0;
             if (!infoSampledImages.Empty)
             {
@@ -1868,16 +1880,16 @@ internal sealed partial class VulkanContext
                 };
             }
 
-            if (!infoYUVImages.Empty)
+            for (var i = 0; i < yuvSlots.Count; ++i)
             {
                 write[numWrites++] = new VkWriteDescriptorSet
                 {
                     dstSet = VkDesSet,
                     dstBinding = (uint)Bindings.YUVImages,
-                    dstArrayElement = 0,
-                    descriptorCount = (uint32_t)infoYUVImages.Count,
+                    dstArrayElement = yuvSlots[i],
+                    descriptorCount = 1,
                     descriptorType = VK.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                    pImageInfo = (VkDescriptorImageInfo*)pYUVImages.Pointer,
+                    pImageInfo = (VkDescriptorImageInfo*)pYUVImages.Pointer + i,
                 };
             }
 
@@ -1885,7 +1897,10 @@ internal sealed partial class VulkanContext
             if (numWrites > 0)
             {
                 Immediate!.Wait(Immediate.GetLastSubmitHandle());
-                DeviceApi.vkUpdateDescriptorSets(numWrites, write, 0, null);
+                fixed (VkWriteDescriptorSet* pWrite = write)
+                {
+                    DeviceApi.vkUpdateDescriptorSets(numWrites, pWrite, 0, null);
+                }
             }
         }
         return true;
@@ -2362,6 +2377,10 @@ internal sealed partial class VulkanContext
             Disposer.DisposeAndRemove(ref _stagingDevice);
             _dummyTexture?.Dispose();
             _defaultSampler?.Dispose();
+            foreach (ref var data in _ycbcrConversionData.AsSpan())
+            {
+                data.Sampler?.Dispose();
+            }
 
             // The function tables are missing if the initialization failed early
             DeviceApi?.vkDestroySemaphore(TimelineSemaphore, null);
@@ -2409,6 +2428,15 @@ internal sealed partial class VulkanContext
             DeviceApi?.vkDestroyDescriptorSetLayout(VkDesSetLayout, null);
             DeviceApi?.vkDestroyDescriptorSetLayout(_dslInputAttachments, null);
             DeviceApi?.vkDestroyDescriptorPool(VkDesPool, null);
+            // The image views, samplers and layouts using the conversions are gone by now
+            foreach (ref var data in _ycbcrConversionData.AsSpan())
+            {
+                if (data.Info.conversion != VkSamplerYcbcrConversion.Null)
+                {
+                    DeviceApi?.vkDestroySamplerYcbcrConversion(data.Info.conversion, null);
+                }
+                data = default;
+            }
             if (_vkSurface != VkSurfaceKHR.Null)
             {
                 InstanceApi.vkDestroySurfaceKHR(_vkSurface, null);
