@@ -263,8 +263,14 @@ internal sealed partial class VulkanContext
 
     public VkPipelineCache PipelineCache => _pipelineCache;
 
-    // a texture/sampler was created since the last descriptor set update
-    public bool AwaitingCreation { set; get; } = false;
+    // a texture/sampler was created since the last descriptor set update. Set after changing the pool, on
+    // any thread.
+    private bool _awaitingCreation = false;
+    public bool AwaitingCreation
+    {
+        set => Volatile.Write(ref _awaitingCreation, value);
+        get => Volatile.Read(ref _awaitingCreation);
+    }
     public bool AwaitingNewImmutableSamplers { set; get; } = false;
 
     public VulkanContextConfig Config { get; }
@@ -1653,6 +1659,24 @@ internal sealed partial class VulkanContext
             return;
         }
 
+        // Cleared before looking at the pools: what other threads create from now on needs another update
+        Interlocked.Exchange(ref _awaitingCreation, false);
+        var updated = false;
+        try
+        {
+            updated = UpdateDescriptorSets();
+        }
+        finally
+        {
+            if (!updated)
+            {
+                AwaitingCreation = true;
+            }
+        }
+    }
+
+    private bool UpdateDescriptorSets()
+    {
         HxDebug.Assert(TexturesPool.Count >= 1);
         HxDebug.Assert(SamplersPool.Count >= 1);
 
@@ -1676,30 +1700,35 @@ internal sealed partial class VulkanContext
             GrowDescriptorPool(newMaxTextures, newMaxSamplers);
         }
 
+        // Other threads may have created more since the descriptor sets were resized
+        var textures = TexturesPool.GetSnapshot((int)CurrentMaxTextures);
+        var samplers = SamplersPool.GetSnapshot((int)CurrentMaxSamplers);
+
         // 1. Sampled and storage images
-        FastList<VkDescriptorImageInfo> infoSampledImages = new(TexturesPool.Count);
-        FastList<VkDescriptorImageInfo> infoStorageImages = new(TexturesPool.Count);
+        FastList<VkDescriptorImageInfo> infoSampledImages = new(textures.Length);
+        FastList<VkDescriptorImageInfo> infoStorageImages = new(textures.Length);
         FastList<VkDescriptorImageInfo> infoYUVImages = [];
 
         bool hasYcbcrSamplers = _numYcbcrSamplers > 0;
 
         if (hasYcbcrSamplers)
         {
-            infoYUVImages.Capacity = TexturesPool.Count;
+            infoYUVImages.Capacity = textures.Length;
         }
 
         // use the dummy texture to avoid sparse array
-        if (TexturesPool.Objects[0].Obj is null)
+        if (textures[0] is null)
         {
             _logger.LogError("Dummy texture image view is null, cannot create descriptor sets");
-            return;
+            return false;
         }
-        var dummyImageView = TexturesPool.Objects[0].Obj!.ImageView;
+        var dummyImageView = textures[0]!.ImageView;
 
-        foreach (var obj in TexturesPool.Objects)
+        foreach (var img in textures)
         {
-            var img = obj.Obj;
-            if (img is null)
+            var view = img?.ImageView ?? VkImageView.Null;
+            // The view is missing if the image was destroyed in the meantime
+            if (img is null || view.IsNull)
             {
                 // Insert dummy views to preserve pool-index → descriptor-slot alignment.
                 // Skipping (continue) would compact the array and shift all subsequent
@@ -1732,8 +1761,11 @@ internal sealed partial class VulkanContext
                 }
                 continue;
             }
-            VkImageView view = img.ImageView;
-            VkImageView storageView = img.ImageViewStorage.IsNotNull ? img.ImageViewStorage : view;
+            var storageView = img.ImageViewStorage;
+            if (storageView.IsNull)
+            {
+                storageView = view;
+            }
             // multisampled images cannot be directly accessed from shaders
             bool isTextureAvailable = img.SampleCount.HasAllFlags(VK.VK_SAMPLE_COUNT_1_BIT);
             bool isYUVImage =
@@ -1771,14 +1803,14 @@ internal sealed partial class VulkanContext
         }
 
         // 2. Samplers
-        FastList<VkDescriptorImageInfo> infoSamplers = new(SamplersPool.Objects.Count);
+        FastList<VkDescriptorImageInfo> infoSamplers = new(samplers.Length);
 
-        foreach (var sampler in SamplersPool.Objects)
+        foreach (var sampler in samplers)
         {
             infoSamplers.Add(
                 new VkDescriptorImageInfo
                 {
-                    sampler = sampler.Obj ? sampler.Obj : SamplersPool.Objects[0].Obj,
+                    sampler = sampler ? sampler : samplers[0],
                     imageView = VkImageView.Null,
                     imageLayout = VK.VK_IMAGE_LAYOUT_UNDEFINED,
                 }
@@ -1856,7 +1888,7 @@ internal sealed partial class VulkanContext
                 DeviceApi.vkUpdateDescriptorSets(numWrites, write, 0, null);
             }
         }
-        AwaitingCreation = false;
+        return true;
     }
 
     public VkPipeline GetVkPipeline(RenderPipelineHandle handle, uint32_t viewMask)

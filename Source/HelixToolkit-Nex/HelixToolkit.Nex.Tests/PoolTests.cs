@@ -69,6 +69,18 @@ public sealed class PoolTests
     }
 
     [TestMethod]
+    public void GetSnapshot_KeepsTheSlots()
+    {
+        using var pool = new Pool<Marker, Item>();
+        Item[] items = [new(), new(), new()];
+        var handles = items.Select(item => pool.Create(item)).ToArray();
+        pool.Destroy(handles[1]);
+
+        CollectionAssert.AreEqual(new[] { items[0], null, items[2] }, pool.GetSnapshot());
+        CollectionAssert.AreEqual(new[] { items[0], null }, pool.GetSnapshot(2));
+    }
+
+    [TestMethod]
     [Timeout(60000)]
     public void Destroy_OfOneHandleOnTwoThreads_DisposesOnce()
     {

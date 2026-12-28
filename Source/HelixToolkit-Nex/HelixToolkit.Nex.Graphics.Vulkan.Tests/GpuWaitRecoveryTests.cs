@@ -266,6 +266,64 @@ public sealed class GpuWaitRecoveryTests
         }
     }
 
+    [TestMethod]
+    [Timeout(60000)]
+    public void TextureCreatedDuringADescriptorUpdate_IsNotForgotten()
+    {
+        using var context = CreateContext();
+        using var first = CreateTexture(context);
+        using var blocked = new BlockedSubmit(context, context.Immediate!);
+        GraphicsSettings.GpuWaitTimeout = TimeSpan.FromSeconds(30);
+        // Collects the textures, then waits for the GPU
+        var update = Task.Factory.StartNew(
+            context.CheckAndUpdateDescriptorSets,
+            TaskCreationOptions.LongRunning
+        );
+        Assert.IsTrue(
+            SpinWait.SpinUntil(() => !context.AwaitingCreation, TimeSpan.FromSeconds(20)),
+            "The update did not start."
+        );
+
+        using var second = CreateTexture(context);
+        blocked.Complete();
+        update.Wait();
+
+        Assert.IsTrue(context.AwaitingCreation, "The new texture has no descriptor.");
+        context.CheckAndUpdateDescriptorSets();
+        Assert.IsFalse(context.AwaitingCreation);
+    }
+
+    [TestMethod]
+    [Timeout(60000)]
+    public void TimedOutDescriptorUpdate_IsRepeated()
+    {
+        using var context = CreateContext();
+        using var texture = CreateTexture(context);
+        using var blocked = new BlockedSubmit(context, context.Immediate!);
+
+        Assert.ThrowsExactly<GpuWaitTimeoutException>(context.CheckAndUpdateDescriptorSets);
+
+        Assert.IsTrue(context.AwaitingCreation);
+    }
+
+    private static TextureResource CreateTexture(VulkanContext context)
+    {
+        context
+            .CreateTexture(
+                new TextureDesc
+                {
+                    Type = TextureType.Texture2D,
+                    Format = Format.RGBA_UN8,
+                    Dimensions = new(16, 16, 1),
+                    Usage = TextureUsageBits.Sampled,
+                },
+                out var texture,
+                "Texture"
+            )
+            .CheckResult();
+        return texture;
+    }
+
     private static unsafe void Upload(VulkanContext context, BufferHandle buffer, byte[] data, int size)
     {
         fixed (byte* source = data)
