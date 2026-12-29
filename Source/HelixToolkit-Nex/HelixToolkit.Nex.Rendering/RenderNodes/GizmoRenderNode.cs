@@ -185,9 +185,9 @@ public sealed class GizmoRenderNode : RenderNode
         {
             var info = gathered.Info;
 
-            // World placement base: the gizmo origin. Each handle's gizmo-local transform is applied
+            // World placement base: the gizmo axes and origin. Each handle's gizmo-local transform is applied
             // relative to it.
-            var originTransform = Matrix4x4.CreateTranslation(info.Origin);
+            var originTransform = info.Orientation * Matrix4x4.CreateTranslation(info.Origin);
 
             // Constant screen-size factor for this gizmo, evaluated at its origin so all of its
             // handles share the same scale, matching the previous single-gizmo behavior (Req 10.1).
