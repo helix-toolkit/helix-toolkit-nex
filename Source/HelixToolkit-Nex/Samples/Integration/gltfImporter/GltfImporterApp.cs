@@ -27,6 +27,18 @@ using WorldDataProvider = HelixToolkit.Nex.Engine.WorldDataProvider;
 
 namespace HelixToolkit.Nex.Sample.GltfImporter;
 
+/// <summary>
+/// Camera controllers selectable in the settings panel.
+/// </summary>
+internal enum CameraControllerMode
+{
+    /// <summary>Orbits around the model.</summary>
+    Orbit,
+
+    /// <summary>Moves freely through the scene with the keyboard.</summary>
+    Walkaround,
+}
+
 internal class GltfImporterApp : ApplicationBase
 {
     private static readonly ILogger _logger = LogManager.Create<GltfImporterApp>();
@@ -46,6 +58,7 @@ internal class GltfImporterApp : ApplicationBase
     // Perspective vertical field of view, kept across orthographic switches.
     private float _perspectiveFov = MathF.PI / 4;
     private ICameraController? _cameraController;
+    private CameraControllerMode _cameraMode = CameraControllerMode.Orbit;
 
     // UI panels
     private SelectionManager? _selectionManager;
@@ -204,7 +217,9 @@ internal class GltfImporterApp : ApplicationBase
 
     /// <summary>
     /// Gets or sets whether the viewport uses an orthographic camera instead of the perspective
-    /// one. Switching keeps the camera position, target and framing.
+    /// one. Switching keeps the camera position, target and framing. Enabling it returns to
+    /// <see cref="CameraControllerMode.Orbit"/>, because an orthographic view does not change when
+    /// the camera walks forward.
     /// </summary>
     public bool UseOrthographicCamera
     {
@@ -213,10 +228,48 @@ internal class GltfImporterApp : ApplicationBase
         {
             if (value != UseOrthographicCamera)
             {
+                CameraMode = CameraControllerMode.Orbit;
                 SwitchCamera(value);
             }
         }
     }
+
+    /// <summary>
+    /// Gets or sets how input moves the camera. Switching keeps the current view.
+    /// <see cref="CameraControllerMode.Walkaround"/> switches to the perspective camera.
+    /// </summary>
+    public CameraControllerMode CameraMode
+    {
+        get => _cameraMode;
+        set
+        {
+            if (value == _cameraMode)
+            {
+                return;
+            }
+            if (value == CameraControllerMode.Walkaround)
+            {
+                UseOrthographicCamera = false;
+                SetCameraController(new WalkaroundCameraController(_camera));
+            }
+            else
+            {
+                SetOrbitTarget();
+                SetCameraController(new OrbitCameraController(_camera));
+            }
+            _cameraMode = value;
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets the walkaround speed in model radii per second, so it suits models of any size.
+    /// </summary>
+    public float MoveSpeed { get; set; } = 0.5f;
+
+    /// <summary>
+    /// Gets or sets the walkaround look sensitivity in radians per pixel of mouse movement.
+    /// </summary>
+    public float LookSensitivity { get; set; } = 0.003f;
 
     /// <param name="initialFile">Optional glTF/GLB file to load on startup.</param>
     public GltfImporterApp(string? initialFile = null)
@@ -449,11 +502,57 @@ internal class GltfImporterApp : ApplicationBase
         next.FarPlane = _camera.FarPlane;
         _camera = next;
 
-        _cameraController = new OrbitCameraController(_camera);
+        SetCameraController(new OrbitCameraController(_camera));
+    }
+
+    private void SetCameraController(ICameraController controller)
+    {
+        _cameraController = controller;
         if (_viewportPanel is not null)
         {
-            _viewportPanel.CameraController = _cameraController;
+            _viewportPanel.CameraController = controller;
         }
+    }
+
+    /// <summary>
+    /// Moves the camera target along the view direction to the depth of the model center. The
+    /// walkaround controller keeps the target one unit ahead of the camera, which is no useful
+    /// orbit center.
+    /// </summary>
+    private void SetOrbitTarget()
+    {
+        var direction = Vector3.Normalize(_camera.Target - _camera.Position);
+        var depth = Vector3.Dot(_modelCenter - _camera.Position, direction);
+        // The model center may be beside or behind the camera.
+        depth = MathF.Max(depth, _modelRadius * 0.1f);
+        _camera.Target = _camera.Position + direction * depth;
+    }
+
+    /// <summary>
+    /// Forwards the settings and the pressed movement keys to the walkaround controller, if active.
+    /// </summary>
+    private void UpdateWalkaroundInput()
+    {
+        if (_cameraController is not WalkaroundCameraController walkaround)
+        {
+            return;
+        }
+        walkaround.MoveSpeed = MoveSpeed * _modelRadius;
+        walkaround.LookSensitivity = LookSensitivity;
+
+        // Ignore the keys while typing into a widget and, like the mouse input, without a model.
+        var active = _currentModelRoot is not null && !Gui.GetIO().WantTextInput;
+        walkaround.SetMovementInput(
+            forward: active && Gui.IsKeyDown(ImGuiKey.W),
+            backward: active && Gui.IsKeyDown(ImGuiKey.S),
+            left: active && Gui.IsKeyDown(ImGuiKey.A),
+            right: active && Gui.IsKeyDown(ImGuiKey.D),
+            up: active && Gui.IsKeyDown(ImGuiKey.Space),
+            down: active
+                && (Gui.IsKeyDown(ImGuiKey.LeftCtrl) || Gui.IsKeyDown(ImGuiKey.RightCtrl))
+        );
+        walkaround.IsSprinting =
+            Gui.IsKeyDown(ImGuiKey.LeftShift) || Gui.IsKeyDown(ImGuiKey.RightShift);
     }
 
     private void SetupLighting()
@@ -708,6 +807,7 @@ internal class GltfImporterApp : ApplicationBase
         _animationPlayer.Update(delta);
 
         // --- Update camera controller ---
+        UpdateWalkaroundInput();
         _cameraController.Update(delta);
 
         // --- Update light direction: the sun while the sky atmosphere is on, otherwise match
@@ -1111,11 +1211,16 @@ internal class GltfImporterApp : ApplicationBase
 
     /// <summary>
     /// Traverses the scene graph to compute an axis-aligned bounding box,
-    /// then focuses the orbit camera on the bounding center at an appropriate distance.
+    /// then focuses the camera on the bounding center at an appropriate distance.
     /// </summary>
     private void ComputeBoundsAndFrameCamera(Node rootNode)
     {
         var bound = rootNode.GetMeshBound();
+        if (bound.IsEmpty)
+        {
+            // Nothing to frame, e.g. a file with only lights or cameras.
+            return;
+        }
 
         var center = (bound.Minimum + bound.Maximum) * 0.5f;
         //rootNode.Transform.Translation = -center;
@@ -1123,7 +1228,7 @@ internal class GltfImporterApp : ApplicationBase
         float radius = extents.Length() * 0.5f;
 
         // Set orbit distance to frame the model (use 2x radius for comfortable framing)
-        float distance = Math.Max(radius * 2f, 1f);
+        float distance = Math.Max(radius * 2f, 0.05f);
         _cameraController!.FocusOn(center, distance);
 
         if (float.IsFinite(radius) && radius > 0f)

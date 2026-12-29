@@ -41,6 +41,59 @@ internal class PropertiesPanel
     }
 
     /// <summary>
+    /// Draws the camera controller selection and the settings of the walkaround controller.
+    /// </summary>
+    private void DrawCameraSettings()
+    {
+        var mode = _app.CameraMode;
+        if (Gui.BeginCombo("Camera Controller", mode.ToString()))
+        {
+            foreach (var value in Enum.GetValues<CameraControllerMode>())
+            {
+                var isSelected = value == mode;
+                if (Gui.Selectable(value.ToString(), isSelected))
+                {
+                    _app.CameraMode = value;
+                }
+                if (isSelected)
+                {
+                    Gui.SetItemDefaultFocus();
+                }
+            }
+            Gui.EndCombo();
+        }
+        if (_app.CameraMode != CameraControllerMode.Walkaround)
+        {
+            return;
+        }
+        Gui.TextWrapped(
+            "Right-drag to look, WASD to move, Space/Ctrl for up/down, Shift to sprint."
+        );
+        // Relative to the model size, because models range from millimeters to kilometers.
+        var moveSpeed = _app.MoveSpeed;
+        if (
+            Gui.SliderFloat(
+                "Move Speed",
+                ref moveSpeed,
+                0.01f,
+                5f,
+                "%.2f",
+                ImGuiSliderFlags.Logarithmic
+            )
+        )
+        {
+            _app.MoveSpeed = moveSpeed;
+        }
+        var lookSensitivity = _app.LookSensitivity;
+        if (
+            Gui.SliderFloat("Look Sensitivity", ref lookSensitivity, 0.001f, 0.01f, "%.4f")
+        )
+        {
+            _app.LookSensitivity = lookSensitivity;
+        }
+    }
+
+    /// <summary>
     /// Draws the properties panel. Shows "No entity selected" when nothing
     /// is selected. Updates content on the same frame as selection changes.
     /// Numeric values are displayed to 3 decimal places.
@@ -110,6 +163,7 @@ internal class PropertiesPanel
                     light.Color = color.ToColor4(1);
                 }
                 Gui.Spacing();
+                DrawCameraSettings();
                 var orthographic = _app.UseOrthographicCamera;
                 if (Gui.Checkbox("Orthographic Camera", ref orthographic))
                 {
