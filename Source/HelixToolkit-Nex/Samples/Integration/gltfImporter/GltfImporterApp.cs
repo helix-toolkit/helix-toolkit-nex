@@ -243,6 +243,7 @@ internal class GltfImporterApp : ApplicationBase
                 TerminateOnValidationError = true,
                 ForceIntegratedGPU = false,
                 OnCreateSurface = CreateSurface,
+                ShaderCacheDirectory = HelixToolkit.Nex.Sample.Application.Paths.ShaderCacheDir,
             },
             MainWindow.Instance,
             0
