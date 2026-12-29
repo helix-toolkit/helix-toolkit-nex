@@ -28,6 +28,11 @@ public class Renderer(IServiceProvider serviceProvider) : Initializable
     public IContext Context => ResourceManager.Context;
     public IShaderRepository ShaderRepository => ResourceManager.ShaderRepository;
 
+    /// <summary>
+    /// Gets the formats of the render targets shared by the render nodes and materials.
+    /// </summary>
+    public RenderTargetFormats RenderTargetFormats => ResourceManager.RenderTargetFormats;
+
     public override string Name => nameof(Renderer);
 
     public IEnumerable<RenderNode> RenderNodes => _renderers.Values;
@@ -52,6 +57,7 @@ public class Renderer(IServiceProvider serviceProvider) : Initializable
             );
             return false;
         }
+        ValidateStencil(renderer.Name, renderer.RequiresStencil);
         _renderers[renderer.Name] = renderer;
         if (!IsInitialized)
         {
@@ -66,6 +72,21 @@ public class Renderer(IServiceProvider serviceProvider) : Initializable
             renderer.Name
         );
         return false;
+    }
+
+    /// <summary>
+    /// Throws if a node or post effect needs stencil but the depth buffer was created without it.
+    /// </summary>
+    internal void ValidateStencil(string name, bool requiresStencil)
+    {
+        if (requiresStencil && !RenderTargetFormats.HasStencil)
+        {
+            throw new InvalidOperationException(
+                $"'{name}' requires a stencil buffer, but the depth buffer format is "
+                    + $"{RenderTargetFormats.DepthFormat}. Add it before the engine is built or call "
+                    + "EngineBuilder.WithStencilBuffer()."
+            );
+        }
     }
 
     public void RemoveNode(RenderNode renderer)

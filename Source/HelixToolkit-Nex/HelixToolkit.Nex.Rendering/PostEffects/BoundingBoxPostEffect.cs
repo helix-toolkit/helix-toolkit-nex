@@ -290,7 +290,7 @@ public sealed class BoundingBoxPostEffect : PostEffect
             Topology = Topology.Line,
         };
         desc.Colors[0] = ColorAttachment.CreateOpaque(GraphicsSettings.IntermediateTargetFormat);
-        desc.DepthFormat = GraphicsSettings.DepthBufferFormat;
+        desc.DepthFormat = Renderer!.RenderTargetFormats.DepthFormat;
 
         Disposer.Replace(ref _bboxPipeline, Context.CreateRenderPipeline(desc));
 

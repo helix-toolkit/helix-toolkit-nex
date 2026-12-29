@@ -24,6 +24,16 @@ public abstract class RenderNode : IDisposable, IShaderReloadable
     /// </summary>
     public bool Enabled { get; set; } = true;
 
+    /// <summary>
+    /// Gets a value indicating whether this node uses the stencil aspect of the scene depth buffer. The
+    /// engine only creates one if a node or post effect asks for it when the engine is built.
+    /// <para>
+    /// The stencil buffer is cleared to 0 at the start of each frame and shared by all nodes. A node must
+    /// set the bits it wrote back to 0, or the next node must clear them with <see cref="RenderPass.Stencil"/>.
+    /// </para>
+    /// </summary>
+    public virtual bool RequiresStencil => false;
+
     public IContext? Context => Renderer?.Context;
 
     public IResourceManager? ResourceManager => Renderer?.ResourceManager;

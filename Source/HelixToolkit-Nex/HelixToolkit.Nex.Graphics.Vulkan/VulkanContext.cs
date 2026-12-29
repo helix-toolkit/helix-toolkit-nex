@@ -2163,6 +2163,7 @@ internal sealed partial class VulkanContext
                     desc.MinSampleShading
                 )
                 .PolygonMode(desc.PolygonMode.ToVk())
+                .DepthClamp(desc.DepthClampEnabled)
                 .StencilStateOps(
                     VK.VK_STENCIL_FACE_FRONT_BIT,
                     desc.FrontFaceStencil.StencilFailureOp.ToVk(),
@@ -2179,15 +2180,15 @@ internal sealed partial class VulkanContext
                 )
                 .StencilMasks(
                     VK.VK_STENCIL_FACE_FRONT_BIT,
-                    0xFF,
+                    desc.FrontFaceStencil.ReadMask,
                     desc.FrontFaceStencil.WriteMask,
-                    desc.FrontFaceStencil.ReadMask
+                    desc.FrontFaceStencil.Reference
                 )
                 .StencilMasks(
                     VK.VK_STENCIL_FACE_BACK_BIT,
-                    0xFF,
+                    desc.BackFaceStencil.ReadMask,
                     desc.BackFaceStencil.WriteMask,
-                    desc.BackFaceStencil.ReadMask
+                    desc.BackFaceStencil.Reference
                 )
                 .ShaderStage(
                     taskModule

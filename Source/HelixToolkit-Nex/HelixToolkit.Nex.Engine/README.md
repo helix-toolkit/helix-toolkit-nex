@@ -257,6 +257,8 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 - Added `WithSSAO(SsaoQuality quality = SsaoQuality.Medium)`: Registers a single `SsaoPostEffect` into the `PostEffectsNode`, unless an effect named `"SsaoPostEffect"` is already present.
 - Added `WithEnvironment()`: Enables the environment-map (skybox) background by registering an `EnvironmentMapNode` into the default pipeline.
 - Added `WithSkyAtmosphere()`: Registers a `SkyAtmosphereNode` that draws a dynamic sky atmosphere once `RenderContext.SkyAtmosphere.Enabled` is set, replacing the environment-map background while enabled, plus a `SkyAtmosphereIblNode` that bakes the sky into a cubemap for PBR image-based lighting.
+- Added `WithCrossSection()`: Cuts the scene with up to 4 planes per viewport (`RenderContext.CrossSection`) and fills the cuts of closed opaque meshes with stencil caps. The side the plane normal points to is kept: `viewport.CrossSection.SetPlanes(new Plane(-Vector3.UnitZ, 0));`. Opt out per mesh with `MeshNode.Clippable`, or `MeshNode.HasCrossSectionCap` for open meshes. See the sample `Samples/Integration/CrossSection`. Picking a cap returns `PickedGeometryType.CrossSectionCap`.
+- Added `WithStencilBuffer()`: The scene depth buffer only has a stencil aspect if a node or post effect of the engine returns `true` from `RequiresStencil`. Call this if such a feature is added after the build.
 - Added `WithShadowMap()`: Registers a `ShadowMapNode` that renders cascaded shadow maps for one directional light. Configure per viewport via `RenderContext.ShadowMap` (enabled by default once the node is present). Opaque meshes cast shadows unless `MeshNode.CastShadow` / `MeshDrawInfo.CastShadow` is `false`.
 
 ```csharp

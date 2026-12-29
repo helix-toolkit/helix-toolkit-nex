@@ -55,6 +55,7 @@ public static class GizmoRenderNodeResilience
     /// </summary>
     /// <param name="context">The graphics context used to create the pipeline. May be <see langword="null"/>.</param>
     /// <param name="shaderRepository">The shader repository used to cache/create the shader modules.</param>
+    /// <param name="depthFormat">The format of the scene depth buffer.</param>
     /// <param name="pipeline">
     /// On success, receives the created pipeline; on failure, receives
     /// <see cref="RenderPipelineResource.Null"/>.
@@ -67,10 +68,16 @@ public static class GizmoRenderNodeResilience
     public static bool TrySetup(
         IContext? context,
         IShaderRepository shaderRepository,
+        Format depthFormat,
         out RenderPipelineResource pipeline
     )
     {
-        var result = GizmoSolidHandlePipeline.Create(context, shaderRepository, out pipeline);
+        var result = GizmoSolidHandlePipeline.Create(
+            context,
+            shaderRepository,
+            depthFormat,
+            out pipeline
+        );
 
         if (result != ResultCode.Ok || !pipeline.Valid)
         {

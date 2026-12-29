@@ -5,6 +5,7 @@
 #include "HxHeaders/HeaderPackEntity.glsl" // packObjectInfo() (Req 6.1)
 #include "Line/LineStructs.glsl"
 #include "Line/LineShape.glsl"
+#include "HxHeaders/ClipPlanes.glsl"
 #include "HxHeaders/DrawTypeCheck.glsl"
 // ------------------------------------------------------------------
 // VARYINGS (must match psLineTemplate.glsl exactly: location, type, flat)
@@ -395,6 +396,7 @@ void main() {
     v_textureIndex = meshDraw.textureId;
     v_samplerIndex = meshDraw.samplerId;
     v_fragWorldPos = worldPos;
+    writeClipDistances(fpConst.clipPlanes, fpConst.clipPlaneCount, worldPos, 0u);
     v_segPx        = vec4(px0, px1);
     v_dirHw        = vec4(dirUnit, hw0, hw1);
     v_adjDir       = vec4(vStart, vEnd);

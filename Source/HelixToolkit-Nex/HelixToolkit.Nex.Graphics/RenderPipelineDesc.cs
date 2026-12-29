@@ -39,6 +39,11 @@ public sealed class RenderPipelineDesc
     public WindingMode FrontFaceWinding = WindingMode.CCW;
     public PolygonMode PolygonMode = PolygonMode.Fill;
 
+    /// <summary>
+    /// Clamps the depth of geometry outside the near and far plane instead of clipping it.
+    /// </summary>
+    public bool DepthClampEnabled = false;
+
     public StencilState BackFaceStencil = StencilState.Disabled;
     public StencilState FrontFaceStencil = StencilState.Disabled;
 
@@ -155,6 +160,7 @@ public sealed class RenderPipelineDesc
         clone.CullMode = CullMode;
         clone.FrontFaceWinding = FrontFaceWinding;
         clone.PolygonMode = PolygonMode;
+        clone.DepthClampEnabled = DepthClampEnabled;
 
         clone.BackFaceStencil = BackFaceStencil;
         clone.FrontFaceStencil = FrontFaceStencil;

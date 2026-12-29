@@ -149,6 +149,38 @@ public class MeshNode : Node
     }
 
     /// <summary>
+    /// Gets or sets whether the cross section planes (<see cref="RenderContext.CrossSection"/>) cut this
+    /// mesh. Defaults to <see langword="true"/>.
+    /// </summary>
+    public bool Clippable
+    {
+        get => Entity.Get<MeshDrawInfo>().Clippable;
+        set
+        {
+            Entity.Update(
+                value,
+                static (ref MeshDrawInfo comp, bool v) => comp.Clippable = v
+            );
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets whether the cuts through this mesh are filled. Defaults to <see langword="true"/>.
+    /// Turn it off for open meshes, whose caps would be wrong.
+    /// </summary>
+    public bool HasCrossSectionCap
+    {
+        get => Entity.Get<MeshDrawInfo>().HasCrossSectionCap;
+        set
+        {
+            Entity.Update(
+                value,
+                static (ref MeshDrawInfo comp, bool v) => comp.HasCrossSectionCap = v
+            );
+        }
+    }
+
+    /// <summary>
     /// Gets whether the underlying <see cref="MeshDrawInfo"/> is valid
     /// (has both geometry and material assigned).
     /// </summary>

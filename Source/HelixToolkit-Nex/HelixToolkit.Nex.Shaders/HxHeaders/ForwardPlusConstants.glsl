@@ -126,4 +126,10 @@ struct FPConstants {
     EnvironmentMapConstants environmentMap;
     AtmosphereConstants atmosphere;
     ShadowConstants shadow;
+
+    vec4 clipPlanes[4];  // World-space cross-section planes. Geometry with a negative distance is clipped.
+    uint clipPlaneCount; // Number of active planes. 0 = no clipping.
+    uint _padding0;
+    uint _padding1;
+    uint _padding2;
 };

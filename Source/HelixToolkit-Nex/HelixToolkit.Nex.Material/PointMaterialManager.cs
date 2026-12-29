@@ -62,13 +62,18 @@ public interface IPointMaterialManager : IDisposable
 /// Only the fragment shader differs per material type.
 /// </para>
 /// </summary>
-public sealed class PointMaterialManager(IContext context, IShaderRepository shaderRepository)
+public sealed class PointMaterialManager(
+    IContext context,
+    IShaderRepository shaderRepository,
+    RenderTargetFormats? formats = null
+)
     : IPointMaterialManager,
         IShaderReloadable
 {
     private static readonly ILogger _logger = LogManager.Create<PointMaterialManager>();
 
     private readonly IContext _context = context;
+    private readonly RenderTargetFormats _formats = formats ?? new();
     private readonly ConcurrentDictionary<MaterialTypeId, RenderPipelineResource> _pipelines = [];
 
     private readonly IShaderRepository _shaderRepository = shaderRepository;
@@ -193,7 +198,7 @@ public sealed class PointMaterialManager(IContext context, IShaderRepository sha
             CullMode = CullMode.None,
             FrontFaceWinding = WindingMode.CCW,
             Topology = Topology.TriangleStrip,
-            DepthFormat = GraphicsSettings.DepthBufferFormat,
+            DepthFormat = _formats.DepthFormat,
         };
 
         if (registration.BlendConfig.HasValue)

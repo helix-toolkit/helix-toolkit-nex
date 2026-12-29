@@ -96,6 +96,11 @@ public static class MeshRenderHelper
                     );
                     continue;
                 }
+                if (passType == MaterialPassType.Opaque && context.CrossSection.IsActive)
+                {
+                    // Must match DepthPassNode: a cut without cap shows the inside of the mesh
+                    cmdBuf.SetCullMode(CullMode.None);
+                }
                 customMaterialBufferAddress = mat.CustomBufferAddress;
             }
             cmdBuf.PushConstants(
@@ -168,6 +173,11 @@ public static class MeshRenderHelper
                         materialType
                     );
                     continue;
+                }
+                if (passType == MaterialPassType.Opaque && context.CrossSection.IsActive)
+                {
+                    // Must match DepthPassNode: a cut without cap shows the inside of the mesh
+                    cmdBuf.SetCullMode(CullMode.None);
                 }
                 customMaterialBufferAddress = mat.CustomBufferAddress;
             }

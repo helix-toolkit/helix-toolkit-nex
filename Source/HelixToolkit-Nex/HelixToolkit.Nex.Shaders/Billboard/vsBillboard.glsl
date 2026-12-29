@@ -1,6 +1,7 @@
 #include "HxHeaders/HeaderVertex.glsl"
 #include "HxHeaders/ForwardPlusConstants.glsl"
 #include "Billboard/BillboardStructs.glsl"
+#include "HxHeaders/ClipPlanes.glsl"
 
 layout(location = 0) out vec2  v_uv;
 layout(location = 1) out flat vec2 v_screenDim;
@@ -76,6 +77,9 @@ void main() {
     clipCenter.xy += vec2(uv.x * pixelSizeX, uv.y * pixelSizeY) * clipCenter.w;
 
     gl_Position = clipCenter;
+    // The anchor decides for the whole billboard
+    FPBuffer fp = FPBuffer(pc.value.fpConstAddress);
+    writeClipDistances(fp.fpConstants.clipPlanes, fp.fpConstants.clipPlaneCount, d.worldPos, 0u);
 
     // Map UV coordinates from uvRect: [-1,1] → [u_min, u_max] / [v_min, v_max]
     float texU = mix(d.uvRect.x, d.uvRect.z, uv.x * 0.5 + 0.5);

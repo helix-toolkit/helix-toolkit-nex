@@ -176,6 +176,12 @@ internal sealed class VulkanPipelineBuilder
         return this;
     }
 
+    public VulkanPipelineBuilder DepthClamp(bool enable)
+    {
+        _rasterizationState.depthClampEnable = enable ? VK_BOOL.True : VK_BOOL.False;
+        return this;
+    }
+
     public VulkanPipelineBuilder VertexInputState(in VkPipelineVertexInputStateCreateInfo state)
     {
         _vertexInputState = state;

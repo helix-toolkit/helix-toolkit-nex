@@ -5,6 +5,10 @@ public static class SystemBufferNames
     public const string FinalOutputTexture = "FinalOutputTex";
     public const string BufferForwardPlusConstants = "BufFPConst";
 
+    /// <summary>
+    /// Scene depth buffer. It also has a stencil aspect if a node needs it, see
+    /// <see cref="RenderNode.RequiresStencil"/>.
+    /// </summary>
     public const string TextureDepthF32 = "TexDepthF32";
     public const string TextureEntityId = "TexEntityId";
     public const string TextureColorF16A = "TexColorF16A";

@@ -9,6 +9,7 @@
 #include "HxHeaders/PBRProperties.glsl"
 #include "HxHeaders/NodeInfo.glsl"
 #include "HxHeaders/DrawTypeCheck.glsl"
+#include "HxHeaders/ClipPlanes.glsl"
 
 layout(location = 0) out vec3 fragWorldPos;
 layout(location = 1) out flat uint materialId;
@@ -199,6 +200,12 @@ void main() {
 #endif
     uint idx = getInstancingIndex();
     calVertexOutput(idx, gl_Position, fragWorldPos, fragNormal, fragTangent, fragColor, fragTexCoord);
+    writeClipDistances(
+        fpConst.clipPlanes,
+        fpConst.clipPlaneCount,
+        fragWorldPos,
+        isClipped(meshDraw.drawType) ? pc.value.clipDisableMask : CLIP_DISABLE_ALL
+    );
 #ifndef WIREFRAME_PASS
 #ifndef EXCLUDE_MESH_PROPS
     fragTexCoord1 = getVertexProps().texCoord1;

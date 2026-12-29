@@ -33,6 +33,9 @@ public abstract class PostEffect() : Initializable, IShaderReloadable
     /// </summary>
     public abstract uint Priority { get; }
 
+    /// <inheritdoc cref="RenderNode.RequiresStencil"/>
+    public virtual bool RequiresStencil => false;
+
     /// <summary>
     /// Called from <see cref="PostEffectsNode.AddToGraph"/> before the graph is compiled.
     /// Override to register textures or buffers that the effect owns into the shared
@@ -108,6 +111,9 @@ public sealed class PostEffectsNode : RenderNode
     public override string Name => nameof(PostEffectsNode);
     public override Color4 DebugColor => Color.Aqua;
 
+    /// <inheritdoc/>
+    public override bool RequiresStencil => _effects.Exists(static e => e.RequiresStencil);
+
     /// <summary>
     /// Adds a post-processing effect to the collection.
     /// </summary>
@@ -123,6 +129,7 @@ public sealed class PostEffectsNode : RenderNode
                 $"A post-effect with the name '{effect.Name}' has already been added."
             );
         }
+        Renderer?.ValidateStencil(effect.Name, effect.RequiresStencil);
         _effectMap[effect.Name] = effect;
         _effects.Add(effect);
         _changed = true;
@@ -264,6 +271,8 @@ public sealed class PostEffectsNode : RenderNode
 
     protected override bool OnSetup()
     {
+        // Effects may have been added after this node was added to the renderer
+        Renderer!.ValidateStencil(Name, RequiresStencil);
         foreach (var effect in _effects)
         {
             effect.Renderer = Renderer;

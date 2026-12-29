@@ -91,6 +91,8 @@ public sealed class EngineBuilder
     private bool _withBillboard;
     private bool _withPointCloud;
     private bool _withLine;
+    private bool _withStencilBuffer;
+    private bool _withCrossSection;
     private GizmoManager? _gizmoManager;
     private GizmoOcclusionMode _gizmoOcclusionMode = GizmoOcclusionMode.AlwaysOnTop;
     private Action<IResourceManager>? _onResourceManagerReady;
@@ -378,6 +380,31 @@ public sealed class EngineBuilder
         return this;
     }
 
+    /// <summary>
+    /// Fills the cut surfaces of opaque meshes by registering a <see cref="CrossSectionCapNode"/>, which
+    /// also gives the scene depth buffer a stencil aspect. The planes are set per viewport with
+    /// <see cref="RenderContext.CrossSection"/>. They cut the geometry even without this node, but then
+    /// the cut meshes look hollow.
+    /// </summary>
+    /// <returns>This builder for method chaining.</returns>
+    public EngineBuilder WithCrossSection()
+    {
+        _withCrossSection = true;
+        return this;
+    }
+
+    /// <summary>
+    /// Adds a stencil aspect to the scene depth buffer even if no node or post effect needs it yet. Call it
+    /// if one with <see cref="RenderNode.RequiresStencil"/> is added after the engine was built. Otherwise
+    /// it is not necessary, since the builder detects them.
+    /// </summary>
+    /// <returns>This builder for method chaining.</returns>
+    public EngineBuilder WithStencilBuffer()
+    {
+        _withStencilBuffer = true;
+        return this;
+    }
+
     public EngineBuilder WithToneMappingMode(ToneMappingMode toneMappingMode)
     {
         _toneMappingMode = toneMappingMode;
@@ -470,8 +497,12 @@ public sealed class EngineBuilder
     /// <exception cref="InvalidOperationException">Thrown if initialization fails.</exception>
     public Engine Build()
     {
+        // The materials are created before the nodes are set up and need the depth format too
+        AddSelectedNodes();
+
         // --- Build DI container ---
         var services = new ServiceCollection { new ServiceDescriptor(typeof(IContext), _context) };
+        services.Add(new ServiceDescriptor(typeof(RenderTargetFormats), SelectRenderTargetFormats()));
         services.AddSingleton<IResourceManager, ResourceManager>();
         foreach (var configurator in _serviceConfigurators)
         {
@@ -494,18 +525,11 @@ public sealed class EngineBuilder
         }
     }
 
-    private void Setup(Engine engine)
+    /// <summary>
+    /// Adds the nodes selected by the options of this builder.
+    /// </summary>
+    private void AddSelectedNodes()
     {
-        if (_withShaderHotReload)
-        {
-            engine.EnableShaderHotReload(_shaderSourceDirectory);
-        }
-
-        engine.ResourceManager.PBRMaterialManager.CreatePBRMaterialsFromRegistry();
-        engine.ResourceManager.PointMaterialManager.CreatePipelinesFromRegistry();
-        engine.ResourceManager.BillboardMaterialManager.CreatePipelinesFromRegistry();
-        engine.ResourceManager.LineMaterialManager.CreatePipelinesFromRegistry();
-        _onResourceManagerReady?.Invoke(engine.ResourceManager);
         AddNode(new PrepareNode());
         // Skins meshes on the GPU ahead of all geometry passes. No-op when nothing is skinned.
         AddNode(new SkinningNode());
@@ -516,6 +540,10 @@ public sealed class EngineBuilder
             AddNode(new ShadowMapNode());
         }
         AddNode(new DepthPassNode());
+        if (_withCrossSection)
+        {
+            AddNode(new CrossSectionCapNode());
+        }
         AddNode(new FrustumCullNode());
         AddNode(new ForwardPlusLightCullingNode());
         AddNode(new ForwardPlusOpaqueNode());
@@ -600,6 +628,59 @@ public sealed class EngineBuilder
         }
 
         AddNode(new ToneMappingNode() { Mode = _toneMappingMode });
+    }
+
+    /// <summary>
+    /// Picks the depth format for the nodes. A stencil aspect costs memory, so it is only added if needed.
+    /// </summary>
+    private RenderTargetFormats SelectRenderTargetFormats()
+    {
+        var depthFormat = GraphicsSettings.DepthBufferFormat;
+        var needsStencil =
+            _withStencilBuffer
+            || _postEffectsNode.RequiresStencil
+            || _nodes.Exists(static n => n.RequiresStencil);
+        var format = GetSupportedDepthFormat(needsStencil ? depthFormat.WithStencil() : depthFormat);
+        if (needsStencil && !format.IsStencilFormat())
+        {
+            throw new NotSupportedException("The device has no depth format with a stencil aspect.");
+        }
+        return new RenderTargetFormats(format);
+    }
+
+    /// <summary>
+    /// The context replaces depth formats that the device does not support when it creates a texture. The
+    /// pipelines must use the same format, so ask a texture for it.
+    /// </summary>
+    private Format GetSupportedDepthFormat(Format format)
+    {
+        using var probe = _context.CreateTexture(
+            new TextureDesc
+            {
+                Type = TextureType.Texture2D,
+                Format = format,
+                Dimensions = new Dimensions(1, 1, 1),
+                Usage = TextureUsageBits.Attachment,
+            },
+            "DepthFormatProbe"
+        );
+        var supported = _context.GetFormat(probe);
+        return supported == Format.Invalid ? format : supported;
+    }
+
+    private void Setup(Engine engine)
+    {
+        if (_withShaderHotReload)
+        {
+            engine.EnableShaderHotReload(_shaderSourceDirectory);
+        }
+
+        engine.ResourceManager.PBRMaterialManager.CreatePBRMaterialsFromRegistry();
+        engine.ResourceManager.PointMaterialManager.CreatePipelinesFromRegistry();
+        engine.ResourceManager.BillboardMaterialManager.CreatePipelinesFromRegistry();
+        engine.ResourceManager.LineMaterialManager.CreatePipelinesFromRegistry();
+        _onResourceManagerReady?.Invoke(engine.ResourceManager);
+
         // --- Apply deferred node configurations ---
         foreach (var configurator in _nodeConfigurators)
         {

@@ -170,6 +170,10 @@ public sealed class ShadowMapNode : RenderNode
             DpiScale = context.DpiScale,
             ScreenDimensions = new Vector2(tile, tile),
         };
+        if (context.CrossSection.ClipShadows)
+        {
+            context.CrossSection.WriteTo(ref fpConst);
+        }
 
         for (var c = 0; c < cascades.Length; ++c)
         {

@@ -37,6 +37,9 @@ public sealed class ResourceManager : Initializable, IResourceManager
 
     public IContext Context { get; }
 
+    /// <inheritdoc />
+    public RenderTargetFormats RenderTargetFormats { get; }
+
     /// <summary>
     /// The value of <see cref="Engine.Id"/>. It is assigned here because the services may create the
     /// resource manager, and with it the event channel, before the engine.
@@ -91,6 +94,7 @@ public sealed class ResourceManager : Initializable, IResourceManager
     public ResourceManager(IServiceProvider services)
     {
         Context = services.GetRequiredService<IContext>();
+        RenderTargetFormats = services.GetService<RenderTargetFormats>() ?? new();
         var events = services.GetService<EventChannel>();
         _ownsEvents = events is null;
         Events = events ?? EventBus.CreateChannel($"{nameof(Engine)}-{EngineId}");
@@ -99,19 +103,19 @@ public sealed class ResourceManager : Initializable, IResourceManager
             ?? new PBRMaterialPropertyManager(Events);
         PBRMaterialManager =
             services.GetService<IPBRMaterialManager>()
-            ?? new PBRMaterialManager(Context, PBRPropertyManager);
+            ?? new PBRMaterialManager(Context, PBRPropertyManager, RenderTargetFormats);
         Geometries = services.GetService<IGeometryManager>() ?? new GeometryManager(Context, Events);
         InstancingManager = services.GetService<IInstancingManager>() ?? new InstancingManager(Context, Events);
         ShaderRepository =
             services.GetService<IShaderRepository>() ?? new ShaderRepository(Context);
         PointMaterialManager =
             services.GetService<IPointMaterialManager>()
-            ?? new PointMaterialManager(Context, ShaderRepository);
+            ?? new PointMaterialManager(Context, ShaderRepository, RenderTargetFormats);
         BillboardMaterialManager =
             services.GetService<IBillboardMaterialManager>()
-            ?? new BillboardMaterialManager(Context, ShaderRepository);
+            ?? new BillboardMaterialManager(Context, ShaderRepository, RenderTargetFormats);
         LineMaterialManager = services.GetService<ILineMaterialManager>()
-            ?? new LineMaterialManager(Context, ShaderRepository);
+            ?? new LineMaterialManager(Context, ShaderRepository, RenderTargetFormats);
         SamplerRepository =
             services.GetService<ISamplerRepository>() ?? new SamplerRepository(Context);
         TextureRepository =

@@ -267,6 +267,7 @@ public sealed class WireframePostEffect : PostEffect
             pc.Color = entry.Color;
             pc.NodeIndex = (uint)entry.NodeIndex;
             pc.MaterialId = mesh.MaterialProperties!.Index;
+            pc.ClipDisableMask = mesh.Clippable ? 0u : uint.MaxValue;
 
             cmdBuffer.PushConstants(pc);
 
@@ -376,7 +377,7 @@ public sealed class WireframePostEffect : PostEffect
         desc.Colors[0] = ColorAttachment.CreateAlphaBlend(
             GraphicsSettings.IntermediateTargetFormat
         );
-        desc.DepthFormat = GraphicsSettings.DepthBufferFormat;
+        desc.DepthFormat = Renderer!.RenderTargetFormats.DepthFormat;
 
         Disposer.Replace(ref _wireframePipeline, Context.CreateRenderPipeline(desc));
 

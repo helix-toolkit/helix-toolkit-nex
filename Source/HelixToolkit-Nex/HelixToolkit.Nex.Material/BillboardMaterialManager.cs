@@ -59,13 +59,18 @@ public interface IBillboardMaterialManager : IDisposable
 /// Only the fragment shader differs per material type.
 /// </para>
 /// </summary>
-public sealed class BillboardMaterialManager(IContext context, IShaderRepository shaderRepository)
+public sealed class BillboardMaterialManager(
+    IContext context,
+    IShaderRepository shaderRepository,
+    RenderTargetFormats? formats = null
+)
     : IBillboardMaterialManager,
         IShaderReloadable
 {
     private static readonly ILogger _logger = LogManager.Create<BillboardMaterialManager>();
 
     private readonly IContext _context = context;
+    private readonly RenderTargetFormats _formats = formats ?? new();
     private readonly ConcurrentDictionary<MaterialTypeId, RenderPipelineResource> _pipelines = [];
 
     private readonly IShaderRepository _shaderRepository = shaderRepository;
@@ -194,7 +199,7 @@ public sealed class BillboardMaterialManager(IContext context, IShaderRepository
             CullMode = CullMode.None,
             FrontFaceWinding = WindingMode.CCW,
             Topology = Topology.TriangleStrip,
-            DepthFormat = GraphicsSettings.DepthBufferFormat,
+            DepthFormat = _formats.DepthFormat,
         };
 
         // Color 0: scene color — premultiplied-alpha blend.
