@@ -25,11 +25,16 @@ public static class Extensions
             var p1 = (v2 - v1).ToVector3();
             var p2 = (v3 - v1).ToVector3();
             var n = Vector3.Cross(p1, p2);
+            var length = n.Length();
+            if (length <= 0 || float.IsNaN(length))
+            {
+                continue; // Degenerate triangle
+            }
             // angle
             p1 = Vector3.Normalize(p1);
             p2 = Vector3.Normalize(p2);
-            var a = (float)Math.Acos(Vector3.Dot(p1, p2));
-            n = Vector3.Normalize(n);
+            var a = MathF.Acos(Math.Clamp(Vector3.Dot(p1, p2), -1f, 1f));
+            n /= length;
             var v = a * n;
             normals[i1] += v;
             normals[i2] += v;
@@ -48,6 +53,9 @@ public static class Extensions
         geometry.Vertices.UpdateNormalsInPlace(geometry.VertexProps, geometry.Indices);
     }
 
+    /// <summary>
+    /// Normalizes all vectors. Zero vectors stay zero.
+    /// </summary>
     public static unsafe void NormalizeInPlace(this FastList<Vector3> data)
     {
 #pragma warning disable CS0219
@@ -98,7 +106,12 @@ public static class Extensions
                         var xpose3_0 = Sse.Shuffle(xpose1_0, xpose2_2, 0b10001000);
                         var xpose3_2 = Sse.Shuffle(xpose1_0, xpose2_2, 0b11011101);
 
-                        var v = Sse.ReciprocalSqrt(Sse.Add(xpose3_2, Sse.Add(xpose3_0, xpose2_1)));
+                        var lengthSquared = Sse.Add(xpose3_2, Sse.Add(xpose3_0, xpose2_1));
+                        // The scale of zero vectors is masked to zero
+                        var v = Sse.And(
+                            Sse.ReciprocalSqrt(lengthSquared),
+                            Sse.CompareGreaterThan(lengthSquared, Vector128<float>.Zero)
+                        );
 
                         // Normalize with reciprocal of magnitude
 
@@ -124,7 +137,8 @@ public static class Extensions
 #endif
         for (var i = currIndex; i < data.Count; i++)
         {
-            data[i] = Vector3.Normalize(data[i]);
+            var length = data[i].Length();
+            data[i] = length > 0 ? data[i] / length : Vector3.Zero;
         }
     }
 

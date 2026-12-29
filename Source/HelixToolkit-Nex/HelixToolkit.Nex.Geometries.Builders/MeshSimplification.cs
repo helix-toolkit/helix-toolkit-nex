@@ -244,10 +244,10 @@ public sealed class MeshSimplification
     }
 
     /// <summary>
-    ///
+    /// Lossless simplification of the mesh.
     /// </summary>
     /// <param name="verbose"></param>
-    /// <returns></returns>
+    /// <returns>A mesh with positions only. Its normals have to be calculated again.</returns>
     public Geometry Simplify(bool verbose = false)
     {
         return Simplify(int.MaxValue, 7, verbose, true);
@@ -260,7 +260,7 @@ public sealed class MeshSimplification
     /// <param name="aggressive">sharpness to increase the threshold, 5->8 are usually good, more iteration yields higher quality</param>
     /// <param name="verbose"></param>
     /// <param name="lossless"></param>
-    /// <returns></returns>
+    /// <returns>A mesh with positions only. Its normals have to be calculated again.</returns>
     public Geometry Simplify(
         int targetCount,
         float aggressive = 7,
@@ -392,9 +392,9 @@ public sealed class MeshSimplification
     }
 
     /// <summary>
-    ///
+    /// Gets the current mesh.
     /// </summary>
-    /// <returns></returns>
+    /// <returns>A mesh with positions only. Its normals have to be calculated again.</returns>
     public Geometry GetMesh()
     {
         var positions = new FastList<Vector4>(vertices.Count);

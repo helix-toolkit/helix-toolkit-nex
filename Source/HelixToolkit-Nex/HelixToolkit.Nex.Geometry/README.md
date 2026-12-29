@@ -122,10 +122,15 @@ var deserializedGeometry = JsonSerializer.Deserialize<Geometry>(json, options);
 
 ## Recent Changes
 
+- The copy constructor of `Geometry` also copies the vertex colors.
+- `NormalizeInPlace` and `UpdateNormals` keep zero vectors and ignore degenerate triangles instead of creating `NaN`.
+- `TangentGenerator` detects triangles without UV area independent of the UV scale. Vertices without a usable UV direction get a tangent perpendicular to the normal.
+
 - **Target Framework**: Updated to target .NET 10.0.
 - **VertexProperties Struct**: 
   - The `Tangent` field has been updated to a `Vector4` to include handedness information, aligning with the glTF specification.
   - Introduced `DefaultTangent` for initializing tangents with a default right-handed bitangent.
+  - `TangentGenerator` points the bitangent to the top of the image (decreasing V), as glTF normal maps (+Y up) expect. It pointed to the bottom before, which inverted normal maps on meshes without authored tangents.
 - **Geometry Class**: 
   - Updated buffer management logic to use `HasAllFlags` for checking buffer types.
   - Buffer debug names have been updated for clarity.
