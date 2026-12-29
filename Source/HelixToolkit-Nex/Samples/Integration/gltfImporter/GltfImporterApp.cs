@@ -480,7 +480,7 @@ internal class GltfImporterApp : ApplicationBase
             return;
         var builder = new MeshBuilder(true, true, true);
         builder.AddBox(new Vector3(0, -0.005f, 0), 1f, 0.01f, 1f);
-        var geometry = builder.ToMesh().ToGeometry();
+        var geometry = builder.ToGeometry();
         _engine.ResourceManager.Geometries.Add(geometry);
 
         var material = _engine.ResourceManager.PBRPropertyManager.Create(

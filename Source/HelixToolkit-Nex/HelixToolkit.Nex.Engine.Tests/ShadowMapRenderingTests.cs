@@ -96,7 +96,7 @@ public class ShadowMapRenderingTests
 
         var groundBuilder = new MeshBuilder(true, true, true);
         groundBuilder.AddBox(Vector3.Zero, 30, 0.2f, 30);
-        var groundGeometry = groundBuilder.ToMesh().ToGeometry();
+        var groundGeometry = groundBuilder.ToGeometry();
         engine.Add(groundGeometry);
         var ground = new MeshNode(world.World, "Ground")
         {
@@ -107,7 +107,7 @@ public class ShadowMapRenderingTests
 
         var cubeBuilder = new MeshBuilder(true, true, true);
         cubeBuilder.AddBox(Vector3.Zero, 2, 2, 2);
-        var cubeGeometry = cubeBuilder.ToMesh().ToGeometry();
+        var cubeGeometry = cubeBuilder.ToGeometry();
         engine.Add(cubeGeometry);
         var cube = new MeshNode(world.World, "Cube")
         {

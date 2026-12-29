@@ -387,7 +387,7 @@ public sealed class SolarSystemScene : IScene
         // node is scaled to the body's actual radius via Transform.Scale.
         var meshBuilder = new MeshBuilder(true, true, true);
         meshBuilder.AddSphere(Vector3.Zero, 1.0f, 32, 16);
-        var sphereGeo = meshBuilder.ToMesh().ToGeometry();
+        var sphereGeo = meshBuilder.ToGeometry();
         var geoResult = await geometryManager.AddAsync(sphereGeo);
         System.Diagnostics.Debug.Assert(geoResult.Success, "Failed to add unit sphere geometry");
 

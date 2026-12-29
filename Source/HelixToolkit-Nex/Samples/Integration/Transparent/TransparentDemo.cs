@@ -139,7 +139,7 @@ internal partial class TransparentDemo : IDisposable
         // --- Opaque floor ---
         var floorBuilder = new MeshBuilder(true, true, true);
         floorBuilder.AddBox(Vector3.Zero, 30, 0.2f, 30);
-        var floorGeo = floorBuilder.ToMesh().ToGeometry();
+        var floorGeo = floorBuilder.ToGeometry();
         _engine.Add(floorGeo);
 
         _floorMaterial = materialPool.Create(PBRShadingMode.PBR);
@@ -158,7 +158,7 @@ internal partial class TransparentDemo : IDisposable
         // --- Transparent spheres at various positions ---
         var sphereBuilder = new MeshBuilder(true, true, true);
         sphereBuilder.AddSphere(Vector3.Zero, 1.5f);
-        var sphereGeo = sphereBuilder.ToMesh().ToGeometry();
+        var sphereGeo = sphereBuilder.ToGeometry();
         _engine.Add(sphereGeo);
 
         CreateTransparentObject(
@@ -189,7 +189,7 @@ internal partial class TransparentDemo : IDisposable
         // --- Transparent cubes behind the spheres ---
         var cubeBuilder = new MeshBuilder(true, true, true);
         cubeBuilder.AddBox(Vector3.Zero, 2, 2, 2);
-        var cubeGeo = cubeBuilder.ToMesh().ToGeometry();
+        var cubeGeo = cubeBuilder.ToGeometry();
         _engine.Add(cubeGeo);
 
         CreateTransparentObject(
@@ -212,7 +212,7 @@ internal partial class TransparentDemo : IDisposable
         // --- Overlapping transparent box in the middle ---
         var bigBoxBuilder = new MeshBuilder(true, true, true);
         bigBoxBuilder.AddBox(Vector3.Zero, 6, 3, 6);
-        var bigBoxGeo = bigBoxBuilder.ToMesh().ToGeometry();
+        var bigBoxGeo = bigBoxBuilder.ToGeometry();
         _engine.Add(bigBoxGeo);
 
         CreateTransparentObject(

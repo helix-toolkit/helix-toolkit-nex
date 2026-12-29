@@ -113,7 +113,7 @@ public class ForwardPlusExample
         // Create light representation mesh (small sphere)
         var builder = new MeshBuilder(true, true, true);
         builder.AddSphere(Vector3.Zero, 0.1f);
-        _lightMesh = builder.ToMesh().ToGeometry();
+        _lightMesh = builder.ToGeometry();
 
         // Create main scene mesh (box + sphere)
         builder = new MeshBuilder(true, true, true);
@@ -123,7 +123,7 @@ public class ForwardPlusExample
         builder.AddBox(new Vector3(-10, 0, 0), 5, 5, 4);
         builder.AddBox(new Vector3(10, 10, 0), 5, 5, 4);
         builder.AddBox(new Vector3(10, -10, 0), 5, 5, 4);
-        _mesh = builder.ToMesh().ToGeometry();
+        _mesh = builder.ToGeometry();
         _lightMesh.UpdateBuffers(_context);
         _mesh.UpdateBuffers(_context);
 

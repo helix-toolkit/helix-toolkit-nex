@@ -415,7 +415,7 @@ internal class InstancingMeshCullingExample : IDisposable
         // Create basic geometry
         var meshBuilder = new MeshBuilder();
         meshBuilder.AddBox(new Vector3(0, 0, 0), 1, 1, 1);
-        _boxMesh = meshBuilder.ToMesh().ToGeometry();
+        _boxMesh = meshBuilder.ToGeometry();
         _boxMesh.UpdateBuffers(_context);
         _meshes.Add(_boxMesh);
 

@@ -138,7 +138,7 @@ public sealed class ContourHelper
     /// </summary>
     /// <param name="plane">The plane</param>
     /// <param name="originalMesh">The original mesh</param>
-    public ContourHelper(Plane plane, MeshGeometry3D originalMesh)
+    public ContourHelper(Plane plane, Geometry originalMesh)
         : this(PlaneHelper.GetPlanOrigin(ref plane), plane.Normal, originalMesh) { }
 
     /// <summary>
@@ -147,19 +147,17 @@ public sealed class ContourHelper
     /// <param name="planeOrigin">The plane origin.</param>
     /// <param name="planeNormal">The plane Normal.</param>
     /// <param name="originalMesh">The original mesh.</param>
-    public ContourHelper(Vector3 planeOrigin, Vector3 planeNormal, MeshGeometry3D originalMesh)
+    public ContourHelper(Vector3 planeOrigin, Vector3 planeNormal, Geometry originalMesh)
     {
-        var hasNormals = originalMesh.Normals != null && originalMesh.Normals.Count > 0;
-        var hasTextureCoordinates =
-            originalMesh.TextureCoordinates != null && originalMesh.TextureCoordinates.Count > 0;
-        this.normals = hasNormals ? new Vector3[3] : null;
-        this.textures = hasTextureCoordinates ? new Vector2[3] : null;
-        this.positionCount = originalMesh.Positions.Count;
+        var hasProps = originalMesh.VertexProps.Count > 0;
+        this.normals = hasProps ? new Vector3[3] : null;
+        this.textures = hasProps ? new Vector2[3] : null;
+        this.positionCount = originalMesh.Vertices.Count;
 
-        this.meshPositions = originalMesh.Positions.ToArray();
-        this.meshNormals = hasNormals ? originalMesh.Normals?.ToArray() : null;
-        this.meshTextureCoordinates = hasTextureCoordinates
-            ? originalMesh.TextureCoordinates?.ToArray()
+        this.meshPositions = originalMesh.GetPositions().ToArray();
+        this.meshNormals = hasProps ? originalMesh.GetNormals().ToArray() : null;
+        this.meshTextureCoordinates = hasProps
+            ? originalMesh.GetTextureCoordinates().ToArray()
             : null;
 
         // Determine the equation of the plane as

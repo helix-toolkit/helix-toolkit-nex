@@ -4,32 +4,8 @@ using Microsoft.Extensions.Logging;
 namespace HelixToolkit.Nex.Geometries;
 
 /// <summary>
-/// Builds MeshGeometry3D objects.
+/// Builds triangle meshes and exports them as <see cref="Geometry"/>.
 /// </summary>
-/// <remarks>
-/// Performance tips for MeshGeometry3D (http://msdn.microsoft.com/en-us/library/bb613553.aspx)
-/// <para>
-/// High impact:
-/// Mesh animation—changing the individual vertices of a mesh on a per-frame basis—is not always efficient in
-/// Windows Presentation Foundation (WPF). To minimize the performance impact of change notifications when
-/// each vertex is modified, detach the mesh from the visual tree before performing per-vertex modification.
-/// Once the mesh has been modified, reattach it to the visual tree. Also, try to minimize the size of meshes
-/// that will be animated in this way.
-/// </para>
-/// <para>
-/// Medium impact:
-/// When a mesh is defined as abutting triangles with shared vertices and those vertices have the same position,
-/// Normal, and texture coordinates, define each shared vertex only once and then define your triangles by
-/// index with TriangleIndices.
-/// </para>
-/// <para>
-/// Low impact:
-/// To minimize the construction time of large collections in Windows Presentation Foundation (WPF),
-/// such as a MeshGeometry3D’s Positions, Normals, TextureCoordinates, and TriangleIndices, pre-size
-/// the collections before value population. If possible, pass the collections’ constructors prepopulated
-/// data structures such as arrays or Lists.
-/// </para>
-/// </remarks>
 public sealed class MeshBuilder
 {
     private static readonly ILogger _logger = LogManager.Create<MeshBuilder>();
@@ -106,7 +82,7 @@ public sealed class MeshBuilder
     /// <summary>
     /// The unit sphere cache.
     /// </summary>
-    private static readonly ThreadLocal<Dictionary<int, MeshGeometry3D>> UnitSphereCache = new(() =>
+    private static readonly ThreadLocal<Dictionary<int, MeshBuilder>> UnitSphereCache = new(() =>
         []
     );
 
@@ -361,9 +337,9 @@ public sealed class MeshBuilder
     /// <returns>
     /// A unit sphere mesh.
     /// </returns>
-    private static MeshGeometry3D GetUnitSphere(int subdivisions)
+    private static MeshBuilder GetUnitSphere(int subdivisions)
     {
-        if (UnitSphereCache.Value!.TryGetValue(subdivisions, out MeshGeometry3D? value))
+        if (UnitSphereCache.Value!.TryGetValue(subdivisions, out MeshBuilder? value))
         {
             return value;
         }
@@ -379,9 +355,8 @@ public sealed class MeshBuilder
         {
             mb.Positions[i] = Vector3.Normalize(mb.Positions[i]);
         }
-        var mesh = mb.ToMesh();
-        UnitSphereCache.Value[subdivisions] = mesh;
-        return mesh;
+        UnitSphereCache.Value[subdivisions] = mb;
+        return mb;
     }
 
     /// <summary>
@@ -611,33 +586,6 @@ public sealed class MeshBuilder
             var b = Vector3.Cross(n, t);
             tangents.Add(t);
             bitangents.Add(b);
-        }
-    }
-
-    /// <summary>
-    /// Calculate the Tangents for a MeshGeometry3D.
-    /// </summary>
-    /// <param name="meshGeometry">The MeshGeometry3D.</param>
-    public static void ComputeTangents(MeshGeometry3D meshGeometry)
-    {
-        if (
-            meshGeometry.Positions is not null
-            && meshGeometry.Normals is not null
-            && meshGeometry.TextureCoordinates is not null
-            && meshGeometry.TriangleIndices is not null
-        )
-        {
-            ComputeTangents(
-                meshGeometry.Positions,
-                meshGeometry.Normals,
-                meshGeometry.TextureCoordinates,
-                meshGeometry.TriangleIndices,
-                out var t1,
-                out var t2
-            );
-
-            meshGeometry.Tangents = t1 as Vector3Collection;
-            meshGeometry.BiTangents = t2 as Vector3Collection;
         }
     }
 
@@ -4335,18 +4283,21 @@ public sealed class MeshBuilder
     }
 
     /// <summary>
-    /// Appends the specified mesh.
+    /// Appends the positions, triangle indices, normals and texture coordinates of the specified geometry.
     /// </summary>
-    /// <param name="mesh">
-    /// The mesh.
+    /// <param name="geometry">
+    /// The triangle list geometry.
     /// </param>
-    public void Append(MeshGeometry3D mesh)
+    public void Append(Geometry geometry)
     {
+        var hasProps = geometry.VertexProps.Count > 0;
         this.Append(
-            mesh.Positions,
-            mesh.TriangleIndices,
-            this.Normals is not null ? mesh.Normals : null,
-            this.TextureCoordinates is not null ? mesh.TextureCoordinates : null
+            geometry.GetPositions(),
+            geometry.GetTriangleIndices(),
+            hasProps && this.Normals is not null ? geometry.GetNormals() : null,
+            hasProps && this.TextureCoordinates is not null
+                ? geometry.GetTextureCoordinates()
+                : null
         );
     }
 
@@ -4922,37 +4873,38 @@ public sealed class MeshBuilder
 
     #region Exporter Functions
     /// <summary>
-    /// Converts the geometry to a <see cref="MeshGeometry3D"/>.
-    /// All internal mesh builder data are directly assigned to the <see cref="MeshGeometry3D"/> without copying.
-    /// User must call <see cref="Reset"/> to reset and reuse the mesh builder object to create new meshes.
+    /// Creates a <see cref="Geometry"/> from the mesh.
     /// </summary>
+    /// <remarks>
+    /// The data is copied, so later changes to the mesh builder do not affect the geometry. Call
+    /// <see cref="Reset"/> to reuse the mesh builder for a new mesh.
+    /// </remarks>
     /// <returns>
-    /// A mesh geometry.
+    /// A triangle list geometry with up-to-date bounds. It is empty if the mesh has no triangles.
     /// </returns>
-    public MeshGeometry3D ToMesh()
+    public Geometry ToGeometry()
     {
+        var geometry = new Geometry();
         if (this.TriangleIndices.Count == 0)
         {
-            var emptyGeometry = new MeshGeometry3D();
-            return emptyGeometry;
+            geometry.UpdateBounds();
+            return geometry;
         }
 
-        if (this.Normals is not null && this.Normals.Count != this.Positions.Count)
+        var count = this.Positions.Count;
+        if (this.Normals is not null && this.Normals.Count != count)
         {
             throw new InvalidOperationException(WrongNumberOfNormals);
         }
 
-        if (
-            this.TextureCoordinates is not null
-            && this.TextureCoordinates.Count != this.Positions.Count
-        )
+        if (this.TextureCoordinates is not null && this.TextureCoordinates.Count != count)
         {
             throw new InvalidOperationException(WrongNumberOfTextureCoordinates);
         }
 
+        IList<Vector3>? tangents = this.Tangents;
         if (
-            this.HasTangents
-            && this.Tangents!.Count == 0
+            tangents is { Count: 0 }
             && this.Normals is not null
             && this.TextureCoordinates is not null
         )
@@ -4962,24 +4914,38 @@ public sealed class MeshBuilder
                 this.Normals,
                 this.TextureCoordinates,
                 this.TriangleIndices,
-                out var tan,
-                out var bitan
+                out tangents,
+                out _
             );
-            Debug.Assert(tan is Vector3Collection);
-            Debug.Assert(bitan is Vector3Collection);
-            this.Tangents = tan as Vector3Collection;
-            this.BiTangents = bitan as Vector3Collection;
         }
 
-        return new MeshGeometry3D()
+        var vertices = new FastList<Vector4>(count);
+        var props = new FastList<VertexProperties>(count);
+        for (var i = 0; i < count; ++i)
         {
-            TriangleIndices = this.TriangleIndices,
-            Positions = this.Positions,
-            Normals = this.HasNormals ? this.Normals : null,
-            TextureCoordinates = this.HasTexCoords ? this.TextureCoordinates : null,
-            Tangents = this.HasTangents ? this.Tangents : null,
-            BiTangents = this.HasTangents ? this.BiTangents : null,
-        };
+            vertices.Add(this.Positions[i].ToVector4(1));
+            props.Add(
+                new VertexProperties(
+                    this.Normals is not null ? this.Normals[i] : Vector3.Zero,
+                    this.TextureCoordinates is not null ? this.TextureCoordinates[i] : Vector2.Zero,
+                    tangents is { Count: > 0 }
+                        ? new Vector4(tangents[i], 1)
+                        : VertexProperties.DefaultTangent
+                )
+            );
+        }
+
+        var indices = new FastList<uint>(this.TriangleIndices.Count);
+        foreach (var index in this.TriangleIndices)
+        {
+            indices.Add((uint)index);
+        }
+
+        geometry.Vertices = vertices;
+        geometry.VertexProps = props;
+        geometry.Indices = indices;
+        geometry.UpdateBounds();
+        return geometry;
     }
 
     private static Vector3 GetPosition(float theta, float phi, float radius)
@@ -5020,8 +4986,7 @@ public sealed class MeshBuilder
     }
 
     /// <summary>
-    /// Tesselates the element and returns a MeshGeometry3D representing the
-    /// tessellation based on the parameters given
+    /// Appends a sphere tessellated with the given parameters.
     /// </summary>
     public void AppendSphere(
         Vector3 center,

@@ -11,10 +11,6 @@ namespace HelixToolkit.Nex.Geometries;
 /// </summary>
 public static class MeshGeometryHelper
 {
-    // Optimizing 3D Collections in WPF
-    // http://blogs.msdn.com/timothyc/archive/2006/08/31/734308.aspx
-    // - Remember to disconnect collections from the MeshGeometry when changing it
-
     /// <summary>
     /// Calculates the Normal vectors.
     /// </summary>
@@ -24,9 +20,9 @@ public static class MeshGeometryHelper
     /// <returns>
     /// Collection of Normal vectors.
     /// </returns>
-    public static IList<Vector3> CalculateNormals(this MeshGeometry3D mesh)
+    public static IList<Vector3> CalculateNormals(this Geometry mesh)
     {
-        return CalculateNormals(mesh.Positions, mesh.TriangleIndices);
+        return CalculateNormals(mesh.GetPositions(), mesh.GetTriangleIndices());
     }
 
     /// <summary>
@@ -158,17 +154,18 @@ public static class MeshGeometryHelper
     /// <returns>
     /// The edge indices for the edges that are only used by one triangle.
     /// </returns>
-    public static IList<int> FindBorderEdges(this MeshGeometry3D mesh)
+    public static IList<int> FindBorderEdges(this Geometry mesh)
     {
+        var triangleIndices = mesh.GetTriangleIndices();
         var dict = new Dictionary<ulong, int>();
 
-        for (var i = 0; i < mesh.TriangleIndices.Count / 3; i++)
+        for (var i = 0; i < triangleIndices.Count / 3; i++)
         {
             var i0 = i * 3;
             for (var j = 0; j < 3; j++)
             {
-                var index0 = mesh.TriangleIndices[i0 + j];
-                var index1 = mesh.TriangleIndices[i0 + ((j + 1) % 3)];
+                var index0 = triangleIndices[i0 + j];
+                var index1 = triangleIndices[i0 + ((j + 1) % 3)];
                 var minIndex = Math.Min(index0, index1);
                 var maxIndex = Math.Max(index1, index0);
                 var key = CreateKey((uint)minIndex, (uint)maxIndex);
@@ -207,18 +204,19 @@ public static class MeshGeometryHelper
     /// <returns>
     /// The edge indices (minimum index first).
     /// </returns>
-    public static IList<int> FindEdges(this MeshGeometry3D mesh)
+    public static IList<int> FindEdges(this Geometry mesh)
     {
+        var triangleIndices = mesh.GetTriangleIndices();
         var edges = new IntCollection();
         var dict = new HashSet<ulong>();
 
-        for (var i = 0; i < mesh.TriangleIndices.Count / 3; i++)
+        for (var i = 0; i < triangleIndices.Count / 3; i++)
         {
             var i0 = i * 3;
             for (var j = 0; j < 3; j++)
             {
-                var index0 = mesh.TriangleIndices[i0 + j];
-                var index1 = mesh.TriangleIndices[i0 + ((j + 1) % 3)];
+                var index0 = triangleIndices[i0 + j];
+                var index1 = triangleIndices[i0 + ((j + 1) % 3)];
                 var minIndex = Math.Min(index0, index1);
                 var maxIndex = Math.Max(index1, index0);
                 var key = CreateKey((uint)minIndex, (uint)maxIndex);
@@ -261,16 +259,18 @@ public static class MeshGeometryHelper
     /// <returns>
     /// The edge indices.
     /// </returns>
-    public static IList<int> FindSharpEdges(this MeshGeometry3D mesh, float minimumAngle)
+    public static IList<int> FindSharpEdges(this Geometry mesh, float minimumAngle)
     {
+        var positions = mesh.GetPositions();
+        var triangleIndices = mesh.GetTriangleIndices();
         var edgeIndices = new IntCollection();
         var edgeNormals = new Dictionary<EdgeKey, Vector3>();
-        for (var i = 0; i < mesh.TriangleIndices.Count / 3; i++)
+        for (var i = 0; i < triangleIndices.Count / 3; i++)
         {
             var i0 = i * 3;
-            var p0 = mesh.Positions[mesh.TriangleIndices[i0]];
-            var p1 = mesh.Positions[mesh.TriangleIndices[i0 + 1]];
-            var p2 = mesh.Positions[mesh.TriangleIndices[i0 + 2]];
+            var p0 = positions[triangleIndices[i0]];
+            var p1 = positions[triangleIndices[i0 + 1]];
+            var p2 = positions[triangleIndices[i0 + 2]];
             var triangleNormal = Vector3.Cross(p1 - p0, p2 - p0);
 
             // Handle degenerated triangles.
@@ -280,10 +280,10 @@ public static class MeshGeometryHelper
             triangleNormal = Vector3.Normalize(triangleNormal);
             for (var j = 0; j < 3; j++)
             {
-                var index0 = mesh.TriangleIndices[i0 + j];
-                var index1 = mesh.TriangleIndices[i0 + (j + 1) % 3];
-                var position0 = mesh.Positions[index0];
-                var position1 = mesh.Positions[index1];
+                var index0 = triangleIndices[i0 + j];
+                var index1 = triangleIndices[i0 + (j + 1) % 3];
+                var position0 = positions[index0];
+                var position1 = positions[index1];
                 var edgeKey = new EdgeKey(position0, position1);
                 var reverseEdgeKey = new EdgeKey(position1, position0);
                 if (
@@ -321,53 +321,16 @@ public static class MeshGeometryHelper
     /// <returns>
     /// A new mesh.
     /// </returns>
-    public static MeshGeometry3D NoSharedVertices(this MeshGeometry3D input)
+    public static Geometry NoSharedVertices(this Geometry input)
     {
-        var p = new Vector3Collection();
-        var ti = new IntCollection();
-        Vector3Collection? n = input.Normals != null && input.Normals.Count > 0 ? new() : null;
-        Vector2Collection? tc =
-            input.TextureCoordinates != null && input.TextureCoordinates.Count > 0 ? new() : null;
-
-        for (var i = 0; i < input.TriangleIndices.Count; i += 3)
+        var sourceVertices = input.GetTriangleIndices();
+        var indices = new FastList<uint>(sourceVertices.Count);
+        for (var i = 0; i < sourceVertices.Count; i++)
         {
-            var i0 = i;
-            var i1 = i + 1;
-            var i2 = i + 2;
-            var index0 = input.TriangleIndices[i0];
-            var index1 = input.TriangleIndices[i1];
-            var index2 = input.TriangleIndices[i2];
-            var p0 = input.Positions[index0];
-            var p1 = input.Positions[index1];
-            var p2 = input.Positions[index2];
-            p.Add(p0);
-            p.Add(p1);
-            p.Add(p2);
-            ti.Add(i0);
-            ti.Add(i1);
-            ti.Add(i2);
-            if (n != null)
-            {
-                n.Add(input.Normals![index0]);
-                n.Add(input.Normals![index1]);
-                n.Add(input.Normals![index2]);
-            }
-
-            if (tc != null)
-            {
-                tc.Add(input.TextureCoordinates![index0]);
-                tc.Add(input.TextureCoordinates![index1]);
-                tc.Add(input.TextureCoordinates![index2]);
-            }
+            indices.Add((uint)i);
         }
 
-        return new MeshGeometry3D
-        {
-            Positions = p,
-            TriangleIndices = ti,
-            Normals = n,
-            TextureCoordinates = tc,
-        };
+        return SelectVertices(input, sourceVertices, indices);
     }
 
     /// <summary>
@@ -380,21 +343,22 @@ public static class MeshGeometryHelper
     /// The tolerance.
     /// </param>
     /// <returns>
-    /// A simplified mesh.
+    /// A simplified mesh with positions only. Its normals have to be calculated again.
     /// </returns>
-    public static MeshGeometry3D Simplify(this MeshGeometry3D mesh, float eps)
+    public static Geometry Simplify(this Geometry mesh, float eps)
     {
+        var positions = mesh.GetPositions();
         // Find common positions
         var dict = new Dictionary<int, int>(); // map position index to first occurence of same position
-        for (var i = 0; i < mesh.Positions.Count; i++)
+        for (var i = 0; i < positions.Count; i++)
         {
-            for (var j = i + 1; j < mesh.Positions.Count; j++)
+            for (var j = i + 1; j < positions.Count; j++)
             {
                 if (dict.ContainsKey(j))
                 {
                     continue;
                 }
-                var v = mesh.Positions[i] - mesh.Positions[j];
+                var v = positions[i] - positions[j];
                 var l2 = v.LengthSquared();
                 if (l2 < eps)
                 {
@@ -403,29 +367,27 @@ public static class MeshGeometryHelper
             }
         }
 
-        var p = new Vector3Collection();
-        var ti = new IntCollection();
+        var p = new FastList<Vector4>();
+        var ti = new FastList<uint>(mesh.Indices.Count);
 
         // create new positions array
         var newIndex = new Dictionary<int, int>(); // map old index to new index
-        for (var i = 0; i < mesh.Positions.Count; i++)
+        for (var i = 0; i < positions.Count; i++)
         {
             if (!dict.ContainsKey(i))
             {
                 newIndex.Add(i, p.Count);
-                p.Add(mesh.Positions[i]);
+                p.Add(positions[i].ToVector4(1));
             }
         }
 
         // Update triangle indices
-        foreach (var index in mesh.TriangleIndices)
+        foreach (var index in mesh.GetTriangleIndices())
         {
-            ti.Add(dict.TryGetValue(index, out int j) ? newIndex[j] : newIndex[index]);
+            ti.Add((uint)(dict.TryGetValue(index, out var j) ? newIndex[j] : newIndex[index]));
         }
 
-        var result = new MeshGeometry3D { Positions = p, TriangleIndices = ti };
-
-        return result;
+        return CreateFromPositions(p, ti);
     }
 
     /// <summary>
@@ -433,36 +395,28 @@ public static class MeshGeometryHelper
     /// </summary>
     /// <param name="mesh">The mesh.</param>
     /// <returns>Validation report or null if no issues were found.</returns>
-    public static string? Validate(this MeshGeometry3D mesh)
+    public static string? Validate(this Geometry mesh)
     {
         var sb = new StringBuilder();
-        if (
-            mesh.Normals != null
-            && mesh.Normals.Count != 0
-            && mesh.Normals.Count != mesh.Positions.Count
-        )
+        if (mesh.VertexProps.Count != 0 && mesh.VertexProps.Count != mesh.Vertices.Count)
         {
-            sb.AppendLine("Wrong number of Normal vectors");
+            sb.AppendLine("Wrong number of vertex properties");
         }
 
-        if (
-            mesh.TextureCoordinates != null
-            && mesh.TextureCoordinates.Count != 0
-            && mesh.TextureCoordinates.Count != mesh.Positions.Count
-        )
+        if (mesh.VertexColors.Count != 0 && mesh.VertexColors.Count != mesh.Vertices.Count)
         {
-            sb.AppendLine("Wrong number of TextureCoordinates");
+            sb.AppendLine("Wrong number of vertex colors");
         }
 
-        if (mesh.TriangleIndices.Count % 3 != 0)
+        if (mesh.Indices.Count % 3 != 0)
         {
-            sb.AppendLine("TriangleIndices not complete");
+            sb.AppendLine("Triangle indices not complete");
         }
 
-        for (var i = 0; i < mesh.TriangleIndices.Count; i++)
+        for (var i = 0; i < mesh.Indices.Count; i++)
         {
-            var index = mesh.TriangleIndices[i];
-            if (index < 0 || index >= mesh.Positions.Count)
+            var index = mesh.Indices[i];
+            if (index >= mesh.Vertices.Count)
             {
                 sb.AppendFormat("Wrong index {0} in triangle {1} vertex {2}", index, i / 3, i % 3);
                 sb.AppendLine();
@@ -478,9 +432,9 @@ public static class MeshGeometryHelper
     /// <param name="mesh">The mesh.</param>
     /// <param name="plane">The plane</param>
     /// <returns>
-    /// The new cutted <see cref="MeshGeometry3D"/> by the plane.
+    /// The new geometry cut by the plane, with positions, normals and texture coordinates.
     /// </returns>
-    public static MeshGeometry3D Cut(this MeshGeometry3D mesh, Plane plane)
+    public static Geometry Cut(this Geometry mesh, Plane plane)
     {
         return Cut(mesh, plane.GetPlanOrigin(), plane.Normal);
     }
@@ -498,45 +452,30 @@ public static class MeshGeometryHelper
     /// The plane Normal.
     /// </param>
     /// <returns>
-    /// The new cutted <see cref="MeshGeometry3D"/> by the plane.
+    /// The new geometry cut by the plane, with positions, normals and texture coordinates.
     /// </returns>
-    public static MeshGeometry3D Cut(
-        this MeshGeometry3D mesh,
+    public static Geometry Cut(
+        this Geometry mesh,
         Vector3 planeOrigin,
         Vector3 planeNormal
     )
     {
-        MeshGeometry3D cloneMesh = mesh.Clone();
-        var hasTextureCoordinates =
-            cloneMesh.TextureCoordinates != null && cloneMesh.TextureCoordinates.Count > 0;
-        var hasNormals = cloneMesh.Normals != null && cloneMesh.Normals.Count > 0;
-        var meshBuilder = new MeshBuilder(hasNormals, hasTextureCoordinates);
-        var contourHelper = new ContourHelper(planeOrigin, planeNormal, cloneMesh);
-        foreach (var position in cloneMesh.Positions)
+        var hasProps = mesh.VertexProps.Count > 0;
+        var meshBuilder = new MeshBuilder(hasProps, hasProps);
+        var contourHelper = new ContourHelper(planeOrigin, planeNormal, mesh);
+        meshBuilder.Positions = mesh.GetPositions();
+        if (hasProps)
         {
-            meshBuilder.Positions.Add(position);
-        }
-        if (hasTextureCoordinates)
-        {
-            foreach (var textureCoordinate in cloneMesh.TextureCoordinates!)
-            {
-                meshBuilder.TextureCoordinates!.Add(textureCoordinate);
-            }
+            meshBuilder.Normals = mesh.GetNormals();
+            meshBuilder.TextureCoordinates = mesh.GetTextureCoordinates();
         }
 
-        if (hasNormals)
+        var sourceIndices = mesh.GetTriangleIndices();
+        for (var i = 0; i < sourceIndices.Count; i += 3)
         {
-            foreach (var n in cloneMesh.Normals!)
-            {
-                meshBuilder.Normals!.Add(n);
-            }
-        }
-
-        for (var i = 0; i < cloneMesh.TriangleIndices.Count; i += 3)
-        {
-            var index0 = cloneMesh.TriangleIndices[i];
-            var index1 = cloneMesh.TriangleIndices[i + 1];
-            var index2 = cloneMesh.TriangleIndices[i + 2];
+            var index0 = sourceIndices[i];
+            var index1 = sourceIndices[i + 1];
+            var index2 = sourceIndices[i + 2];
 
             contourHelper.ContourFacet(
                 index0,
@@ -575,7 +514,7 @@ public static class MeshGeometryHelper
             }
         }
 
-        return meshBuilder.ToMesh();
+        return meshBuilder.ToGeometry();
     }
 
     /// <summary>
@@ -584,7 +523,7 @@ public static class MeshGeometryHelper
     /// <param name="mesh">The mesh.</param>
     /// <param name="plane">The plane.</param>
     /// <returns></returns>
-    public static IList<Vector3> GetContourSegments(this MeshGeometry3D mesh, Plane plane)
+    public static IList<Vector3> GetContourSegments(this Geometry mesh, Plane plane)
     {
         return GetContourSegments(mesh, plane.GetPlanOrigin(), plane.Normal);
     }
@@ -605,19 +544,19 @@ public static class MeshGeometryHelper
     /// The segments of the contour.
     /// </returns>
     public static IList<Vector3> GetContourSegments(
-        this MeshGeometry3D mesh,
+        this Geometry mesh,
         Vector3 planeOrigin,
         Vector3 planeNormal
     )
     {
         var segments = new Vector3Collection();
         var contourHelper = new ContourHelper(planeOrigin, planeNormal, mesh);
-        for (var i = 0; i < mesh.TriangleIndices.Count; i += 3)
+        for (var i = 0; i < mesh.Indices.Count; i += 3)
         {
             contourHelper.ContourFacet(
-                mesh.TriangleIndices[i],
-                mesh.TriangleIndices[i + 1],
-                mesh.TriangleIndices[i + 2],
+                (int)mesh.Indices[i],
+                (int)mesh.Indices[i + 1],
+                (int)mesh.Indices[i + 2],
                 out Vector3[] positions,
                 out _,
                 out _,
@@ -722,6 +661,131 @@ public static class MeshGeometryHelper
     }
 
     /// <summary>
+    /// Copies the vertex positions of the geometry.
+    /// </summary>
+    internal static Vector3Collection GetPositions(this Geometry geometry)
+    {
+        var result = new Vector3Collection(geometry.Vertices.Count);
+        foreach (var vertex in geometry.Vertices)
+        {
+            result.Add(vertex.ToVector3());
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Copies the indices of the geometry.
+    /// </summary>
+    internal static IntCollection GetTriangleIndices(this Geometry geometry)
+    {
+        var result = new IntCollection(geometry.Indices.Count);
+        foreach (var index in geometry.Indices)
+        {
+            result.Add((int)index);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Copies the normals from the vertex properties of the geometry.
+    /// </summary>
+    internal static Vector3Collection GetNormals(this Geometry geometry)
+    {
+        var result = new Vector3Collection(geometry.VertexProps.Count);
+        foreach (var props in geometry.VertexProps)
+        {
+            result.Add(props.Normal);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Copies the first texture coordinates from the vertex properties of the geometry.
+    /// </summary>
+    internal static Vector2Collection GetTextureCoordinates(this Geometry geometry)
+    {
+        var result = new Vector2Collection(geometry.VertexProps.Count);
+        foreach (var props in geometry.VertexProps)
+        {
+            result.Add(props.TexCoord);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Creates a triangle geometry with empty vertex properties.
+    /// </summary>
+    internal static Geometry CreateFromPositions(FastList<Vector4> vertices, FastList<uint> indices)
+    {
+        var props = new FastList<VertexProperties>(vertices.Count);
+        for (var i = 0; i < vertices.Count; i++)
+        {
+            props.Add(VertexProperties.Empty);
+        }
+
+        var result = new Geometry
+        {
+            Vertices = vertices,
+            VertexProps = props,
+            Indices = indices,
+        };
+        result.UpdateBounds();
+        return result;
+    }
+
+    /// <summary>
+    /// Creates a geometry from the given vertices of another one, keeping all vertex attributes.
+    /// </summary>
+    /// <param name="source">The geometry to copy the vertices from.</param>
+    /// <param name="sourceVertices">The index in <paramref name="source"/> of each new vertex.</param>
+    /// <param name="indices">The indices of the new geometry.</param>
+    private static Geometry SelectVertices(
+        Geometry source,
+        IntCollection sourceVertices,
+        FastList<uint> indices
+    )
+    {
+        var result = new Geometry(source.Topology)
+        {
+            Name = source.Name,
+            Vertices = Select(source.Vertices, sourceVertices),
+            VertexProps = Select(source.VertexProps, sourceVertices),
+            VertexColors = Select(source.VertexColors, sourceVertices),
+            JointInfluences = Select(source.JointInfluences, sourceVertices),
+            Indices = indices,
+            HasFlatNormals = source.HasFlatNormals,
+            HasGeneratedTangents = source.HasGeneratedTangents,
+            GeneratedTangentsUseSecondUv = source.GeneratedTangentsUseSecondUv,
+        };
+        foreach (var target in source.MorphTargets)
+        {
+            var newTarget = new MorphTarget(target.Name);
+            newTarget.PositionDeltas.AddRange(Select(target.PositionDeltas, sourceVertices));
+            newTarget.NormalDeltas.AddRange(Select(target.NormalDeltas, sourceVertices));
+            newTarget.TangentDeltas.AddRange(Select(target.TangentDeltas, sourceVertices));
+            result.MorphTargets.Add(newTarget);
+        }
+        result.UpdateBounds();
+        return result;
+    }
+
+    // An empty list means that the geometry does not have the attribute
+    private static FastList<T> Select<T>(FastList<T> source, IntCollection sourceVertices)
+    {
+        if (source.Count == 0)
+        {
+            return [];
+        }
+
+        var result = new FastList<T>(sourceVertices.Count);
+        foreach (var index in sourceVertices)
+        {
+            result.Add(source[index]);
+        }
+        return result;
+    }
+
+    /// <summary>
     /// Create a 64-bit key from two 32-bit indices
     /// </summary>
     /// <param name="i0">
@@ -794,28 +858,32 @@ public static class MeshGeometryHelper
     /// </summary>
     /// <param name="mesh"></param>
     /// <returns></returns>
-    public static MeshGeometry3D RemoveIsolatedVertices(this MeshGeometry3D mesh)
+    public static Geometry RemoveIsolatedVertices(this Geometry mesh)
     {
-        RemoveIsolatedVertices(
-            mesh.Positions,
-            mesh.TriangleIndices,
-            mesh.TextureCoordinates,
-            mesh.Normals,
-            out var vertNew,
-            out var triNew,
-            out var textureNew,
-            out var normalNew
-        );
-
-        var newMesh = new MeshGeometry3D()
+        var triangleIndices = mesh.GetTriangleIndices();
+        var newIndices = new uint[mesh.Vertices.Count];
+        foreach (var index in triangleIndices)
         {
-            Positions = vertNew as Vector3Collection ?? new(),
-            TriangleIndices = triNew as IntCollection ?? new(),
-            TextureCoordinates = textureNew as Vector2Collection,
-            Normals = normalNew as Vector3Collection,
-        };
+            newIndices[index] = 1; // Mark as used
+        }
 
-        return newMesh;
+        var sourceVertices = new IntCollection();
+        for (var i = 0; i < newIndices.Length; i++)
+        {
+            if (newIndices[i] != 0)
+            {
+                newIndices[i] = (uint)sourceVertices.Count;
+                sourceVertices.Add(i);
+            }
+        }
+
+        var indices = new FastList<uint>(triangleIndices.Count);
+        foreach (var index in triangleIndices)
+        {
+            indices.Add(newIndices[index]);
+        }
+
+        return SelectVertices(mesh, sourceVertices, indices);
     }
 
     /// <summary>
