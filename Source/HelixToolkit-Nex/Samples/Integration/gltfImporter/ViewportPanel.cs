@@ -37,7 +37,7 @@ internal class ViewportPanel
 
     /// <summary>
     /// Gets or sets the camera controller driven by viewport input. Replaced when the app switches
-    /// between perspective and orthographic cameras; takes effect on the next <see cref="Draw"/>.
+    /// the camera or the controller mode; takes effect on the next <see cref="Draw"/>.
     /// </summary>
     public ICameraController CameraController
     {
@@ -55,9 +55,9 @@ internal class ViewportPanel
     /// <summary>
     /// Draws the viewport image and processes mouse input.
     /// - Left-click: pick entity at cursor position (always active)
-    /// - Right-drag: orbit camera (only when a model is loaded)
-    /// - Middle-drag: pan camera (only when a model is loaded)
-    /// - Scroll wheel: zoom (only when a model is loaded)
+    /// - Right-drag: orbit the camera, or look around in walkaround mode (only when a model is loaded)
+    /// - Middle-drag: pan camera (orbit mode only, when a model is loaded)
+    /// - Scroll wheel: zoom, or move along the view direction in walkaround mode (only when a model is loaded)
     /// </summary>
     /// <param name="engine">The engine instance for creating picking requests.</param>
     /// <param name="offscreenTexture">The offscreen render target texture handle.</param>
