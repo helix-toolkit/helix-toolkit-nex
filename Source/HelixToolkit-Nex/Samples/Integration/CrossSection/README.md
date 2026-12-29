@@ -2,6 +2,10 @@
 
 Cuts a bearing assembly with up to three planes and fills the cuts.
 
+![One plane](Screenshots/Sample.jpg)
+
+![Two planes](Screenshots/TwoPlanes.jpg)
+
 It shows how to:
 
 - add the feature with `EngineBuilder.WithCrossSection()`;
