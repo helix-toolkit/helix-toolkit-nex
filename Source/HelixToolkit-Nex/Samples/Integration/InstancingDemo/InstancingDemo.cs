@@ -230,7 +230,7 @@ internal partial class InstancingDemo : IDisposable
         // --- Two DISTINCT geometries ---
         var boxBuilder = new MeshBuilder(true, true, true);
         boxBuilder.AddBox(Vector3.Zero, 1.4f, 1.4f, 1.4f);
-        var boxGeo = boxBuilder.ToMesh().ToGeometry();
+        var boxGeo = boxBuilder.ToGeometry();
         if (!geometryManager.Add(boxGeo))
         {
             throw new InvalidOperationException(
@@ -240,7 +240,7 @@ internal partial class InstancingDemo : IDisposable
 
         var sphereBuilder = new MeshBuilder(true, true, true);
         sphereBuilder.AddSphere(Vector3.Zero, 0.8f, 32, 32);
-        var sphereGeo = sphereBuilder.ToMesh().ToGeometry();
+        var sphereGeo = sphereBuilder.ToGeometry();
         if (!geometryManager.Add(sphereGeo))
         {
             throw new InvalidOperationException(

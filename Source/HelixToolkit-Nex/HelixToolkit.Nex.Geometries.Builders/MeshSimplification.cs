@@ -217,7 +217,7 @@ public sealed class MeshSimplification
     ///
     /// </summary>
     /// <param name="model"></param>
-    public MeshSimplification(MeshGeometry3D? model)
+    public MeshSimplification(Geometry? model)
     {
         if (model is null)
         {
@@ -228,18 +228,18 @@ public sealed class MeshSimplification
         }
 
         triangles = new List<Triangle>(
-            Enumerable.Range(0, model.TriangleIndices.Count / 3).Select(x => new Triangle())
+            Enumerable.Range(0, model.Indices.Count / 3).Select(x => new Triangle())
         );
         var i = 0;
         foreach (var tri in triangles)
         {
-            tri.V[0] = model.TriangleIndices[i++];
-            tri.V[1] = model.TriangleIndices[i++];
-            tri.V[2] = model.TriangleIndices[i++];
+            tri.V[0] = (int)model.Indices[i++];
+            tri.V[1] = (int)model.Indices[i++];
+            tri.V[2] = (int)model.Indices[i++];
         }
-        vertices = model.Positions.Select(x => new Vertex(x)).ToList();
+        vertices = model.GetPositions().Select(x => new Vertex(x)).ToList();
         refs = new List<Ref>(
-            Enumerable.Range(0, model.TriangleIndices.Count).Select(x => new Ref())
+            Enumerable.Range(0, model.Indices.Count).Select(x => new Ref())
         );
     }
 
@@ -248,7 +248,7 @@ public sealed class MeshSimplification
     /// </summary>
     /// <param name="verbose"></param>
     /// <returns></returns>
-    public MeshGeometry3D Simplify(bool verbose = false)
+    public Geometry Simplify(bool verbose = false)
     {
         return Simplify(int.MaxValue, 7, verbose, true);
     }
@@ -261,7 +261,7 @@ public sealed class MeshSimplification
     /// <param name="verbose"></param>
     /// <param name="lossless"></param>
     /// <returns></returns>
-    public MeshGeometry3D Simplify(
+    public Geometry Simplify(
         int targetCount,
         float aggressive = 7,
         bool verbose = false,
@@ -395,18 +395,22 @@ public sealed class MeshSimplification
     ///
     /// </summary>
     /// <returns></returns>
-    public MeshGeometry3D GetMesh()
+    public Geometry GetMesh()
     {
-        var pos = new Vector3Collection(vertices.Select(x => new Vector3(x.P.X, x.P.Y, x.P.Z)));
-        var tris = new IntCollection(triangles.Count * 3);
+        var positions = new FastList<Vector4>(vertices.Count);
+        foreach (var vertex in vertices)
+        {
+            positions.Add(new Vector4((float)vertex.P.X, (float)vertex.P.Y, (float)vertex.P.Z, 1));
+        }
+        var indices = new FastList<uint>(triangles.Count * 3);
         foreach (var tri in triangles)
         {
-            tris.Add(tri.V[0]);
-            tris.Add(tri.V[1]);
-            tris.Add(tri.V[2]);
+            indices.Add((uint)tri.V[0]);
+            indices.Add((uint)tri.V[1]);
+            indices.Add((uint)tri.V[2]);
         }
 
-        return new MeshGeometry3D() { Positions = pos, TriangleIndices = tris };
+        return MeshGeometryHelper.CreateFromPositions(positions, indices);
     }
 
     private bool Flipped(

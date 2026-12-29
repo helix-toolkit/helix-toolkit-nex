@@ -233,7 +233,7 @@ internal partial class PBRDemo : IDisposable
         // Shared sphere geometry
         var meshBuilder = new MeshBuilder(true, true, true);
         meshBuilder.AddSphere(Vector3.Zero, SphereRadius, 32, 32);
-        var sphereGeo = meshBuilder.ToMesh().ToGeometry();
+        var sphereGeo = meshBuilder.ToGeometry();
         geometryManager.Add(sphereGeo);
 
         float gridWidth = (GridCols - 1) * SphereSpacing;

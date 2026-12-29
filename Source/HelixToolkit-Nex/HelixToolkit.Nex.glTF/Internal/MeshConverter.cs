@@ -1694,7 +1694,7 @@ internal sealed class MeshConverter
         {
             var builder = new MeshBuilder();
             builder.AddSphere(Vector3.Zero, 0.5f);
-            _sphere = builder.ToMesh().ToGeometry();
+            _sphere = builder.ToGeometry();
             _manifest.AddGeometry(_sphere);
             _geometryManager.Add(_sphere);
         }
@@ -1711,7 +1711,7 @@ internal sealed class MeshConverter
         {
             var builder = new MeshBuilder();
             builder.AddSphere(Vector3.Zero, 0.5f);
-            _sphere = builder.ToMesh().ToGeometry();
+            _sphere = builder.ToGeometry();
             _manifest.AddGeometry(_sphere);
             await _geometryManager.AddAsync(_sphere).ConfigureAwait(false);
         }

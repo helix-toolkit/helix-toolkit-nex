@@ -82,7 +82,7 @@ public class PostProcessingCombinationTests
         material.NotifyUpdated();
         var meshBuilder = new MeshBuilder(true, true, true);
         meshBuilder.AddBox(Vector3.Zero, 2, 2, 2);
-        var geometry = meshBuilder.ToMesh().ToGeometry();
+        var geometry = meshBuilder.ToGeometry();
         engine.Add(geometry);
         var cube = new MeshNode(world.World, "Cube");
         cube.Entity.Set(new MeshDrawInfo(geometry, material));

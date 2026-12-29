@@ -346,7 +346,7 @@ internal sealed partial class TextureDemo : IDisposable
         // ---- Sphere geometry ----
         var meshBuilder = new MeshBuilder(true, true, true);
         meshBuilder.AddSphere(Vector3.Zero, 1.5f, 128, 128);
-        var sphereGeo = meshBuilder.ToMesh().ToGeometry();
+        var sphereGeo = meshBuilder.ToGeometry();
         _engine.Add(sphereGeo);
 
         // ---- Shared sampler ----

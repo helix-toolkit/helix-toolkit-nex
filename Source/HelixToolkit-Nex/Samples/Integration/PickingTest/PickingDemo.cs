@@ -151,14 +151,13 @@ internal sealed class PickingDemo : IDisposable
         var meshBuilder = new MeshBuilder(true, true, true);
         meshBuilder.AddSphere(Vector3.Zero, 10f, 128, 128);
         meshBuilder.AddTorus(20, 2, 64, 64);
-        var meshGeom3D = meshBuilder.ToMesh();
+        _largeMeshGeometry = meshBuilder.ToGeometry();
         _logger.LogInformation(
             "Large mesh: {Positions} vertices, {Triangles} triangles",
-            meshGeom3D.Positions.Count,
-            meshGeom3D.TriangleIndices.Count / 3
+            _largeMeshGeometry.Vertices.Count,
+            _largeMeshGeometry.Indices.Count / 3
         );
 
-        _largeMeshGeometry = meshGeom3D.ToGeometry();
         bool succ = geometryManager.Add(_largeMeshGeometry);
         Debug.Assert(succ, "Failed to add large mesh geometry");
 

@@ -217,7 +217,7 @@ internal sealed class EngineView : IDisposable
         {
             mesh.AddSphere(Vector3.Zero, 0.7f, 12 + kind % 5 * 4, 12);
         }
-        var geometry = mesh.ToMesh().ToGeometry();
+        var geometry = mesh.ToGeometry();
         if (!_engine.ResourceManager.Geometries.Add(geometry).Valid)
         {
             throw new InvalidOperationException("Adding a geometry failed.");

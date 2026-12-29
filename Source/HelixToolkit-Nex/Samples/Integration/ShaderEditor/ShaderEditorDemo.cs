@@ -167,7 +167,7 @@ internal sealed partial class ShaderEditorDemo(IContext context, ErrorLog log, s
         {
             var builder = new MeshBuilder(true, true, true);
             build(builder);
-            var geometry = builder.ToMesh().ToGeometry();
+            var geometry = builder.ToGeometry();
             engine.ResourceManager.Geometries.Add(geometry);
 
             var material = engine.ResourceManager.PBRPropertyManager.Create(PBRShadingMode.PBR);
