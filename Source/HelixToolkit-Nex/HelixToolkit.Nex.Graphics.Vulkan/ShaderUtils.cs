@@ -235,19 +235,24 @@ internal static class ShaderExtensions
             builder.Append(src);
             src = builder.ToString();
         }
-        var glslangResource = limits.GetGlslangResource();
-
-        var result = ShaderUtils.CompileShader(
-            vkStage,
-            src,
-            glslangResource,
-            defines,
-            out var spirv
-        );
-        if (result.HasError())
+        var cache = ctx.ShaderCache;
+        var cacheKey = cache?.GetKey(vkStage, src, defines) ?? string.Empty;
+        if (cache is null || !cache.TryLoad(cacheKey, out var spirv))
         {
-            logger.LogError("Failed to compile shader: {REASON}", result.ToString());
-            return ResultCode.CompileError;
+            var glslangResource = limits.GetGlslangResource();
+            var result = ShaderUtils.CompileShader(
+                vkStage,
+                src,
+                glslangResource,
+                defines,
+                out spirv
+            );
+            if (result.HasError())
+            {
+                logger.LogError("Failed to compile shader: {REASON}", result.ToString());
+                return ResultCode.CompileError;
+            }
+            cache?.Store(cacheKey, spirv);
         }
         unsafe
         {
@@ -347,6 +352,7 @@ internal sealed class ShaderUtils
             return ResultCode.CompileError;
         }
 
+        // Raise SpirvDiskCache.FormatVersion when changing any option of the compiler
         SPIRVOptions options = new()
         {
             generateDebugInfo = true,

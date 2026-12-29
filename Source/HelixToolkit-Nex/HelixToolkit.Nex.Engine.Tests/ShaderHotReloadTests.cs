@@ -451,9 +451,60 @@ public sealed class ShaderHotReloadTests
         Assert.AreEqual(expected, view.Render());
     }
 
-    private static IContext CreateVulkanContext() =>
+    [TestMethod]
+    [TestCategory("GPURequired")]
+    [TestCategory("Integration")]
+    public void ShaderCache_DoesNotServeOutdatedShaders()
+    {
+        var cache = Directory.CreateTempSubdirectory("HxShaderCache").FullName;
+        try
+        {
+            (int R, int G, int B) original;
+            using (var context = CreateVulkanContext(cache))
+            using (var view = new View(context, _directory))
+            {
+                original = view.Render();
+                Edit(
+                    ToneMapping,
+                    s => s.Replace(LastStatement, "outColor = vec4(0.0, 1.0, 0.0, 1.0);")
+                );
+                Assert.IsTrue(view.WaitForReload().Succeeded);
+                Assert.AreEqual((0, 255, 0), view.Render());
+            }
+            var count = Directory.GetFiles(cache).Length;
+            Assert.IsGreaterThan(0, count);
+
+            // The next start uses the edited shader, and has nothing to compile
+            using (var context = CreateVulkanContext(cache))
+            using (var view = new View(context, _directory))
+            {
+                Assert.AreEqual((0, 255, 0), view.Render());
+                Assert.HasCount(count, Directory.GetFiles(cache));
+
+                // Undone: the first version is still cached
+                Edit(
+                    ToneMapping,
+                    s => s.Replace("outColor = vec4(0.0, 1.0, 0.0, 1.0);", LastStatement)
+                );
+                Assert.IsTrue(view.WaitForReload().Succeeded);
+                Assert.AreEqual(original, view.Render());
+                Assert.HasCount(count, Directory.GetFiles(cache));
+            }
+        }
+        finally
+        {
+            Directory.Delete(cache, recursive: true);
+        }
+    }
+
+    private static IContext CreateVulkanContext(string? shaderCacheDirectory = null) =>
         VulkanBuilder.CreateHeadless(
-            new VulkanContextConfig { TerminateOnValidationError = true, EnableValidation = false }
+            new VulkanContextConfig
+            {
+                TerminateOnValidationError = true,
+                EnableValidation = false,
+                ShaderCacheDirectory = shaderCacheDirectory,
+            }
         );
 
     /// <summary>Loads a shader, but does not override <c>OnReloadShaders</c>.</summary>

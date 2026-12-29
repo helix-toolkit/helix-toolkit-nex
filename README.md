@@ -23,6 +23,7 @@ Currently in development.
 - :white_check_mark: Support AOT compilation.
 - :white_check_mark: Linux support.
 - :white_check_mark: [ImGui integration](Source/HelixToolkit-Nex/Samples/GraphicsAPI/ImGuiTest/README.md)
+- :white_check_mark: [Shader cache](Source/HelixToolkit-Nex/HelixToolkit.Nex.Graphics.Vulkan/README.md#caching-compiled-shaders) for faster startup.
 - :white_check_mark: Shader hot reload. [Demo](Source/HelixToolkit-Nex/Samples/Integration/ShaderEditor/README.md)
 - :white_check_mark: [Forward+(Tiled based GPU light culling)](Source/HelixToolkit-Nex/Samples/GraphicsAPI/ForwardPlusSimple/README.md) rendering pipeline.
 - Material systems.
