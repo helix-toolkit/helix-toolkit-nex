@@ -105,6 +105,10 @@
                     "value": "Samples/Integration/Billboard/bin/LinuxDebug/net10.0/Billboard"
                 },
                 {
+                    "label": "Integration / CrossSection",
+                    "value": "Samples/Integration/CrossSection/bin/LinuxDebug/net10.0/CrossSection"
+                },
+                {
                     "label": "Integration / DepthPrepassRenderer",
                     "value": "Samples/Integration/DepthPrepassRenderer/bin/LinuxDebug/net10.0/DepthPrepassRenderer"
                 },
@@ -205,6 +209,10 @@
                 {
                     "label": "Integration / Billboard",
                     "value": "Samples/Integration/Billboard/bin/Debug/net10.0/Billboard.exe"
+                },
+                {
+                    "label": "Integration / CrossSection",
+                    "value": "Samples/Integration/CrossSection/bin/Debug/net10.0/CrossSection.exe"
                 },
                 {
                     "label": "Integration / DepthPrepassRenderer",
