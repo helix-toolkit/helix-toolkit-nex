@@ -582,6 +582,38 @@ public class ImporterResourceTrackingTests
         );
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Import_MaterialConversionThrows_MaterialIsReleasedWithResources(bool async)
+    {
+        // Arrange: the attenuation color is not a number, which fails after the material was created
+        var gltfJson = CreateSingleTriangleGltf()
+            .Replace(
+                "\"name\": \"PBR\",",
+                """
+                "name": "PBR",
+                "extensions": { "KHR_materials_volume": { "attenuationColor": ["x", 1, 1] } },
+                """
+            );
+        var filePath = WriteTempFile(".gltf", gltfJson);
+        using var worldData = CreateTestWorldDataProvider();
+        var materials = worldData.ResourceManager.PBRPropertyManager;
+        int materialCountBefore = materials.Count;
+
+        // Act
+        var result = async
+            ? await _importer.ImportAsync(filePath, worldData)
+            : _importer.Import(filePath, worldData);
+        Assert.IsFalse(result.Success, "The malformed material should fail the import");
+        int materialCountAfterImport = materials.Count;
+        result.Resources.DisposeAll();
+
+        // Assert
+        Assert.IsGreaterThan(materialCountBefore, materialCountAfterImport);
+        Assert.AreEqual(materialCountBefore, materials.Count, "The material should not leak");
+    }
+
     // =========================================================================
     // Helpers
     // =========================================================================

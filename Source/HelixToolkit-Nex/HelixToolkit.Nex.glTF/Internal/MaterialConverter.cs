@@ -89,6 +89,8 @@ internal sealed class MaterialConverter
 
         // Create the material via the manager with the determined shading mode
         var material = _materialPropsManager.Create(shadingMode.ToString());
+        // Tracked right away, so that it is released if the conversion fails or is cancelled
+        _manifest.AddMaterial(material);
         material.Name = materialName;
 
         // glTF materials default to non-transmissive (no KHR_materials_transmission).
@@ -107,8 +109,6 @@ internal sealed class MaterialConverter
 
         // Extract material metadata for MeshNode configuration
         var metadata = ExtractMetadata(gltfMaterial);
-
-        _manifest.AddMaterial(material);
 
         return new MaterialConvertResult(material, metadata);
     }
@@ -170,6 +170,8 @@ internal sealed class MaterialConverter
 
         // Create the material via the manager with the determined shading mode
         var material = _materialPropsManager.Create(shadingMode.ToString());
+        // Tracked right away, so that it is released if the conversion fails or is cancelled
+        _manifest.AddMaterial(material);
         material.Name = materialName;
 
         // glTF materials default to non-transmissive (no KHR_materials_transmission).
@@ -188,8 +190,6 @@ internal sealed class MaterialConverter
 
         // Extract material metadata for MeshNode configuration
         var metadata = ExtractMetadata(gltfMaterial);
-
-        _manifest.AddMaterial(material);
 
         return new MaterialConvertResult(material, metadata);
     }
