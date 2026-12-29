@@ -192,6 +192,15 @@ commandBuffer.CopyTextureToBuffer(
 commandBuffer.SetCullMode(CullMode.Back);
 ```
 
+### Enabling Depth Clamp in a Pipeline Builder
+
+`VulkanPipelineBuilder.DepthClamp(bool enable)` sets `depthClampEnable` on the rasterization state of the pipeline being built. With depth clamping enabled, fragments outside the near and far planes are clamped to the depth range instead of being clipped. The builder methods return the builder, so calls can be chained.
+
+```csharp
+// builder is the VulkanPipelineBuilder that is configuring a graphics pipeline
+builder.DepthClamp(true);
+```
+
 ### Marking a Buffer as Dirty
 
 ```csharp

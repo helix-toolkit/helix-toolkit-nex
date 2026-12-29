@@ -25,6 +25,7 @@ HelixToolkit.Nex.Graphics is a core component of the HelixToolkit.Nex engine, re
 | `BufferUsageBits`      | Enum describing buffer usage flags.                                        |
 | `TextureDesc`          | Describes the properties required to create a GPU texture.                 |
 | `RenderPipelineDesc`   | Represents the configuration for a render pipeline.                        |
+| `RenderTargetFormats`  | Formats of the shared scene targets of one engine, including the scene depth format and optional stencil aspect. |
 | `ShaderModuleDesc`     | Describes the properties required to create a shader module.               |
 | `VertexInput`          | Describes the complete vertex input configuration for a graphics pipeline. |
 | `TextureResource`      | Represents a GPU texture resource.                                         |
@@ -362,5 +363,3 @@ commandBuffer.CopyTextureToBuffer(
 - **Reverse-Z**: The engine uses reverse-Z for projection matrices to improve depth buffer precision.
 
 HelixToolkit.Nex.Graphics is designed to provide a flexible and high-performance graphics framework for C# developers, enabling the creation of sophisticated 3D applications with ease.
-
-```

@@ -59,6 +59,7 @@ This package is integral to the HelixToolkit-Nex engine, facilitating the creati
 | `MorphLineMesh`               | Per-mesh data for the morph displacement visualization; each instance draws a line from a vertex's un-morphed position to its deformed position. Generated from `Vert/vsMorphLine.glsl`. |
 | `MorphLinePushConstant`       | Struct for push constants for the morph displacement visualization vertex shader, including `meshAddress` and `fpConstAddress`. Generated from `Vert/vsMorphLine.glsl`. |
 | `MeshDraw`                    | Mesh draw command; `skinnedVertexBufferAddress`/`skinnedVertexPropsBufferAddress` redirect vertex fetch to skinned output when non-zero. |
+| `CrossSectionCapPushConstant` | Struct for push constants for the cross-section cap vertex and fragment shaders (`Vert/vsCrossSectionCap.glsl`, `Frag/psCrossSectionCap.glsl`): plane index, quad center and half size, cap color, hatch settings, and node info index. Generated from `HxHeaders/CrossSectionCap.glsl`. |
 
 ## Usage Examples
 
@@ -136,3 +137,5 @@ if (cache.TryGet(cacheKey, out var cached))
 ## Compatibility
 
 - **Target Framework**: Updated to .NET 10.0 to leverage the latest language features and performance improvements.
+
+```
