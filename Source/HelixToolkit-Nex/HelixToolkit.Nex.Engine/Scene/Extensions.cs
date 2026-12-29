@@ -5,26 +5,34 @@ namespace HelixToolkit.Nex.Scene;
 
 public static class Extensions
 {
+    /// <summary>
+    /// Computes the world-space bounding box of the meshes of a node and its descendants. World
+    /// transforms must be up to date.
+    /// </summary>
+    /// <param name="node">The root of the subtree to measure.</param>
+    /// <returns>
+    /// The merged bounding box, or <see cref="BoundingBox.Empty"/> if the subtree has no valid mesh.
+    /// </returns>
     public static BoundingBox GetMeshBound(this Node node)
     {
-        var world = node.World;
-        var entities = world.GetComponentEntities<NodeInfo>();
-        var worldTransforms = world.GetComponents<WorldTransform>();
-        var meshes = world.GetComponents<MeshDrawInfo>();
         var mergedBound = BoundingBox.Empty;
-        foreach (var entity in entities)
+        // Not recursive, because imported hierarchies can be deep.
+        var pending = new Stack<Node>();
+        pending.Push(node);
+        while (pending.TryPop(out var current))
         {
-            if (!entity.Valid || !entity.Has<MeshDrawInfo>())
+            if (current.Children is { } children)
+            {
+                foreach (var child in children)
+                {
+                    pending.Push(child);
+                }
+            }
+            if (!current.Entity.TryGet<MeshDrawInfo>(out var mesh) || !mesh.Valid)
             {
                 continue;
             }
-            ref var mesh = ref meshes[entity];
-            if (!mesh.Valid)
-            {
-                continue;
-            }
-            ref var transform = ref worldTransforms[entity];
-            var bound = mesh.Geometry!.BoundingBoxLocal.Transform(transform.Value);
+            var bound = mesh.Geometry!.BoundingBoxLocal.Transform(current.WorldTransform.Value);
             if (mergedBound.IsEmpty)
             {
                 mergedBound = bound;

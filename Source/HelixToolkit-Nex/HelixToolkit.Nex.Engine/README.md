@@ -206,6 +206,14 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 - Mesh draw streams rebuild when the shared static index buffer is packed again (`IStaticMeshIndexData.LayoutVersion`), so no draw keeps a stale `FirstIndex` (issue #181).
 - Every engine has an id, `Engine.Id`, which is logged when the engine is created. It is part of the channel name (`Engine-1`), and the log message about a failed event handler names the channel.
 
+### First-Person Strafe Direction (behavior change)
+
+- `FirstPersonCameraController` and `WalkaroundCameraController` strafed left for `right` and right for `left`. `SetMovementInput` now moves in the named direction. Code that swapped the two flags to compensate must be adjusted.
+
+### Mesh Bounds of a Subtree (behavior change)
+
+- `Node.GetMeshBound()` measures the meshes of the node and its descendants. It used to measure every mesh in the world, whichever node it was called on.
+
 ### Pan Sensitivity (behavior change)
 
 - `PanSensitivity` of the orbit, turntable and pan/zoom controllers now scales panning for perspective and orthographic cameras (issue #113). The default changed to `1`, which keeps the panned point under the cursor as before. Code that set small values such as `0.01`, which had no effect until now, must be adjusted.
