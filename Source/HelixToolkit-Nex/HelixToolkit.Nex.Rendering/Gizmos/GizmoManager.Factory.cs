@@ -356,6 +356,7 @@ public sealed partial class GizmoManager
             Mode = definition.Mode,
             Space = definition.Space,
             Origin = instance.Origin,
+            Orientation = GetOrientation(definition.Space, in instance.TargetTransform),
             OcclusionMode = definition.Handles.OcclusionMode,
             DesiredPixelSize = definition.Handles.DesiredPixelSize,
             Handles = instance.Handles,

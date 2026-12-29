@@ -34,6 +34,18 @@ public struct GizmoDrawInfo
     /// <summary>The gizmo origin (pivot) in world space; handles are placed relative to it.</summary>
     public Vector3 Origin { get; set; }
 
+    private Matrix4x4? _orientation;
+
+    /// <summary>
+    /// The directions of the gizmo axes in world space: the identity (default) for
+    /// <see cref="GizmoSpace.World"/>, the unit axes of the target for <see cref="GizmoSpace.Local"/>.
+    /// </summary>
+    public Matrix4x4 Orientation
+    {
+        readonly get => _orientation ?? Matrix4x4.Identity;
+        set => _orientation = value;
+    }
+
     /// <summary>Whether handles draw always-on-top (X-ray) or respect scene depth.</summary>
     public GizmoOcclusionMode OcclusionMode { get; set; }
 

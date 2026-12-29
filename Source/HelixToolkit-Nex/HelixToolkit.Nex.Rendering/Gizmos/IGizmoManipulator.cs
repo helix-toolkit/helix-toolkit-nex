@@ -24,6 +24,6 @@ public interface IGizmoManipulator
     /// Applies an incremental drag delta (produced by the drag lifecycle) to the bound target.
     /// The implementation decides how to interpret the delta and which target properties to modify.
     /// </summary>
-    /// <param name="dragDelta">The incremental transform delta to apply to the bound target.</param>
+    /// <param name="dragDelta">The incremental delta, along the world axes and about the gizmo origin.</param>
     void ApplyDelta(in Matrix4x4 dragDelta);
 }
