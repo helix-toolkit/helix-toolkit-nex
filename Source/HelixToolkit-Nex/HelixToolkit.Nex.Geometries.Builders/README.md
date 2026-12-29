@@ -104,6 +104,18 @@ This package is crucial for developers working with the HelixToolkit-Nex engine,
 
 The geometry has its own copy of the data, so later changes to the builder do not affect it. Call `Reset()` to start a new mesh with the same builder.
 
+### Bug fixes
+
+- Missing normals and texture coordinates are now created by `AddSubdivisionSphere`, `AddRegularIcosahedron` with shared vertices, `AddPolygon` and `Append`, which made the export fail before.
+- `AddSurfaceOfRevolution` and `AddTorus` with a tube wider than the torus no longer throw.
+- `AddDodecahedron`, `AddExtrudedGeometry` and the front cap of `AddTube` are correct when the builder already contains other shapes.
+- `AddOctahedron` creates an octahedron with the given half height instead of a pyramid.
+- `AddTorus` with a torus diameter of 0 creates a sphere with the tube *diameter*, not twice its size.
+- Exported tangents contain the handedness in `W`. It was always `1`, which inverted normal maps where the texture is mirrored.
+- `Scale` keeps normals perpendicular to the surface and the front faces outside when mirroring.
+- `Cut` and `GetContourSegments` support planes with a non-unit normal and planes through vertices.
+- Degenerate triangles no longer create `NaN` normals or tangents.
+
 ### Target Framework Update
 
 - The target framework for the `HelixToolkit.Nex.Geometries.Builders` package has been updated from `net9.0` to `net10.0`. This change may require updates to your development environment to ensure compatibility with the latest .NET features and improvements.

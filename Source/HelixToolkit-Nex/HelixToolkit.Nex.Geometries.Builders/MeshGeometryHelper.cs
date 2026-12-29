@@ -1,9 +1,5 @@
 using System.Diagnostics;
 using System.Text;
-#if NET6_0_OR_GREATER
-using System.Runtime.Intrinsics.X86;
-using System.Runtime.Intrinsics;
-#endif
 namespace HelixToolkit.Nex.Geometries;
 
 /// <summary>
@@ -55,7 +51,12 @@ public static class MeshGeometryHelper
             var u = p1 - p0;
             var v = p2 - p0;
             var w = Vector3.Cross(u, v);
-            w = Vector3.Normalize(w);
+            var length = w.Length();
+            if (length <= 0 || float.IsNaN(length))
+            {
+                continue; // Degenerate triangle
+            }
+            w /= length;
             normals[index0] += w;
             normals[index1] += w;
             normals[index2] += w;
@@ -65,84 +66,12 @@ public static class MeshGeometryHelper
         return normals;
     }
 
-    public static unsafe void NormalizeInPlace(Vector3Collection data)
+    /// <summary>
+    /// Normalizes all vectors. Zero vectors stay zero.
+    /// </summary>
+    public static void NormalizeInPlace(Vector3Collection data)
     {
-#pragma warning disable CS0219
-        var elementCount = 3;
-#pragma warning restore CS0219
-        var currIndex = 0;
-#if NET6_0_OR_GREATER
-        if (MathSettings.EnableSIMD)
-        {
-            if (Sse2.IsSupported)
-            {
-                // Ref: https://virtuallyrandom.com/part-2-vector3-batch-normalization-fpu-vs-simd/
-                Debug.Assert(Vector128<float>.Count == 4);
-                var inc = Vector128<int>.Count * elementCount;
-                var arrayCount = (data.Count - currIndex) * elementCount;
-                int length = arrayCount - arrayCount % inc;
-                fixed (void* dataPtr = data.GetInternalArray())
-                {
-                    float* floatData = (float*)dataPtr;
-                    floatData += currIndex * elementCount;
-                    for (int i = 0; i < length; i += inc, floatData += inc)
-                    {
-                        var vx = Sse.LoadVector128(floatData);
-                        var vy = Sse.LoadVector128(floatData + 4);
-                        var vz = Sse.LoadVector128(floatData + 8);
-                        // Compute the reciprocal of magnitude: 1 / sqrt(x^2 + y^2 + z^2)
-                        var sqX = Sse.Multiply(vx, vx);
-                        var sqY = Sse.Multiply(vy, vy);
-                        var sqZ = Sse.Multiply(vz, vz);
-                        // first transpose
-                        //
-                        // 0: x0 y0 z0 x1    x0 y0 y1 z1
-                        // 1: y1 z1 x2 y2 => z0 x1 x2 y2
-                        // 2: z2 x3 y3 z3    z2 x3 y3 z3
-                        var xpose1_0 = Sse.MoveLowToHigh(sqX, sqY);
-                        var xpose1_1 = Sse.MoveHighToLow(sqY, sqX);
-                        // second transpose
-                        //
-                        // 0: x0 y0 y1 z1    x0 y0 y1 z1
-                        // 1: z0 x1 x2 y2 => z0 x1 z2 x3
-                        // 2: z2 x3 y3 z3    x2 y2 y3 z3
-                        var xpose2_1 = Sse.MoveLowToHigh(xpose1_1, sqZ);
-                        var xpose2_2 = Sse.MoveHighToLow(sqZ, xpose1_1);
-                        // third transpose
-                        // 0: x0 y0 y1 z1    x0 y1 x2 y3
-                        // 1: z0 x1 z2 x3 => z0 x1 z2 x3
-                        // 2: x2 y2 y3 z3    y0 z1 y2 z3
-                        var xpose3_0 = Sse.Shuffle(xpose1_0, xpose2_2, 0b10001000);
-                        var xpose3_2 = Sse.Shuffle(xpose1_0, xpose2_2, 0b11011101);
-
-                        var v = Sse.ReciprocalSqrt(Sse.Add(xpose3_2, Sse.Add(xpose3_0, xpose2_1)));
-
-                        // Normalize with reciprocal of magnitude
-
-                        // to apply it, we have to mangle it around again
-                        //               s0, s0, s0, s1
-                        // x, y, z, w => s1, s1, s2, s2
-                        //               s2, s3, s3, s3
-                        var scaleX = Sse.Shuffle(v, v, 0b01_00_00_00);
-                        var scaleY = Sse.Shuffle(v, v, 0b10_10_01_01);
-                        var scaleZ = Sse.Shuffle(v, v, 0b11_11_11_10);
-
-                        vx = Sse.Multiply(vx, scaleX);
-                        vy = Sse.Multiply(vy, scaleY);
-                        vz = Sse.Multiply(vz, scaleZ);
-                        Sse.Store(floatData, vx);
-                        Sse.Store(floatData + 4, vy);
-                        Sse.Store(floatData + 8, vz);
-                    }
-                }
-                currIndex = length / elementCount;
-            }
-        }
-#endif
-        for (var i = currIndex; i < data.Count; i++)
-        {
-            data[i] = Vector3.Normalize(data[i]);
-        }
+        Extensions.NormalizeInPlace(data);
     }
 
     /// <summary>
@@ -271,10 +200,13 @@ public static class MeshGeometryHelper
             var p0 = positions[triangleIndices[i0]];
             var p1 = positions[triangleIndices[i0 + 1]];
             var p2 = positions[triangleIndices[i0 + 2]];
-            var triangleNormal = Vector3.Cross(p1 - p0, p2 - p0);
+            var p10 = p1 - p0;
+            var p20 = p2 - p0;
+            var triangleNormal = Vector3.Cross(p10, p20);
 
-            // Handle degenerated triangles.
-            if (triangleNormal.LengthSquared() < 0.001f)
+            // Handle degenerated triangles, independent of the size of the mesh.
+            var length = triangleNormal.Length();
+            if (length <= 1e-6f * p10.Length() * p20.Length() || float.IsNaN(length))
                 continue;
 
             triangleNormal = Vector3.Normalize(triangleNormal);
@@ -352,6 +284,10 @@ public static class MeshGeometryHelper
         var dict = new Dictionary<int, int>(); // map position index to first occurence of same position
         for (var i = 0; i < positions.Count; i++)
         {
+            if (dict.ContainsKey(i))
+            {
+                continue; // Already merged into another position
+            }
             for (var j = i + 1; j < positions.Count; j++)
             {
                 if (dict.ContainsKey(j))
@@ -553,10 +489,20 @@ public static class MeshGeometryHelper
         var contourHelper = new ContourHelper(planeOrigin, planeNormal, mesh);
         for (var i = 0; i < mesh.Indices.Count; i += 3)
         {
+            var index0 = (int)mesh.Indices[i];
+            var index1 = (int)mesh.Indices[i + 1];
+            var index2 = (int)mesh.Indices[i + 2];
+            if (contourHelper.TryGetEdgeOnPlane(index0, index1, index2, out var start, out var end))
+            {
+                segments.Add(start);
+                segments.Add(end);
+                continue;
+            }
+
             contourHelper.ContourFacet(
-                (int)mesh.Indices[i],
-                (int)mesh.Indices[i + 1],
-                (int)mesh.Indices[i + 2],
+                index0,
+                index1,
+                index2,
                 out Vector3[] positions,
                 out _,
                 out _,

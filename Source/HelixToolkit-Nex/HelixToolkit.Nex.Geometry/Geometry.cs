@@ -344,6 +344,7 @@ public partial class Geometry : HxObservableObject, IDisposable
         _vertices.AddRange(other._vertices);
         _vertexProps.AddRange(other._vertexProps);
         _indices.AddRange(other._indices);
+        _vertexColors.AddRange(other._vertexColors);
         _jointInfluences.AddRange(other._jointInfluences);
         foreach (var target in other._morphTargets)
         {

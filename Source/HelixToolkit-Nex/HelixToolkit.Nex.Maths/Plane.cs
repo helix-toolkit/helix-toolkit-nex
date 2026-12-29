@@ -746,13 +746,13 @@ namespace HelixToolkit.Nex.Maths
         }
 
         /// <summary>
-        /// Get the origin of the plane.
+        /// Get the origin of the plane, i.e. its closest point to (0, 0, 0).
         /// </summary>
-        /// <param name="plane"></param>
+        /// <param name="plane">The plane. Its normal does not have to be a unit vector.</param>
         /// <returns></returns>
         public static Vector3 GetPlanOrigin(ref Plane plane)
         {
-            return -plane.D * Vector3.Normalize(plane.Normal);
+            return -plane.D / plane.Normal.LengthSquared() * plane.Normal;
         }
 
         /// <summary>

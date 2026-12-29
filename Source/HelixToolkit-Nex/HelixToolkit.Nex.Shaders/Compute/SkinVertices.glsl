@@ -119,12 +119,12 @@ void main() {
                     vec2 deltaUV1 = uv1 - uv0;
                     vec2 deltaUV2 = uv2 - uv0;
                     float denom = deltaUV1.x * deltaUV2.y - deltaUV2.x * deltaUV1.y;
-                    if (abs(denom) >= 1e-8) {
+                    if (abs(denom) > 1e-6 * length(deltaUV1) * length(deltaUV2)) {
                         float r = 1.0 / denom;
                         vec3 sDir = (deltaUV2.y * edge1 - deltaUV1.y * edge2) * r;
                         vec3 tDir = (deltaUV1.x * edge2 - deltaUV2.x * edge1) * r;
                         props.tangent.xyz = orthogonalTangent(sDir, props.normal);
-                        props.tangent.w = dot(cross(props.normal, props.tangent.xyz), tDir) < 0.0 ? -1.0 : 1.0;
+                        props.tangent.w = dot(cross(props.normal, props.tangent.xyz), tDir) > 0.0 ? -1.0 : 1.0;
                         faceTangent = true;
                     }
                 }
