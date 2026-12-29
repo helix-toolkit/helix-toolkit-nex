@@ -46,6 +46,7 @@ internal sealed class App : Application
                 // A shader that is being edited may be invalid without failing to compile
                 TerminateOnValidationError = false,
                 OnCreateSurface = CreateSurface,
+                ShaderCacheDirectory = Paths.ShaderCacheDir,
             },
             MainWindow.Instance,
             0

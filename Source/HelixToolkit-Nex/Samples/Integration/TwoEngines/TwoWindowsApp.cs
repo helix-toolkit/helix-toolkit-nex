@@ -41,6 +41,7 @@ internal sealed class TwoWindowsApp : IDisposable
                 {
                     TerminateOnValidationError = true,
                     OnCreateSurface = CreateSurface,
+                    ShaderCacheDirectory = Paths.ShaderCacheDir,
                 },
                 Window.Instance,
                 0
