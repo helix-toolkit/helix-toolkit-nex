@@ -53,7 +53,8 @@ public static class GraphicsSettings
     public static Format IntermediateTargetFormat = Format.RGBA_F16;
 
     /// <summary>
-    ///
+    /// Default format of the scene depth buffer. An engine picks its format when it is built and adds a
+    /// stencil aspect if a render node needs one, see <see cref="RenderTargetFormats"/>.
     /// </summary>
     public static Format DepthBufferFormat = Format.Z_F32;
 

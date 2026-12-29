@@ -24,6 +24,13 @@ public sealed class RenderPass
     public readonly bool[] ColorWrites = new bool[Constants.MAX_COLOR_ATTACHMENTS];
 
     public AttachmentDesc Depth = new() { LoadOp = LoadOp.DontCare, StoreOp = StoreOp.DontCare };
+
+    /// <summary>
+    /// How the stencil aspect of the depth-stencil attachment is used. It is independent of
+    /// <see cref="Depth"/>, except that both use the layer and level of <see cref="Depth"/>. The pass has
+    /// no stencil attachment while <see cref="AttachmentDesc.LoadOp"/> is <see cref="LoadOp.Invalid"/>;
+    /// otherwise the pipelines must set <see cref="RenderPipelineDesc.StencilFormat"/>.
+    /// </summary>
     public AttachmentDesc Stencil = new() { LoadOp = LoadOp.Invalid, StoreOp = StoreOp.DontCare };
     public uint32_t LayerCount = 1;
     public uint32_t ViewMask;

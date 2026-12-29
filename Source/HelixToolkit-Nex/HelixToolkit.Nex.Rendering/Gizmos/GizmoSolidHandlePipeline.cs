@@ -78,6 +78,7 @@ public static class GizmoSolidHandlePipeline
     /// </summary>
     /// <param name="context">The graphics context used to create the pipeline.</param>
     /// <param name="shaderRepository">The shader repository used to cache/create the shader modules.</param>
+    /// <param name="depthFormat">The format of the scene depth buffer.</param>
     /// <param name="pipeline">
     /// On success, receives the created pipeline. On failure, receives
     /// <see cref="RenderPipelineResource.Null"/>.
@@ -91,6 +92,7 @@ public static class GizmoSolidHandlePipeline
     public static ResultCode Create(
         IContext? context,
         IShaderRepository shaderRepository,
+        Format depthFormat,
         out RenderPipelineResource pipeline
     )
     {
@@ -163,7 +165,7 @@ public static class GizmoSolidHandlePipeline
             BlendEnabled = false,
         };
 
-        desc.DepthFormat = GraphicsSettings.DepthBufferFormat;
+        desc.DepthFormat = depthFormat;
 
         pipeline = context.CreateRenderPipeline(desc);
 

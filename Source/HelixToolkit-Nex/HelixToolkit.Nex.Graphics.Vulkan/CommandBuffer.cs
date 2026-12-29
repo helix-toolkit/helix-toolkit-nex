@@ -508,6 +508,8 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         }
 
         VkRenderingAttachmentInfo depthAttachment = new();
+        VkRenderingAttachmentInfo stencilAttachment = new();
+        bool hasStencilAttachment = false;
 
         if (fb.DepthStencil.Texture)
         {
@@ -545,7 +547,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                 storeOp = descDepth.StoreOp.ToVk(),
                 clearValue = new()
                 {
-                    depthStencil = new(descDepth.ClearDepth, descDepth.ClearStencil),
+                    depthStencil = new(descDepth.ClearDepth, 0),
                 },
             };
             // handle depth MSAA
@@ -591,6 +593,30 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                         _ctx.VkPhysicalDeviceVulkan12Properties.supportedDepthResolveModes
                     );
             }
+            ref readonly var descStencil = ref renderPass.Stencil;
+            if (descStencil.LoadOp != LoadOp.Invalid)
+            {
+                HxDebug.Assert(
+                    depthTexture.IsStencilFormat,
+                    "The render pass uses stencil but the depth attachment has no stencil aspect."
+                );
+                hasStencilAttachment = depthTexture.IsStencilFormat;
+                // Vulkan requires the same view as for depth. The rest is independent.
+                stencilAttachment = depthAttachment;
+                stencilAttachment.loadOp = descStencil.LoadOp.ToVk();
+                stencilAttachment.storeOp = descStencil.StoreOp.ToVk();
+                stencilAttachment.clearValue = new()
+                {
+                    depthStencil = new(0, descStencil.ClearStencil),
+                };
+                if (Framebuffer.DepthStencil.ResolveTexture)
+                {
+                    stencilAttachment.resolveMode =
+                        descStencil.ResolveMode.ResolveModeToVkResolveModeFlagBits(
+                            _ctx.VkPhysicalDeviceVulkan12Properties.supportedStencilResolveModes
+                        );
+                }
+            }
             var dim = depthTexture.Extent;
 
             HxDebug.Assert(
@@ -612,9 +638,6 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
         var viewport = new ViewportF(0.0f, 0.0f, (float)width, (float)height, 0.0f, +1.0f);
         var scissor = new ScissorRect(0, 0, width, height);
 
-        var stencilAttachment = depthAttachment;
-
-        bool isStencilFormat = renderPass.Stencil.LoadOp != LoadOp.Invalid;
         unsafe
         {
             VkRenderingInfo renderingInfo = new()
@@ -628,7 +651,7 @@ internal sealed class CommandBuffer : ICommandBuffer, IDisposable
                 colorAttachmentCount = numFbColorAttachments,
                 pColorAttachments = colorAttachments,
                 pDepthAttachment = depthTex ? &depthAttachment : null,
-                pStencilAttachment = isStencilFormat ? &stencilAttachment : null,
+                pStencilAttachment = hasStencilAttachment ? &stencilAttachment : null,
             };
 
             BindViewport(viewport);

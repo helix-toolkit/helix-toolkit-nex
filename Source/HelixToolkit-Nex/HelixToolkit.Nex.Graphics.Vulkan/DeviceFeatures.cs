@@ -23,8 +23,15 @@ internal static class DeviceFeatures
                 "Required Vulkan feature 'shaderInt16' is not supported by this device."
             );
         }
+        if (supported.shaderClipDistance != VkBool32.True)
+        {
+            throw new NotSupportedException(
+                "Required Vulkan feature 'shaderClipDistance' is not supported by this device."
+            );
+        }
         return new VkPhysicalDeviceFeatures()
         {
+            shaderClipDistance = VkBool32.True,
             imageCubeArray = supported.imageCubeArray,
             geometryShader = supported.geometryShader,
             tessellationShader = supported.tessellationShader,

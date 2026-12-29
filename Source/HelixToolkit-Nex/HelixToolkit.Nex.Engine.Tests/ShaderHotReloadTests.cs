@@ -59,6 +59,7 @@ public sealed class ShaderHotReloadTests
             .WithDefaultNodes(false)
             .WithTransparent(transparentMode)
             .WithShadowMap()
+            .WithCrossSection()
             .WithBillBoard()
             .WithPointCloud()
             .WithLine()

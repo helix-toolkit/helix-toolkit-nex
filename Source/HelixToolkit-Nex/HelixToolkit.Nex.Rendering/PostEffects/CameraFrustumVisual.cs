@@ -245,7 +245,7 @@ public sealed class CameraFrustumVisual : PostEffect
             Topology = Topology.Line,
         };
         desc.Colors[0] = ColorAttachment.CreateOpaque(GraphicsSettings.IntermediateTargetFormat);
-        desc.DepthFormat = GraphicsSettings.DepthBufferFormat;
+        desc.DepthFormat = Renderer!.RenderTargetFormats.DepthFormat;
 
         Disposer.Replace(ref _frustumPipeline, Context.CreateRenderPipeline(desc));
 

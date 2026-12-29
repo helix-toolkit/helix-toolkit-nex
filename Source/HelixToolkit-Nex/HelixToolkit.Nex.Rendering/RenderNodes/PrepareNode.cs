@@ -124,6 +124,7 @@ public class PrepareNode : RenderNode
             Shadow = BuildShadowConstants(context, res.Textures),
         };
 
+        context.CrossSection.WriteTo(ref fpData);
         _constantsBuffer!.AdvanceAndUpdate(ref fpData);
 
         res.Buffers[SystemBufferNames.BufferForwardPlusConstants] = _constantsBuffer!.Current;
@@ -333,7 +334,7 @@ public class PrepareNode : RenderNode
                 SystemBufferNames.TextureDepthF32,
                 p =>
                     p.Context.Context.CreateTexture2D(
-                        Format.Z_F32,
+                        Renderer!.RenderTargetFormats.DepthFormat,
                         (uint)p.Context.WindowSize.Width,
                         (uint)p.Context.WindowSize.Height,
                         TextureUsageBits.Sampled | TextureUsageBits.Attachment,

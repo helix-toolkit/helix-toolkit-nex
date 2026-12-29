@@ -110,12 +110,39 @@ public struct MeshDrawInfo
         set => _noShadowCast = !value;
     }
 
+    // Stored inverted for the same reason as _noShadowCast
+    private bool _noClip;
+    private bool _noCrossSectionCap;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the planes of <see cref="RenderContext.CrossSection"/> cut
+    /// this mesh. Defaults to <see langword="true"/>. Back faces are drawn while any plane is active, also
+    /// for meshes that are not cut.
+    /// </summary>
+    public bool Clippable
+    {
+        readonly get => !_noClip;
+        set => _noClip = !value;
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the cut surface of this mesh is filled. Defaults to
+    /// <see langword="true"/>. Turn it off for meshes that are not closed.
+    /// </summary>
+    public bool HasCrossSectionCap
+    {
+        readonly get => !_noCrossSectionCap;
+        set => _noCrossSectionCap = !value;
+    }
+
     /// <summary>
     /// Gets the draw type bits written to <see cref="MeshDraw.DrawType"/>: the stream
     /// <see cref="Variants"/> plus per-draw flags such as <see cref="DrawTypeFlags.NoShadowCast"/>.
     /// </summary>
     public readonly uint DrawTypeBits =>
-        (uint)Variants | (CastShadow ? 0u : DrawTypeFlags.NoShadowCast);
+        (uint)Variants
+        | (CastShadow ? 0u : DrawTypeFlags.NoShadowCast)
+        | (Clippable ? 0u : DrawTypeFlags.NoClip);
 
     /// <summary>
     /// Gets the draw stream variants for this mesh based on its properties.

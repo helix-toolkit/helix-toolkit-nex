@@ -2,7 +2,11 @@ using System.Collections.Concurrent;
 
 namespace HelixToolkit.Nex.Material;
 
-public class PBRMaterialManager(IContext context, IPBRMaterialPropertyManager propertyManager)
+public class PBRMaterialManager(
+    IContext context,
+    IPBRMaterialPropertyManager propertyManager,
+    RenderTargetFormats? formats = null
+)
     : IPBRMaterialManager,
         IShaderReloadable
 {
@@ -14,6 +18,7 @@ public class PBRMaterialManager(IContext context, IPBRMaterialPropertyManager pr
         (int)MaterialPassType.Count
     ];
     private readonly ShaderDependencyTracker _shaderDependencies = new();
+    private readonly RenderTargetFormats _formats = formats ?? new();
 
     public IContext Context { get; } = context;
 
@@ -38,7 +43,7 @@ public class PBRMaterialManager(IContext context, IPBRMaterialPropertyManager pr
                 FragmentShader = _uberShaderResults[idx]!.FragmentShader,
                 Topology = Topology.Triangle,
                 CullMode = CullMode.Back,
-                DepthFormat = GraphicsSettings.DepthBufferFormat,
+                DepthFormat = _formats.DepthFormat,
                 PolygonMode = PolygonMode.Fill,
                 DebugName = debugName ?? string.Empty,
             };
@@ -66,7 +71,7 @@ public class PBRMaterialManager(IContext context, IPBRMaterialPropertyManager pr
                 FragmentShader = _uberShaderResults[idx]!.FragmentShader,
                 Topology = Topology.Triangle,
                 CullMode = CullMode.None,
-                DepthFormat = GraphicsSettings.DepthBufferFormat,
+                DepthFormat = _formats.DepthFormat,
                 PolygonMode = PolygonMode.Fill,
                 DebugName = debugName ?? string.Empty,
             };
@@ -94,7 +99,7 @@ public class PBRMaterialManager(IContext context, IPBRMaterialPropertyManager pr
                 FragmentShader = _uberShaderResults[idx]!.FragmentShader,
                 Topology = Topology.Triangle,
                 CullMode = CullMode.None,
-                DepthFormat = GraphicsSettings.DepthBufferFormat,
+                DepthFormat = _formats.DepthFormat,
                 PolygonMode = PolygonMode.Fill,
                 DebugName = debugName ?? string.Empty,
             };
@@ -122,7 +127,7 @@ public class PBRMaterialManager(IContext context, IPBRMaterialPropertyManager pr
                 FragmentShader = _uberShaderResults[idx]!.FragmentShader,
                 Topology = Topology.Triangle,
                 CullMode = CullMode.None,
-                DepthFormat = GraphicsSettings.DepthBufferFormat,
+                DepthFormat = _formats.DepthFormat,
                 PolygonMode = PolygonMode.Fill,
                 DebugName = debugName ?? string.Empty,
             };
@@ -169,7 +174,7 @@ public class PBRMaterialManager(IContext context, IPBRMaterialPropertyManager pr
                 FragmentShader = _uberShaderResults[idx]!.FragmentShader,
                 Topology = Topology.Triangle,
                 CullMode = CullMode.None,
-                DepthFormat = GraphicsSettings.DepthBufferFormat,
+                DepthFormat = _formats.DepthFormat,
                 PolygonMode = PolygonMode.Line,
                 DebugName = debugName ?? string.Empty,
             };

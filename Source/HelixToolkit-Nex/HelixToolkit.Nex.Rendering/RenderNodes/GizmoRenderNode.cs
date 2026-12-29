@@ -70,6 +70,7 @@ public sealed class GizmoRenderNode : RenderNode
         return GizmoRenderNodeResilience.TrySetup(
             Context,
             Renderer!.ShaderRepository,
+            Renderer.RenderTargetFormats.DepthFormat,
             out _solidPipeline
         );
     }
@@ -80,6 +81,7 @@ public sealed class GizmoRenderNode : RenderNode
         var result = GizmoSolidHandlePipeline.Create(
             Context,
             Renderer!.ShaderRepository,
+            Renderer.RenderTargetFormats.DepthFormat,
             out var pipeline
         );
         if (result != ResultCode.Ok)

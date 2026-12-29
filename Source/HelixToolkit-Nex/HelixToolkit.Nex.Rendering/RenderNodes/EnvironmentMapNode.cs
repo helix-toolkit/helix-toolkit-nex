@@ -87,7 +87,7 @@ public sealed class EnvironmentMapNode : RenderNode
             CullMode = CullMode.None,
             VertexShader = vs,
             FragmentShader = fs,
-            DepthFormat = GraphicsSettings.DepthBufferFormat,
+            DepthFormat = Renderer!.RenderTargetFormats.DepthFormat,
         };
         pipelineDesc.Colors[0] = ColorAttachment.CreateOpaque(
             GraphicsSettings.IntermediateTargetFormat

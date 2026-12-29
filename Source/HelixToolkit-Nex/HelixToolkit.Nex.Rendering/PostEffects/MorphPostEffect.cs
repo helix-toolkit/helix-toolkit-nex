@@ -338,7 +338,7 @@ public sealed class MorphPostEffect : PostEffect
             Topology = Topology.Line,
         };
         desc.Colors[0] = ColorAttachment.CreateOpaque(GraphicsSettings.IntermediateTargetFormat);
-        desc.DepthFormat = GraphicsSettings.DepthBufferFormat;
+        desc.DepthFormat = Renderer!.RenderTargetFormats.DepthFormat;
 
         Disposer.Replace(ref _pipeline, Context.CreateRenderPipeline(desc));
         if (!_pipeline.Valid)

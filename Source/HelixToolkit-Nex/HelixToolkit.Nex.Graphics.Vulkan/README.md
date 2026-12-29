@@ -265,4 +265,5 @@ Dependencies:
 
 ## Compatibility
 
+- The device must support `shaderClipDistance`, which the cross sections use. Creating the context throws otherwise.
 - Updated to target .NET 10.0 for improved performance and feature support.

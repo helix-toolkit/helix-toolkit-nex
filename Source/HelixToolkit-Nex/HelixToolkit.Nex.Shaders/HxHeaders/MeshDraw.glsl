@@ -28,5 +28,5 @@ struct MeshDrawPushConstant {
     uint64_t meshDrawBufferAddress;
     uint64_t customMaterialBufferAddress; // Address of custom material properties buffer (set per material type)
     uint drawCommandIdxOffset;
-    uint _padding;
+    uint clipDisableMask; // Bit per cross-section plane that must not clip this draw. 0 = all planes clip.
 };

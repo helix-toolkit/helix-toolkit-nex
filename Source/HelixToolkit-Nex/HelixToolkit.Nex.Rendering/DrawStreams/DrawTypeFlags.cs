@@ -12,4 +12,9 @@ public static class DrawTypeFlags
     /// The mesh does not cast shadows. Shadow views cull it (<c>DRAW_TYPE_NO_SHADOW_CAST</c>).
     /// </summary>
     public const uint NoShadowCast = 1u << 16;
+
+    /// <summary>
+    /// The cross-section planes do not cut the mesh (<c>DRAW_TYPE_NO_CLIP</c>).
+    /// </summary>
+    public const uint NoClip = 1u << 17;
 }

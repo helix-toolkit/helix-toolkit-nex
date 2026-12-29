@@ -330,6 +330,12 @@ commandBuffer.CopyTextureToBuffer(
 
 ## Recent Changes
 
+- **`StencilState.Reference`**: new. `ReadMask` is now the compare mask; it was used as the reference before.
+- **`RenderPass.Stencil`**: its load and store operations and clear value no longer follow those of the depth
+  attachment, so a pass can keep the depth and clear the stencil.
+- **`RenderTargetFormats`**, **`Format.WithStencil()`**, **`Format.IsStencilFormat()`**: new. The scene depth
+  format of one engine, with or without a stencil aspect.
+- **`RenderPipelineDesc.DepthClampEnabled`**: new. Clamps the depth instead of clipping at the near and far plane.
 - **`IContext.Discard`**: new. Abandons an acquired command buffer when recording fails; without it
   the buffer blocks every other thread that acquires one. Context implementations must add it.
 - **Async uploads and dispose**: uploads still queued when the context is disposed complete with

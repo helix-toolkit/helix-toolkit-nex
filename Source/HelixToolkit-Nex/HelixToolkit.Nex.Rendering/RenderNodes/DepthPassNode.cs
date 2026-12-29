@@ -66,6 +66,11 @@ public sealed class DepthPassNode() : RenderNode
         Debug.Assert(_pipelineOpaque.Valid, "_pipeline is not valid.");
         using var _ = res.RenderContext.EnableExternalPipelineScoped();
         res.CmdBuffer.BindRenderPipeline(_pipelineOpaque);
+        if (res.RenderContext.CrossSection.IsActive)
+        {
+            // Must match MeshRenderHelper: a cut without cap shows the inside of the mesh
+            res.CmdBuffer.SetCullMode(CullMode.None);
+        }
 
         res.RenderContext.Statistics.DrawCalls += MeshRenderHelper.Render(
             in res,
@@ -111,7 +116,7 @@ public sealed class DepthPassNode() : RenderNode
             DebugName = "DepthPass",
             CullMode = CullMode.Back,
             FrontFaceWinding = WindingMode.CCW,
-            DepthFormat = GraphicsSettings.DepthBufferFormat,
+            DepthFormat = Renderer.RenderTargetFormats.DepthFormat,
             Topology = Topology.Triangle,
         };
 

@@ -146,7 +146,7 @@ public sealed class ForwardPlusWBOITMergedNode : RenderNode
                 Format = Format.R_F16,
                 BlendEnabled = false,
             };
-            pipelineDesc.DepthFormat = GraphicsSettings.DepthBufferFormat;
+            pipelineDesc.DepthFormat = Renderer!.RenderTargetFormats.DepthFormat;
         }
 
         Disposer.Replace(ref _compositePipeline, Context.CreateRenderPipeline(pipelineDesc));

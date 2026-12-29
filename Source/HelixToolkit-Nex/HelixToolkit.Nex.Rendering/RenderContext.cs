@@ -236,6 +236,12 @@ public sealed class RenderContext(IServiceProvider services) : Initializable
     /// </summary>
     public ShadowMapConfig ShadowMap { get; } = new();
 
+    /// <summary>
+    /// Clip planes of this viewport, see <see cref="CrossSectionConfig.SetPlanes"/>. The cut surfaces are
+    /// filled while a <see cref="RenderNodes.CrossSectionCapNode"/> is in the pipeline.
+    /// </summary>
+    public CrossSectionConfig CrossSection { get; } = new();
+
     private Size _windowSize = DefaultWindowSize;
 
     public Size WindowSize

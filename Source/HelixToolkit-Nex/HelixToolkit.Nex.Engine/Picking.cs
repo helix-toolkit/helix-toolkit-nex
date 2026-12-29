@@ -7,6 +7,11 @@ public enum PickedGeometryType
     Point,
     Line,
     Billboard,
+
+    /// <summary>
+    /// The filled cut surface of a mesh, see <see cref="CrossSectionConfig"/>.
+    /// </summary>
+    CrossSectionCap,
 }
 
 public readonly struct PickingResponse
@@ -247,12 +252,13 @@ public static class GpuPicking
         }
 
         if (
-            !entity.TryGetPickPosition(
+            !TryGetCapPosition(context, primitiveId, ray, out var worldPosition, out var pickedType)
+            && !entity.TryGetPickPosition(
                 instanceId,
                 primitiveId,
                 ray,
-                out var worldPosition,
-                out var pickedType
+                out worldPosition,
+                out pickedType
             )
         )
         {
@@ -355,12 +361,13 @@ public static class GpuPicking
         }
 
         if (
-            !entity.TryGetPickPosition(
+            !TryGetCapPosition(context, primitiveId, ray, out var worldPosition, out var pickedType)
+            && !entity.TryGetPickPosition(
                 instanceId,
                 primitiveId,
                 ray,
-                out var worldPosition,
-                out var pickedType
+                out worldPosition,
+                out pickedType
             )
         )
         {
@@ -381,6 +388,30 @@ public static class GpuPicking
             PickGeometryType = pickedType,
             Ray = ray,
         };
+        return true;
+    }
+
+    private static bool TryGetCapPosition(
+        RenderContext context,
+        uint primitiveId,
+        Ray ray,
+        out Vector3 position,
+        out PickedGeometryType geometryType
+    )
+    {
+        position = default;
+        geometryType = PickedGeometryType.None;
+        if (!context.CrossSection.TryGetCapPlane(primitiveId, out var plane))
+        {
+            return false;
+        }
+        var distance = -Plane.DotCoordinate(plane, ray.Position) / Vector3.Dot(plane.Normal, ray.Direction);
+        if (!float.IsFinite(distance))
+        {
+            return false;
+        }
+        position = ray.Position + ray.Direction * distance;
+        geometryType = PickedGeometryType.CrossSectionCap;
         return true;
     }
 
