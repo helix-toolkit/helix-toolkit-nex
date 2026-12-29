@@ -27,6 +27,7 @@ Key features include:
 | `VulkanStagingDevice`         | Manages staging buffers for efficient data transfer to the GPU.             |
 | `VulkanContextInterop`        | Public helpers for interop layers; exposes the selected physical-device LUID. |
 | `BarrierPlanner`              | Provides GPU-free helpers for deciding what barriers to emit.               |
+| `SpirvDiskCache` (internal)   | Keeps compiled shaders on disk. Enabled by `VulkanContextConfig.ShaderCacheDirectory`. |
 | `Bindings` (enum)             | Defines descriptor set binding points for Vulkan pipelines.                 |
 | `DeviceQueues`                | Manages Vulkan device queues for graphics, compute, and transfer operations.|
 
@@ -49,6 +50,31 @@ var config = new VulkanContextConfig
 
 var context = VulkanBuilder.Create(config, windowHandle, displayHandle);
 ```
+
+### Caching compiled shaders
+
+Compiling the GLSL shaders takes most of the startup time. Set `ShaderCacheDirectory` to keep the compiled SPIR-V on disk:
+
+```csharp
+var config = new VulkanContextConfig
+{
+    ShaderCacheDirectory = Path.Combine(
+        // Without Create, the path is empty on Linux if the folder does not exist
+        Environment.GetFolderPath(
+            Environment.SpecialFolder.LocalApplicationData,
+            Environment.SpecialFolderOption.Create
+        ),
+        "MyApplication",
+        "ShaderCache"
+    ),
+};
+```
+
+- The cache is disabled by default.
+- A shader is compiled again when its source, one of its includes or defines, the compiler, the GPU or the driver changes.
+- Damaged files are ignored and replaced. The directory can be deleted at any time.
+- The least recently used shaders are deleted when the directory exceeds about 64 MB. Applications that share it only notice the shaders of each other when they start or clean up.
+- The files are passed to the driver, so use a directory that only the user can write to.
 
 ### Selecting an adapter for external-memory interop
 

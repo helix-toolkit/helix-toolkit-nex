@@ -42,6 +42,14 @@ public sealed class VulkanContextConfig()
     /// </summary>
     public bool EnableVma = true;
 
+    /// <summary>
+    /// The directory for keeping compiled shaders, so that only new and changed shaders are compiled when the application starts.
+    /// It is created if needed, can be shared by several applications, and is limited to about 64 MB. Use a directory that only the user can write to,
+    /// for example inside <see cref="Environment.SpecialFolder.LocalApplicationData"/>. Get that folder with <see cref="Environment.SpecialFolderOption.Create"/>,
+    /// since its path is empty on Linux if it does not exist. Default null, which disables the cache.
+    /// </summary>
+    public string? ShaderCacheDirectory = null;
+
     public nint PipelineCacheData = nint.Zero;
     public size_t PipelineCacheDataSize = 0;
     public readonly List<string> ExtensionsInstance = []; // add extra instance extensions on top of required ones
@@ -275,6 +283,11 @@ internal sealed partial class VulkanContext
     public bool UseStaging { set; get; } = true;
 
     public VkPipelineCache PipelineCache => _pipelineCache;
+
+    /// <summary>
+    /// The compiled shaders on disk, or <c>null</c> if <see cref="VulkanContextConfig.ShaderCacheDirectory"/> is not set.
+    /// </summary>
+    public SpirvDiskCache? ShaderCache { get; private set; }
 
     // a texture/sampler was created since the last descriptor set update. Set after changing the pool, on
     // any thread.
@@ -867,6 +880,11 @@ internal sealed partial class VulkanContext
         InitImmediateCommands();
 
         InitPipelineCache();
+
+        ShaderCache = SpirvDiskCache.Open(
+            Config.ShaderCacheDirectory,
+            GetVkPhysicalDeviceProperties()
+        );
 
         InitVma();
 
