@@ -15,12 +15,15 @@ namespace HelixToolkit.Nex.Textures;
 /// <para>All images are decoded to <see cref="Format.RGBA_UN8"/> (Rgba32) for maximum compatibility.</para>
 /// <para>Encoding supports <see cref="Format.RGBA_UN8"/> and <see cref="Format.BGRA_UN8"/>.</para>
 /// </remarks>
-public sealed class TgaDecoder : IImageDecoder
+public sealed class TgaDecoder : IImageDecoder, IImageEncoder
 {
     /// <summary>
     /// Shared singleton instance registered for the TGA file type.
     /// </summary>
     public static readonly TgaDecoder Instance = new();
+
+    /// <inheritdoc/>
+    public IReadOnlyList<ImageFileType> FileTypes { get; } = [ImageFileType.Tga];
 
     private const int TgaHeaderSize = 18;
 
@@ -29,7 +32,7 @@ public sealed class TgaDecoder : IImageDecoder
     private TgaDecoder() { }
 
     /// <inheritdoc/>
-    public unsafe Image? Decode(nint dataPointer, int dataSize, bool makeACopy, GCHandle? handle)
+    public unsafe Image? Decode(nint dataPointer, int dataSize, bool makeACopy)
     {
         if (dataPointer == IntPtr.Zero || dataSize < TgaHeaderSize)
         {
@@ -66,7 +69,7 @@ public sealed class TgaDecoder : IImageDecoder
     }
 
     /// <inheritdoc/>
-    public void Save(PixelBuffer[] pixelBuffers, int count, ImageDescription description, Stream stream)
+    public void Save(PixelBuffer[] pixelBuffers, int count, ImageDescription description, Stream stream, ImageFileType fileType)
     {
         ArgumentNullException.ThrowIfNull(pixelBuffers);
         ArgumentNullException.ThrowIfNull(stream);

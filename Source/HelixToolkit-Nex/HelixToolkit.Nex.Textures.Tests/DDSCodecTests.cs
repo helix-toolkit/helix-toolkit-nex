@@ -321,7 +321,7 @@ public class DDSCodecTests
         );
         try
         {
-            Image.Load(handle.AddrOfPinnedObject(), data.Length, false, handle);
+            Image.Load(handle.AddrOfPinnedObject(), data.Length, false);
         }
         finally
         {

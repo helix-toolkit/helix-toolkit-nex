@@ -285,11 +285,12 @@ public class ImageDecoderTests
 
     [TestMethod]
     [DoNotParallelize]
-    [DataRow(ImageFileType.Png)]
-    [DataRow(ImageFileType.Tiff)]
-    [DataRow(ImageFileType.Tga)]
-    public void Load_LargerThanMaxDecodedSize_ReturnsNull(ImageFileType fileType)
+    [DataRow("Png")]
+    [DataRow("Tiff")]
+    [DataRow("Tga")]
+    public void Load_LargerThanMaxDecodedSize_ReturnsNull(string fileTypeId)
     {
+        var fileType = new ImageFileType(fileTypeId);
         using var image = Image.New2D(16, 16, 1, Format.RGBA_UN8);
         using var stream = new MemoryStream();
         image.Save(stream, fileType);

@@ -3,8 +3,18 @@ using HelixToolkit.Nex.Graphics;
 
 namespace HelixToolkit.Nex.Textures;
 
-internal static class DDSCodec
+internal sealed class DDSCodec : IImageDecoder, IImageEncoder
 {
+    /// <summary>
+    /// Shared singleton instance registered for the DDS file type.
+    /// </summary>
+    public static readonly DDSCodec Instance = new();
+
+    private DDSCodec() { }
+
+    /// <inheritdoc/>
+    public IReadOnlyList<ImageFileType> FileTypes { get; } = [ImageFileType.Dds];
+
     [Flags]
     private enum ConversionFlags
     {
@@ -816,12 +826,8 @@ internal static class DDSCodec
         return true;
     }
 
-    public static unsafe Image? LoadFromMemory(
-        IntPtr dataPointer,
-        int dataSize,
-        bool makeACopy,
-        GCHandle? handle
-    )
+    /// <inheritdoc/>
+    public unsafe Image? Decode(IntPtr dataPointer, int dataSize, bool makeACopy)
     {
         if (
             !DecodeDDSHeader(
@@ -884,13 +890,11 @@ internal static class DDSCodec
             !isCopyNeeded
             && (convFlags & (ConversionFlags.Swizzle | ConversionFlags.NoAlpha)) == 0;
 
-        // Create source image wrapping the raw DDS pixel data. It only owns the handle when it is
-        // returned; otherwise the caller frees it.
+        // Create source image wrapping the raw DDS pixel data
         var srcImage = new Image(
             description,
             dataPointer,
             offset,
-            returnsSource ? handle : null,
             cpFlags
         );
 
@@ -898,7 +902,7 @@ internal static class DDSCodec
             return srcImage;
 
         // Need to create a destination image and copy/convert
-        var dstImage = new Image(description, IntPtr.Zero, 0, null);
+        var dstImage = new Image(description, IntPtr.Zero, 0);
 
         var srcBuffers = srcImage.PixelBuffers;
         var dstBuffers = dstImage.PixelBuffers;
@@ -995,11 +999,13 @@ internal static class DDSCodec
         return dstImage;
     }
 
-    public static unsafe void SaveToStream(
+    /// <inheritdoc/>
+    public unsafe void Save(
         PixelBuffer[] pixelBuffers,
         int count,
         ImageDescription description,
-        Stream stream
+        Stream stream,
+        ImageFileType fileType
     )
     {
         var dxgiFormat = FormatMapper.NexToDxgi(description.Format);
