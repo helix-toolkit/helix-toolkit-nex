@@ -311,22 +311,32 @@ public class ImageLoadTests
     }
 
     // -------------------------------------------------------------------------
-    // Req 8.4, 8.6: Load from IntPtr - makeACopy = false (ownership transfer)
+    // Req 8.4, 8.6: Load from IntPtr - makeACopy = false (the caller keeps ownership)
     // -------------------------------------------------------------------------
 
     [TestMethod]
-    public void Load_FromIntPtr_MakeACopyFalse_ReturnsValidImage()
+    [DataRow(false, DisplayName = "Image uses the buffer")]
+    [DataRow(true, DisplayName = "Pixels are converted")]
+    public unsafe void Load_FromIntPtr_MakeACopyFalse_CallerKeepsOwnership(bool converted)
     {
-        var data = BuildMinimalDds2D();
-        // Allocate unmanaged copy so the image can own it
-        IntPtr ptr = Marshal.AllocHGlobal(data.Length);
+        var data = converted ? BuildXbgrDds() : BuildMinimalDds2D(160, 160);
+        data[128] = 7; // first pixel
+        var ptr = Marshal.AllocHGlobal(data.Length);
         Marshal.Copy(data, 0, ptr, data.Length);
-        // makeACopy = false: image takes ownership of the buffer
-        // The DDS codec may copy internally for conversion, so we just verify no crash
-        using var image = Image.Load(ptr, data.Length, makeACopy: false);
+
+        var image = Image.Load(ptr, data.Length, makeACopy: false);
         Assert.IsNotNull(image);
-        Assert.AreEqual(4, image!.Description.Width);
-        // Note: ptr ownership is transferred to the image; do not free it here
+        Assert.AreEqual(7, *(byte*)image.DataPointer);
+        Assert.AreEqual(!converted, image.DataPointer == ptr + 128);
+        image.Dispose();
+
+        // The heap usually overwrites the start of a freed buffer. If the image freed it, this check
+        // normally fails, but the test process can also crash.
+        Assert.IsTrue(
+            data.AsSpan().SequenceEqual(new ReadOnlySpan<byte>((void*)ptr, data.Length)),
+            "The image freed or changed the buffer"
+        );
+        Marshal.FreeHGlobal(ptr);
     }
 
     // -------------------------------------------------------------------------

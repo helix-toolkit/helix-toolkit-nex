@@ -11,6 +11,14 @@ public sealed class Image : IDisposable
 {
     // ---- Delegate types for the pluggable loader/saver registry ----
 
+    /// <summary>
+    /// Decodes an image. Returns <c>null</c> if the loader does not recognize the data. See
+    /// <see cref="IImageDecoder.Decode"/> for the parameters.
+    /// </summary>
+    /// <remarks>
+    /// Loaders must never free the data or the handle. When <c>makeACopy</c> is true, the returned image
+    /// must not use the data, because it can become invalid as soon as the loader returns.
+    /// </remarks>
     public delegate Image? ImageLoadDelegate(
         IntPtr dataPointer,
         int dataSize,
@@ -132,11 +140,10 @@ public sealed class Image : IDisposable
         IntPtr dataPointer,
         int offset,
         GCHandle? handle,
-        bool bufferIsDisposable,
         PitchFlags pitchFlags = PitchFlags.None
     )
     {
-        Initialize(description, dataPointer, offset, handle, bufferIsDisposable, pitchFlags);
+        Initialize(description, dataPointer, offset, handle, pitchFlags);
     }
 
     // ---- IDisposable ----
@@ -214,7 +221,7 @@ public sealed class Image : IDisposable
 
     /// <summary>Creates a new Image from an <see cref="ImageDescription"/> using an existing data pointer.</summary>
     public static Image New(ImageDescription description, IntPtr dataPointer) =>
-        new Image(description, dataPointer, 0, null, false);
+        new Image(description, dataPointer, 0, null);
 
     /// <summary>Creates a new 2D image.</summary>
     public static Image New2D(
@@ -246,8 +253,7 @@ public sealed class Image : IDisposable
             ),
             dataPointer,
             0,
-            null,
-            false
+            null
         );
 
     /// <summary>Creates a new cube image (arraySize = 6).</summary>
@@ -273,8 +279,7 @@ public sealed class Image : IDisposable
             ),
             dataPointer,
             0,
-            null,
-            false
+            null
         );
 
     /// <summary>
@@ -377,8 +382,7 @@ public sealed class Image : IDisposable
             ),
             dataPointer,
             0,
-            null,
-            false
+            null
         );
 
     private static ImageDescription CreateDescription(
@@ -473,6 +477,17 @@ public sealed class Image : IDisposable
     }
 
     /// <summary>Loads an image from an unmanaged memory pointer.</summary>
+    /// <param name="dataPointer">
+    /// The encoded image. The caller keeps ownership: neither this method nor the returned image frees
+    /// it, whether loading succeeds or not.
+    /// </param>
+    /// <param name="dataSize">Size of the data in bytes.</param>
+    /// <param name="makeACopy">
+    /// If true, the image never uses <paramref name="dataPointer"/> after this method returns. If false,
+    /// the image may use the data directly, so it must stay valid until the image is disposed.
+    /// </param>
+    /// <returns>The image, or <c>null</c> if no decoder can load the data.</returns>
+    /// <exception cref="InvalidOperationException">The data is an invalid or unsupported DDS file.</exception>
     public static Image? Load(IntPtr dataPointer, int dataSize, bool makeACopy = false) =>
         Load(dataPointer, dataSize, makeACopy, null);
 
@@ -503,7 +518,6 @@ public sealed class Image : IDisposable
         IntPtr dataPointer,
         int offset,
         GCHandle? handle,
-        bool bufferIsDisposable,
         PitchFlags pitchFlags = PitchFlags.None
     )
     {
@@ -530,8 +544,8 @@ public sealed class Image : IDisposable
         // Allocate pixel buffer array
         PixelBuffers = new PixelBuffer[pixelBufferCount];
 
-        // Handle buffer ownership
-        _bufferIsDisposable = !handle.HasValue && bufferIsDisposable;
+        // The image only owns a buffer it allocates itself
+        _bufferIsDisposable = false;
         _buffer = dataPointer;
 
         if (dataPointer == IntPtr.Zero)

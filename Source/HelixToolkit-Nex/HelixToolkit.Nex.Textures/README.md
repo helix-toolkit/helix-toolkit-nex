@@ -56,6 +56,25 @@ if (image != null)
 }
 ```
 
+### Loading from Unmanaged Memory
+
+`Image.Load(IntPtr, int, bool)` never frees the buffer it is given. The caller keeps ownership in all cases, including when loading returns `null` or throws. With `makeACopy: false` (the default), the image may use the buffer directly, so keep it valid until the image is disposed.
+
+```csharp
+IntPtr buffer = Marshal.AllocHGlobal(size);
+try
+{
+    // Fill the buffer with the contents of an image file, then load it
+    using Image? image = Image.Load(buffer, size, makeACopy: false);
+    // Use the image here
+}
+finally
+{
+    // The image is already disposed
+    Marshal.FreeHGlobal(buffer);
+}
+```
+
 ### Accessing Pixel Rows
 
 `PixelBuffer.GetRowSpan` returns a span over one row of pixels, which avoids manual pointer arithmetic. The row span covers `Width * PixelSize` bytes starting at the row's start, so padding bytes between rows (`RowStride`) are excluded.

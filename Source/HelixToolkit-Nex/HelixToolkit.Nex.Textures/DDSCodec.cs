@@ -891,7 +891,6 @@ internal static class DDSCodec
             dataPointer,
             offset,
             returnsSource ? handle : null,
-            !isCopyNeeded && !handle.HasValue,
             cpFlags
         );
 
@@ -899,7 +898,7 @@ internal static class DDSCodec
             return srcImage;
 
         // Need to create a destination image and copy/convert
-        var dstImage = new Image(description, IntPtr.Zero, 0, null, false);
+        var dstImage = new Image(description, IntPtr.Zero, 0, null);
 
         var srcBuffers = srcImage.PixelBuffers;
         var dstBuffers = dstImage.PixelBuffers;
