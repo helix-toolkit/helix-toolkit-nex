@@ -529,16 +529,6 @@ public class ImageTests
         Assert.AreEqual(2, mmd.Height);
     }
 
-    // ---- Register with both null delegates ----
-
-    [TestMethod]
-    public void Register_BothDelegatesNull_ThrowsArgumentNullException()
-    {
-        Assert.ThrowsExactly<ArgumentNullException>(() =>
-            Image.Register(ImageFileType.Png, null, null)
-        );
-    }
-
     // ---- Cube pixel buffer access ----
 
     [TestMethod]

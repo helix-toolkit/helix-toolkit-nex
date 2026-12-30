@@ -48,21 +48,31 @@ namespace HelixToolkit.Nex.Textures;
 /// Two-channel formats are expanded to RGB.
 /// </para>
 /// </remarks>
-public sealed class TiffDecoder : IImageDecoder
+public sealed class TiffDecoder : IImageDecoder, IImageEncoder
 {
     /// <summary>
     /// Shared singleton instance registered for the TIFF file type.
     /// </summary>
     public static readonly TiffDecoder Instance = new();
 
+    /// <inheritdoc/>
+    public IReadOnlyList<ImageFileType> FileTypes { get; } = [ImageFileType.Tiff];
+
     private static readonly ILogger _logger = LogManager.Create<TiffDecoder>();
+
+    private const int SignatureSize = 4;
 
     private TiffDecoder() { }
 
     /// <inheritdoc/>
-    public unsafe Image? Decode(nint dataPointer, int dataSize, bool makeACopy, GCHandle? handle)
+    public unsafe Image? Decode(nint dataPointer, int dataSize, bool makeACopy)
     {
-        if (dataPointer == IntPtr.Zero || dataSize <= 0)
+        // LibTiff.NET prints an error to the console for data that is not a TIFF image.
+        if (
+            dataPointer == IntPtr.Zero
+            || dataSize < SignatureSize
+            || !HasSignature(new ReadOnlySpan<byte>((void*)dataPointer, SignatureSize))
+        )
         {
             return null;
         }
@@ -84,7 +94,7 @@ public sealed class TiffDecoder : IImageDecoder
     }
 
     /// <inheritdoc/>
-    public void Save(PixelBuffer[] pixelBuffers, int count, ImageDescription description, Stream stream)
+    public void Save(PixelBuffer[] pixelBuffers, int count, ImageDescription description, Stream stream, ImageFileType fileType)
     {
         ArgumentNullException.ThrowIfNull(pixelBuffers);
         ArgumentNullException.ThrowIfNull(stream);
@@ -134,6 +144,14 @@ public sealed class TiffDecoder : IImageDecoder
     // -------------------------------------------------------------------------
     // Private helpers
     // -------------------------------------------------------------------------
+
+    /// <summary>
+    /// Checks for the byte order mark and version of a TIFF, BigTIFF or MDI file.
+    /// </summary>
+    private static bool HasSignature(ReadOnlySpan<byte> data) =>
+        data is [(byte)'I', (byte)'I', 42 or 43, 0]
+            or [(byte)'M', (byte)'M', 0, 42 or 43]
+            or [(byte)'E', (byte)'P', 42, 0];
 
     /// <summary>
     /// Converts a <see cref="Tiff"/> image to a Nex <see cref="Image"/> with <see cref="Format.RGBA_UN8"/>.

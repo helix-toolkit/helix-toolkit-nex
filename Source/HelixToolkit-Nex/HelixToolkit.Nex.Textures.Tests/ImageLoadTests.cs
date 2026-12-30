@@ -6,20 +6,13 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace HelixToolkit.Nex.Textures.Tests;
 
 /// <summary>
-/// Unit tests for Image.Load source variants and Image.Register.
-/// Requirements: 8.1-8.7, 9.4
+/// Unit tests for Image.Load source variants.
+/// Requirements: 8.1-8.7
 /// </summary>
 [TestClass]
 [DoNotParallelize]
 public class ImageLoadTests
 {
-    [TestInitialize]
-    public void Setup()
-    {
-        // Ensure the Tga slot always has a null-returning loader so it doesn't interfere
-        Image.Register(ImageFileType.Tga, (_, _, _, _) => null, (_, _, _, _) => { });
-    }
-
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
@@ -265,14 +258,12 @@ public class ImageLoadTests
     [DataRow(true)]
     public void Load_LargeArray_ImageUsesIt_StaysPinnedUntilDisposed(bool customLoader)
     {
+        var decoder = new TestDecoder(
+            (p, _, _) => Image.New2D(160, 160, 1, Format.RGBA_UN8, 1, p)
+        );
         if (customLoader)
         {
-            // A registered loader cannot pass the handle on, but its image can still use the data
-            Image.Register(
-                ImageFileType.Tga,
-                (p, _, _, _) => Image.New2D(160, 160, 1, Format.RGBA_UN8, 1, p),
-                null
-            );
+            Image.RegisterDecoder(decoder);
         }
         try
         {
@@ -287,7 +278,38 @@ public class ImageLoadTests
         }
         finally
         {
-            Image.Register(ImageFileType.Tga, (_, _, _, _) => null, (_, _, _, _) => { });
+            Image.UnregisterDecoder(decoder);
+        }
+    }
+
+    [TestMethod]
+    public unsafe void Load_LargeArray_DecoderUnpacksOtherArray_ReleasesBoth()
+    {
+        // The data is a DDS file after a prefix, and the image uses the unpacked array directly
+        WeakReference? unpacked = null;
+        var decoder = new TestDecoder(
+            (p, size, _) =>
+            {
+                if (*(byte*)p != 0xAB)
+                    return null;
+                var data = new ReadOnlySpan<byte>((byte*)p + 4, size - 4).ToArray();
+                unpacked = new WeakReference(data);
+                return Image.Load(data);
+            }
+        );
+        Image.RegisterDecoder(decoder);
+        try
+        {
+            var packed = LoadLarge(() => [0xAB, 0, 0, 0, .. BuildMinimalDds2D(160, 160)], out var image);
+            Assert.IsNotNull(image);
+            Assert.IsTrue(IsCollected(packed));
+            Assert.IsFalse(IsCollected(unpacked!));
+            image.Dispose();
+            Assert.IsTrue(IsCollected(unpacked!));
+        }
+        finally
+        {
+            Image.UnregisterDecoder(decoder);
         }
     }
 
@@ -353,74 +375,6 @@ public class ImageLoadTests
 
         using var image = Image.Load(garbage);
         Assert.IsNull(image);
-    }
-
-    // -------------------------------------------------------------------------
-    // Req 9.4: Register with both null delegates throws ArgumentNullException
-    // -------------------------------------------------------------------------
-
-    [TestMethod]
-    public void Register_BothDelegatesNull_ThrowsArgumentNullException()
-    {
-        Assert.ThrowsExactly<ArgumentNullException>(() =>
-            Image.Register(ImageFileType.Tga, null, null)
-        );
-    }
-
-    // -------------------------------------------------------------------------
-    // Req 9.1, 9.2: Register replaces existing loader
-    // -------------------------------------------------------------------------
-
-    [TestMethod]
-    public void Register_ReplacesExistingLoader_NewLoaderIsUsed()
-    {
-        // Use garbage data that DDS loader will reject (invalid magic), so only
-        // our registered Tga loader will succeed.
-        var garbage = new byte[128];
-        garbage[0] = 0xAB; // not DDS magic
-
-        Image? FirstLoader(IntPtr p, int size, bool copy, GCHandle? handle)
-        {
-            return Image.New2D(1, 1, 1, Format.RGBA_UN8);
-        }
-
-        Image? SecondLoader(IntPtr p, int size, bool copy, GCHandle? handle)
-        {
-            return Image.New2D(2, 2, 1, Format.RGBA_UN8);
-        }
-
-        // Register first loader
-        Image.Register(ImageFileType.Tga, FirstLoader, null);
-
-        Image? result1;
-        unsafe
-        {
-            fixed (byte* ptr = garbage)
-                result1 = Image.Load((IntPtr)ptr, garbage.Length, true);
-        }
-        Assert.IsNotNull(result1, "First loader should have returned a non-null image");
-        Assert.AreEqual(1, result1!.Description.Width, "First loader should return 1x1 image");
-        result1.Dispose();
-
-        // Replace with second loader
-        Image.Register(ImageFileType.Tga, SecondLoader, null);
-
-        Image? result2;
-        unsafe
-        {
-            fixed (byte* ptr = garbage)
-                result2 = Image.Load((IntPtr)ptr, garbage.Length, true);
-        }
-        Assert.IsNotNull(result2, "Replacement loader should have returned a non-null image");
-        Assert.AreEqual(
-            2,
-            result2!.Description.Width,
-            "Replacement loader should return 2x2 image"
-        );
-        result2.Dispose();
-
-        // Clean up: replace with a loader that always returns null (no-op saver to avoid ArgumentNullException)
-        Image.Register(ImageFileType.Tga, (_, _, _, _) => null, (_, _, _, _) => { });
     }
 
     // -------------------------------------------------------------------------

@@ -7,21 +7,20 @@ namespace HelixToolkit.Nex.Textures;
 /// <summary>
 /// BMP image encoder. Supports <see cref="Format.RGBA_UN8"/> and <see cref="Format.BGRA_UN8"/>.
 /// </summary>
-public sealed class BmpEncoder : IImageDecoder
+public sealed class BmpEncoder : IImageEncoder
 {
     /// <summary>
     /// Shared singleton instance registered for encoding the BMP file type.
     /// </summary>
     public static readonly BmpEncoder Instance = new();
 
+    /// <inheritdoc/>
+    public IReadOnlyList<ImageFileType> FileTypes { get; } = [ImageFileType.Bmp];
+
     private BmpEncoder() { }
 
-    public Image? Decode(nint dataPointer, int dataSize, bool makeACopy, GCHandle? handle)
-    {
-        throw new NotSupportedException();
-    }
-
-    public void Save(PixelBuffer[] pixelBuffers, int count, ImageDescription description, Stream stream)
+    /// <inheritdoc/>
+    public void Save(PixelBuffer[] pixelBuffers, int count, ImageDescription description, Stream stream, ImageFileType fileType)
     {
         ArgumentNullException.ThrowIfNull(pixelBuffers);
         ArgumentNullException.ThrowIfNull(stream);

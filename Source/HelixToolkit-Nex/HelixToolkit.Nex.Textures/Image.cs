@@ -9,29 +9,6 @@ namespace HelixToolkit.Nex.Textures;
 /// </summary>
 public sealed class Image : IDisposable
 {
-    // ---- Delegate types for the pluggable loader/saver registry ----
-
-    /// <summary>
-    /// Decodes an image. Returns <c>null</c> if the loader does not recognize the data. See
-    /// <see cref="IImageDecoder.Decode"/> for the parameters.
-    /// </summary>
-    /// <remarks>
-    /// Loaders must never free the data or the handle. When <c>makeACopy</c> is true, the returned image
-    /// must not use the data, because it can become invalid as soon as the loader returns.
-    /// </remarks>
-    public delegate Image? ImageLoadDelegate(
-        IntPtr dataPointer,
-        int dataSize,
-        bool makeACopy,
-        GCHandle? handle
-    );
-    public delegate void ImageSaveDelegate(
-        PixelBuffer[] pixelBuffers,
-        int count,
-        ImageDescription description,
-        Stream imageStream
-    );
-
     // ---- Internal pixel buffer array ----
 
     /// <summary>
@@ -52,43 +29,25 @@ public sealed class Image : IDisposable
 
     private MipMapDescription[] _mipmapDescriptions = [];
 
-    // ---- Static constructor: register built-in codecs ----
+    // ---- Codec registry ----
+
+    private static readonly ImageCodecRegistry _registry = new();
 
     static Image()
     {
-        Register(ImageFileType.Dds, DDSCodec.LoadFromMemory, DDSCodec.SaveToStream);
+        // The last registered decoder is tried first. TGA files have no signature, so the TGA decoder
+        // can accept the data of other formats and must be tried last.
+        RegisterDecoder(TgaDecoder.Instance);
+        RegisterDecoder(TiffDecoder.Instance);
+        RegisterDecoder(SkiaSharpDecoder.Instance);
+        RegisterDecoder(DDSCodec.Instance);
 
-        // Register SkiaSharp for all raster formats it supports.
-        // Each entry shares the same decoder but uses a format-specific save delegate.
-        Register(
-            ImageFileType.Png,
-            SkiaSharpDecoder.Instance.Decode,
-            (pb, c, d, s) => SkiaSharpDecoder.SaveAs(pb, c, d, s, ImageFileType.Png)
-        );
-        Register(
-            ImageFileType.Jpg,
-            SkiaSharpDecoder.Instance.Decode,
-            (pb, c, d, s) => SkiaSharpDecoder.SaveAs(pb, c, d, s, ImageFileType.Jpg)
-        );
-
-        Register(
-            ImageFileType.Webp,
-            SkiaSharpDecoder.Instance.Decode,
-            (pb, c, d, s) => SkiaSharpDecoder.SaveAs(pb, c, d, s, ImageFileType.Webp)
-        );
-
-        // SkiaSharp supports decoding but not encoding these formats.
-        Register(ImageFileType.Bmp, SkiaSharpDecoder.Instance.Decode, BmpEncoder.Instance.Save);
-        Register(ImageFileType.Gif, SkiaSharpDecoder.Instance.Decode, null);
-
-        // Register extra decoders/encoders for the formats SkiaSharp doesn't support.
-        Register(ImageFileType.Tiff, TiffDecoder.Instance.Decode, TiffDecoder.Instance.Save);
-        Register(ImageFileType.Tga, TgaDecoder.Instance.Decode, TgaDecoder.Instance.Save);
+        RegisterEncoder(DDSCodec.Instance);
+        RegisterEncoder(SkiaSharpDecoder.Instance);
+        RegisterEncoder(BmpEncoder.Instance);
+        RegisterEncoder(TiffDecoder.Instance);
+        RegisterEncoder(TgaDecoder.Instance);
     }
-
-    // ---- Static loader/saver registry ----
-
-    private static readonly ImageLoaderRegistry _registry = new();
 
     // ---- Buffer ownership fields ----
 
@@ -121,14 +80,18 @@ public sealed class Image : IDisposable
     public static long MaxDecodedSizeInBytes { get; set; } = 1L << 30;
 
     /// <summary>
-    /// Checks that an image decoded to four bytes per pixel has valid dimensions and respects
-    /// <see cref="MaxDecodedSizeInBytes"/>.
+    /// Checks that a decoded image has valid dimensions and respects <see cref="MaxDecodedSizeInBytes"/>.
+    /// Decoders call this before they allocate the pixels.
     /// </summary>
-    internal static bool IsDecodableSize(int width, int height)
+    /// <param name="width">Width in pixels.</param>
+    /// <param name="height">Height in pixels.</param>
+    /// <param name="bytesPerPixel">Size of a decoded pixel, for example 16 for RGBA_F32.</param>
+    public static bool IsDecodableSize(int width, int height, int bytesPerPixel = 4)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bytesPerPixel);
         return width > 0
             && height > 0
-            && (long)width * height <= Math.Min(MaxDecodedSizeInBytes, int.MaxValue) / 4;
+            && (long)width * height <= Math.Min(MaxDecodedSizeInBytes, int.MaxValue) / bytesPerPixel;
     }
 
     // ---- Constructors ----
@@ -139,11 +102,10 @@ public sealed class Image : IDisposable
         ImageDescription description,
         IntPtr dataPointer,
         int offset,
-        GCHandle? handle,
         PitchFlags pitchFlags = PitchFlags.None
     )
     {
-        Initialize(description, dataPointer, offset, handle, pitchFlags);
+        Initialize(description, dataPointer, offset, pitchFlags);
     }
 
     // ---- IDisposable ----
@@ -221,7 +183,7 @@ public sealed class Image : IDisposable
 
     /// <summary>Creates a new Image from an <see cref="ImageDescription"/> using an existing data pointer.</summary>
     public static Image New(ImageDescription description, IntPtr dataPointer) =>
-        new Image(description, dataPointer, 0, null);
+        new Image(description, dataPointer, 0);
 
     /// <summary>Creates a new 2D image.</summary>
     public static Image New2D(
@@ -252,8 +214,7 @@ public sealed class Image : IDisposable
                 arraySize
             ),
             dataPointer,
-            0,
-            null
+            0
         );
 
     /// <summary>Creates a new cube image (arraySize = 6).</summary>
@@ -278,8 +239,7 @@ public sealed class Image : IDisposable
                 6
             ),
             dataPointer,
-            0,
-            null
+            0
         );
 
     /// <summary>
@@ -381,8 +341,7 @@ public sealed class Image : IDisposable
                 1
             ),
             dataPointer,
-            0,
-            null
+            0
         );
 
     private static ImageDescription CreateDescription(
@@ -405,20 +364,37 @@ public sealed class Image : IDisposable
             MipLevels = mipMapCount,
         };
 
-    // ---- Loader/saver registry ----
+    // ---- Codec registration ----
 
     /// <summary>
-    /// Registers a loader and/or saver for the specified image file type.
-    /// At least one of <paramref name="loader"/> or <paramref name="saver"/> must be non-null.
+    /// Registers a decoder. It is tried before all decoders registered earlier, including the built-in
+    /// ones, so it can also replace the decoder of a built-in format.
     /// </summary>
-    public static void Register(
-        ImageFileType type,
-        ImageLoadDelegate? loader,
-        ImageSaveDelegate? saver
-    )
-    {
-        _registry.Register(type, loader, saver);
-    }
+    /// <remarks>
+    /// Registering a decoder again has no effect and does not change the order. This method is thread-safe.
+    /// </remarks>
+    public static void RegisterDecoder(IImageDecoder decoder) => _registry.RegisterDecoder(decoder);
+
+    /// <summary>Removes a decoder. This method is thread-safe.</summary>
+    /// <returns><c>false</c> if the decoder is not registered.</returns>
+    public static bool UnregisterDecoder(IImageDecoder decoder) => _registry.UnregisterDecoder(decoder);
+
+    /// <summary>
+    /// Registers an encoder for all of its <see cref="IImageEncoder.FileTypes"/>. It is used instead of the
+    /// encoders registered earlier for these types, including the built-in ones.
+    /// </summary>
+    /// <remarks>
+    /// Registering an encoder again has no effect and does not change the order. This method is thread-safe.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The encoder has no file types.</exception>
+    public static void RegisterEncoder(IImageEncoder encoder) => _registry.RegisterEncoder(encoder);
+
+    /// <summary>
+    /// Removes an encoder. The encoders registered earlier for its file types are used again. This method
+    /// is thread-safe.
+    /// </summary>
+    /// <returns><c>false</c> if the encoder is not registered.</returns>
+    public static bool UnregisterEncoder(IImageEncoder encoder) => _registry.UnregisterEncoder(encoder);
 
     // ---- Loading ----
 
@@ -432,22 +408,24 @@ public sealed class Image : IDisposable
         if (size > (85 * 1024))
         {
             var handle = GCHandle.Alloc(buffer, GCHandleType.Pinned);
-            Image? image = null;
+            var imageOwnsHandle = false;
             try
             {
                 var data = handle.AddrOfPinnedObject();
-                image = Load(data, size, false, handle);
-                if (image is { _handle: null } && image._buffer >= data && image._buffer < data + size)
+                var image = Load(data, size, false);
+                if (image is not null && image._buffer >= data && image._buffer < data + size)
                 {
-                    // The loader wrapped the data without taking the handle
+                    // The image uses the array directly, so it must stay pinned until the image is disposed
                     image._handle = handle;
+                    imageOwnsHandle = true;
                 }
                 return image;
             }
             finally
             {
-                // Most decoders copy the pixels, and unknown or invalid data yields no image
-                if (image?._handle == null)
+                // Most decoders copy the pixels, and unknown or invalid data yields no image. The image can
+                // also own the handle of another array, if its decoder unpacked the data and loaded that.
+                if (!imageOwnsHandle)
                 {
                     handle.Free();
                 }
@@ -457,13 +435,27 @@ public sealed class Image : IDisposable
         unsafe
         {
             fixed (void* pbuffer = buffer)
-                return Load((IntPtr)pbuffer, size, true, null);
+                return Load((IntPtr)pbuffer, size, true);
         }
     }
 
     /// <summary>Loads an image from a stream.</summary>
     public static Image? Load(Stream imageStream)
     {
+        ArgumentNullException.ThrowIfNull(imageStream);
+
+        // Read into an array of the right size if possible, instead of growing and copying one
+        if (imageStream.CanSeek)
+        {
+            var remaining = imageStream.Length - imageStream.Position;
+            if (remaining > 0 && remaining <= Array.MaxLength)
+            {
+                var data = new byte[remaining];
+                var read = imageStream.ReadAtLeast(data, data.Length, throwOnEndOfStream: false);
+                return Load(read == data.Length ? data : data[..read]);
+            }
+        }
+
         using var ms = new MemoryStream();
         imageStream.CopyTo(ms);
         return Load(ms.ToArray());
@@ -489,26 +481,39 @@ public sealed class Image : IDisposable
     /// <returns>The image, or <c>null</c> if no decoder can load the data.</returns>
     /// <exception cref="InvalidOperationException">The data is an invalid or unsupported DDS file.</exception>
     public static Image? Load(IntPtr dataPointer, int dataSize, bool makeACopy = false) =>
-        Load(dataPointer, dataSize, makeACopy, null);
-
-    internal static Image? Load(IntPtr dataPointer, int dataSize, bool makeACopy, GCHandle? handle)
-    {
-        return _registry.Load(dataPointer, dataSize, makeACopy, handle);
-    }
+        _registry.Load(dataPointer, dataSize, makeACopy);
 
     // ---- Saving ----
 
     /// <summary>Saves this image to a stream in the specified format.</summary>
+    /// <exception cref="NotSupportedException">No encoder is registered for the file type.</exception>
     public void Save(Stream imageStream, ImageFileType fileType)
     {
-        _registry.Save(fileType, PixelBuffers, PixelBuffers.Length, Description, imageStream);
+        var encoder = _registry.GetEncoder(fileType);
+        encoder.Save(PixelBuffers, PixelBuffers.Length, Description, imageStream, fileType);
     }
 
-    /// <summary>Saves this image to a file in the specified format.</summary>
+    /// <summary>Saves this image to a file in the specified format, replacing an existing file.</summary>
+    /// <remarks>If saving fails, an existing file is not changed.</remarks>
+    /// <exception cref="NotSupportedException">No encoder is registered for the file type.</exception>
     public void Save(string fileName, ImageFileType fileType)
     {
-        using var stream = File.OpenWrite(fileName);
-        Save(stream, fileType);
+        // Write a temporary file first, so that an existing file is kept if saving fails
+        var path = Path.GetFullPath(fileName);
+        var temporaryPath = Path.Join(Path.GetDirectoryName(path), Path.GetRandomFileName());
+        try
+        {
+            using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.ReadWrite))
+            {
+                Save(stream, fileType);
+            }
+            File.Move(temporaryPath, path, overwrite: true);
+        }
+        catch
+        {
+            File.Delete(temporaryPath);
+            throw;
+        }
     }
 
     // ---- Internal initialization ----
@@ -517,11 +522,9 @@ public sealed class Image : IDisposable
         ImageDescription description,
         IntPtr dataPointer,
         int offset,
-        GCHandle? handle,
         PitchFlags pitchFlags = PitchFlags.None
     )
     {
-        _handle = handle;
         description = ValidateDescription(description);
 
         // Calculate image array layout

@@ -13,22 +13,32 @@ namespace HelixToolkit.Nex.Textures;
 /// <para>All images are decoded to <see cref="Format.RGBA_UN8"/> (Rgba32) for maximum compatibility.</para>
 /// <para>
 /// Encoding supports all pixel formats that have a matching value in <see cref="SKColorType"/>.
-/// Save() defaults to saving a PNG image. Use SaveAs() to save JPG or WebP instead.
 /// </para>
 /// </remarks>
-public sealed class SkiaSharpDecoder : IImageDecoder
+public sealed class SkiaSharpDecoder : IImageDecoder, IImageEncoder
 {
     /// <summary>
     /// Shared singleton instance registered for all supported file types.
     /// </summary>
     public static readonly SkiaSharpDecoder Instance = new();
 
+    private static readonly Dictionary<ImageFileType, SKEncodedImageFormat> _encodedFormats = new()
+    {
+        [ImageFileType.Png] = SKEncodedImageFormat.Png,
+        [ImageFileType.Jpg] = SKEncodedImageFormat.Jpeg,
+        [ImageFileType.Webp] = SKEncodedImageFormat.Webp,
+    };
+
     private static readonly ILogger _logger = LogManager.Create<SkiaSharpDecoder>();
 
     private SkiaSharpDecoder() { }
 
     /// <inheritdoc/>
-    public unsafe Image? Decode(IntPtr dataPointer, int dataSize, bool makeACopy, GCHandle? handle)
+    public IReadOnlyList<ImageFileType> FileTypes { get; } =
+        [ImageFileType.Png, ImageFileType.Jpg, ImageFileType.Webp];
+
+    /// <inheritdoc/>
+    public unsafe Image? Decode(IntPtr dataPointer, int dataSize, bool makeACopy)
     {
         if (dataPointer == IntPtr.Zero || dataSize <= 0)
         {
@@ -70,41 +80,34 @@ public sealed class SkiaSharpDecoder : IImageDecoder
         PixelBuffer[] pixelBuffers,
         int count,
         ImageDescription description,
-        Stream stream
+        Stream stream,
+        ImageFileType fileType
     )
     {
         ArgumentNullException.ThrowIfNull(pixelBuffers);
         ArgumentNullException.ThrowIfNull(stream);
 
-        SaveAs(pixelBuffers, count, description, stream, ImageFileType.Png);
-    }
-
-    internal static void SaveAs(
-        PixelBuffer[] pixelBuffers,
-        int count,
-        ImageDescription description,
-        Stream stream,
-        ImageFileType fileType
-    )
-    {
         if (count == 0 || pixelBuffers.Length == 0)
         {
             throw new ArgumentException("No pixel buffers to save");
         }
 
-        var encodedFormat = fileType switch
+        if (!_encodedFormats.TryGetValue(fileType, out var encodedFormat))
         {
-            ImageFileType.Png => SKEncodedImageFormat.Png,
-            ImageFileType.Jpg => SKEncodedImageFormat.Jpeg,
-            ImageFileType.Webp => SKEncodedImageFormat.Webp,
-            _ => SKEncodedImageFormat.Png,
-        };
+            throw new NotSupportedException($"SkiaSharp cannot save file type {fileType}");
+        }
 
         // Save mip0 of the first array slice
         var pb = pixelBuffers[0];
         using var bitmap = ConvertToSKBitmap(pb);
 
-        bitmap.Encode(stream, encodedFormat, 100);
+        // Fails for example if the image is larger than the file type allows
+        if (!bitmap.Encode(stream, encodedFormat, 100))
+        {
+            throw new InvalidOperationException(
+                $"SkiaSharp failed to save an image of {pb.Width}x{pb.Height} pixels as {fileType}"
+            );
+        }
     }
 
     // -------------------------------------------------------------------------

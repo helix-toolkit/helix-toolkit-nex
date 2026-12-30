@@ -17,13 +17,15 @@ This package integrates seamlessly with the HelixToolkit-Nex engine, leveraging 
 
 | Type                 | Description                                                                      |
 | -------------------- | -------------------------------------------------------------------------------- |
-| `BmpEncoder`         | Sealed BMP encoder (`Instance` singleton). Saves 32-bit RGBA/BGRA; decoding throws `NotSupportedException`. |
+| `BmpEncoder`         | Sealed BMP encoder (`Instance` singleton). Saves 32-bit RGBA/BGRA. |
 | `ChannelComponent`   | Enum identifying a single color channel within a pixel.                          |
 | `ChannelSource`      | Abstract class describing the source of a channel value for texture combination. |
-| `DDSCodec`           | Internal static class for handling DDS image format encoding and decoding.       |
-| `IImageDecoder`      | Interface for pluggable image decoders/encoders.                                 |
+| `DDSCodec`           | Internal class for handling DDS image format encoding and decoding.       |
+| `IImageDecoder`      | Interface for image decoders, registered with `Image.RegisterDecoder`.           |
+| `IImageEncoder`      | Interface for image encoders, registered with `Image.RegisterEncoder`.           |
 | `Image`              | Class representing a CPU-side container for pixel data.                          |
 | `ImageDescription`   | Struct describing the dimensions, format, and layout of a texture image.         |
+| `ImageFileType`      | Identifies a file format by a string ID. Create new values for custom formats.   |
 | `OmrTextureCombiner` | Class for combining multiple PBR source images into a single OMR texture.        |
 | `PitchCalculator`    | Static utility for computing row pitch, slice pitch, and mipmap level counts.    |
 | `TextureCreator`     | Static utility for creating GPU textures from CPU-side image data.               |
@@ -74,6 +76,48 @@ finally
     Marshal.FreeHGlobal(buffer);
 }
 ```
+
+### Adding Custom Formats
+
+Implement `IImageDecoder` to load a format and `IImageEncoder` to save it, then register them once at startup. Both can be the same class.
+
+```csharp
+public sealed class QoiCodec : IImageDecoder, IImageEncoder
+{
+    public static readonly ImageFileType FileType = new("Qoi");
+
+    public IReadOnlyList<ImageFileType> FileTypes { get; } = [FileType];
+
+    public unsafe Image? Decode(IntPtr dataPointer, int dataSize, bool makeACopy)
+    {
+        var data = new ReadOnlySpan<byte>((void*)dataPointer, dataSize);
+        if (!data.StartsWith("qoif"u8))
+        {
+            return null; // Not this format: the next decoder is tried
+        }
+
+        // Read the size, check it with Image.IsDecodableSize(width, height, bytesPerPixel), then create and fill the image
+    }
+
+    public void Save(PixelBuffer[] pixelBuffers, int count, ImageDescription description, Stream stream, ImageFileType fileType)
+    {
+        // Write the image to the stream
+    }
+}
+
+var codec = new QoiCodec();
+Image.RegisterDecoder(codec);
+Image.RegisterEncoder(codec);
+
+using Image? image = Image.Load("texture.qoi");
+image?.Save("copy.qoi", QoiCodec.FileType);
+```
+
+- `Image.Load` detects the format from the data, not from the file name. The decoder registered last is tried first, so custom decoders can also replace the built-in ones.
+- A decoder should check the signature of the data and return `null` if it does not match. An exception ends loading without trying other decoders.
+- The encoder registered last for a file type is used.
+- `Image.UnregisterDecoder` and `Image.UnregisterEncoder` remove a codec. The ones registered before it are used again.
+- Registration is thread-safe. Codecs must be thread-safe too, because images can be loaded on several threads.
 
 ### Accessing Pixel Rows
 
