@@ -31,6 +31,8 @@ The repository package is a critical component of the HelixToolkit.Nex engine, r
 
 ## Usage Examples
 
+DDS and TGA files load without further setup. PNG, JPG, WebP, BMP and GIF files need the `HelixToolkit.Nex.Textures.SkiaSharp` package and a call to `SkiaSharpCodec.Register()` at startup, TIFF files `HelixToolkit.Nex.Textures.Tiff` and `TiffCodec.Register()`.
+
 ### Caching a Texture from a Stream
 
 ```csharp

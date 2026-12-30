@@ -47,7 +47,7 @@
     </ItemGroup>
     <ItemGroup>
         <EmbeddedResource Include="Assets\*.json" />
-        <EmbeddedResource Include="Assets\*.png" />
+        <EmbeddedResource Include="Assets\*.dds.gz" />
         <EmbeddedResource Include="Assets\SMAA\*.dds" />
     </ItemGroup>
     <ItemGroup>

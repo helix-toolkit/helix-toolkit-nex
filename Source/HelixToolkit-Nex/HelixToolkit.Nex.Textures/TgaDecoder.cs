@@ -27,7 +27,8 @@ public sealed class TgaDecoder : IImageDecoder, IImageEncoder
 
     private const int TgaHeaderSize = 18;
 
-    private static readonly ILogger _logger = LogManager.Create<TgaDecoder>();
+    // Created on use, because codecs are registered before most apps set LogManager.Factory
+    private static ILogger Logger => LogManager.Create<TgaDecoder>();
 
     private TgaDecoder() { }
 
@@ -39,13 +40,21 @@ public sealed class TgaDecoder : IImageDecoder, IImageEncoder
             return null;
         }
 
-        // The header stores the width and height as 16-bit integers at offsets 12 and 14.
         var header = new ReadOnlySpan<byte>((void*)dataPointer, TgaHeaderSize);
+
+        // TGA files have no signature, and data that no other decoder recognizes ends up here. Check the color
+        // map type and the image type, so that such data is not reported as a TGA image below.
+        if (header[1] > 1 || header[2] is not (1 or 2 or 3 or 9 or 10 or 11))
+        {
+            return null;
+        }
+
+        // The header stores the width and height as 16-bit integers at offsets 12 and 14.
         int width = BinaryPrimitives.ReadUInt16LittleEndian(header[12..]);
         int height = BinaryPrimitives.ReadUInt16LittleEndian(header[14..]);
         if (!Image.IsDecodableSize(width, height))
         {
-            _logger.LogWarning(
+            Logger.LogWarning(
                 "Rejected a TGA image of {WIDTH}x{HEIGHT} pixels: invalid, or larger than Image.MaxDecodedSizeInBytes.",
                 width,
                 height

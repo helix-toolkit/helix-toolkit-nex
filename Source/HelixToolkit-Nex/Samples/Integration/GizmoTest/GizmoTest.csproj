@@ -14,6 +14,7 @@
         <ProjectReference Include="..\..\..\HelixToolkit.Nex.Graphics.Vulkan\HelixToolkit.Nex.Graphics.Vulkan.csproj" />
         <ProjectReference Include="..\..\..\HelixToolkit.Nex.Graphics\HelixToolkit.Nex.Graphics.csproj" />
         <ProjectReference Include="..\..\..\HelixToolkit.Nex.ImGui\HelixToolkit.Nex.ImGui.csproj" />
+        <ProjectReference Include="..\..\..\HelixToolkit.Nex.Textures.SkiaSharp\HelixToolkit.Nex.Textures.SkiaSharp.csproj" />
         <ProjectReference Include="..\..\Application\Application.csproj" />
     </ItemGroup>
 </Project>

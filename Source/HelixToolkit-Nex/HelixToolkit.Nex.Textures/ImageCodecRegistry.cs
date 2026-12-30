@@ -34,6 +34,9 @@ internal sealed class ImageCodecRegistry
         }
     }
 
+    /// <summary>Checks if a decoder with the given full type name is registered.</summary>
+    public bool HasDecoder(string typeName) => _decoders.Any(d => d.GetType().FullName == typeName);
+
     /// <summary>Adds an encoder before all others, or does nothing if it is already registered.</summary>
     public void RegisterEncoder(IImageEncoder encoder)
     {
@@ -85,7 +88,9 @@ internal sealed class ImageCodecRegistry
                 return encoder;
             }
         }
-        throw new NotSupportedException($"No encoder registered for file type {fileType}");
+        // SkiaSharp cannot save GIF files
+        var hint = fileType == ImageFileType.Gif ? null : CodecPackages.GetHint(fileType);
+        throw new NotSupportedException($"No encoder registered for file type {fileType}. {hint}".TrimEnd());
     }
 
     private static T[] Add<T>(T[] codecs, T codec)

@@ -128,7 +128,9 @@
   <Project Path="HelixToolkit.Nex.Shaders.Tests/HelixToolkit.Nex.Shaders.Tests.csproj" />
   <Project Path="HelixToolkit.Nex.Shaders/HelixToolkit.Nex.Shaders.csproj" />
   <Project Path="HelixToolkit.Nex.Tests/HelixToolkit.Nex.Tests.csproj" />
+  <Project Path="HelixToolkit.Nex.Textures.SkiaSharp/HelixToolkit.Nex.Textures.SkiaSharp.csproj" />
   <Project Path="HelixToolkit.Nex.Textures.Tests/HelixToolkit.Nex.Textures.Tests.csproj" />
+  <Project Path="HelixToolkit.Nex.Textures.Tiff/HelixToolkit.Nex.Textures.Tiff.csproj" />
   <Project Path="HelixToolkit.Nex.Textures/HelixToolkit.Nex.Textures.csproj" />
   <Project Path="HelixToolkit.Nex.WinUI/HelixToolkit.Nex.WinUI.csproj">
     <Build Solution="LinuxDebug|Any CPU" Project="false" />

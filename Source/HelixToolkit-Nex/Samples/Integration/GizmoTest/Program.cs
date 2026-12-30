@@ -1,9 +1,13 @@
 using HelixToolkit.Nex;
 using HelixToolkit.Nex.Graphics.Vulkan;
 using HelixToolkit.Nex.Sample.Application;
+using HelixToolkit.Nex.Textures;
 using ImGuiNET;
 using Microsoft.Extensions.Logging;
 using SDL3;
+
+// The light icons are PNG images
+SkiaSharpCodec.Register();
 
 using var app = new GizmoApp();
 app.Run();
