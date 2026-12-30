@@ -71,6 +71,23 @@ if (image != null)
 }
 ```
 
+### Loading or Throwing
+
+`Image.LoadOrThrow` loads an image from a file or stream, and throws an `InvalidOperationException` instead of returning `null`. The message names the codec package if the format needs one.
+
+```csharp
+try
+{
+    using Image image = Image.LoadOrThrow("texture.png");
+    // Use the image here
+}
+catch (InvalidOperationException ex)
+{
+    // For example: no SkiaSharp codec is registered for PNG files
+    Console.WriteLine(ex.Message);
+}
+```
+
 ### Loading from Unmanaged Memory
 
 `Image.Load(IntPtr, int, bool)` never frees the buffer it is given. The caller keeps ownership in all cases, including when loading returns `null` or throws. With `makeACopy: false` (the default), the image may use the buffer directly, so keep it valid until the image is disposed.
@@ -254,3 +271,5 @@ These configurations allow for building and testing the package on Linux environ
 ## Target Framework
 
 The package now targets `.NET 10.0`, ensuring compatibility with the latest features and improvements in the .NET ecosystem.
+
+```
