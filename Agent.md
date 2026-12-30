@@ -52,7 +52,8 @@ Packages are layered bottom-up. Lower layers never depend on higher ones.
 **Resource + shader systems**
 - `HelixToolkit.Nex.Shaders` — GLSL shader sources (`.vert`/`.frag`/`.comp` under `Vert/`, `Frag/`, `Compute/`, plus `HxHeaders/`), shader generation, compilation (`ShaderCompiler`), and caching.
 - `HelixToolkit.Nex.CodeGen` — **Roslyn source generators**. Generates C# structs from GLSL structs annotated with `@code_gen` (ensuring CPU/GPU layout match) and observable properties from `[Observable]` fields. Do not hand-edit generated structs; edit the GLSL or the generator.
-- `HelixToolkit.Nex.Textures` — texture loading/decoding.
+- `HelixToolkit.Nex.Textures` — texture loading/decoding. Loads DDS and TGA itself.
+- `HelixToolkit.Nex.Textures.SkiaSharp`, `HelixToolkit.Nex.Textures.Tiff` — optional codec packages, registered by the app with `SkiaSharpCodec.Register()` / `TiffCodec.Register()`. Libraries must not depend on them, so embed DDS or TGA textures, not PNG.
 - `HelixToolkit.Nex.Repository` — thread-safe LRU caches for textures, shaders, samplers (`TextureRepository`, `ShaderRepository`, `SamplerRepository`; `TextureRef`/`SamplerRef` wrappers).
 
 **Geometry + assets**

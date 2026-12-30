@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using HelixToolkit.Nex.Graphics;
+using Microsoft.Extensions.Logging;
 
 namespace HelixToolkit.Nex.Textures;
 
@@ -31,6 +32,9 @@ public sealed class Image : IDisposable
 
     // ---- Codec registry ----
 
+    // Created on use, because codecs are registered before most apps set LogManager.Factory
+    private static ILogger Logger => LogManager.Create<Image>();
+
     private static readonly ImageCodecRegistry _registry = new();
 
     static Image()
@@ -38,14 +42,10 @@ public sealed class Image : IDisposable
         // The last registered decoder is tried first. TGA files have no signature, so the TGA decoder
         // can accept the data of other formats and must be tried last.
         RegisterDecoder(TgaDecoder.Instance);
-        RegisterDecoder(TiffDecoder.Instance);
-        RegisterDecoder(SkiaSharpDecoder.Instance);
         RegisterDecoder(DDSCodec.Instance);
 
         RegisterEncoder(DDSCodec.Instance);
-        RegisterEncoder(SkiaSharpDecoder.Instance);
         RegisterEncoder(BmpEncoder.Instance);
-        RegisterEncoder(TiffDecoder.Instance);
         RegisterEncoder(TgaDecoder.Instance);
     }
 
@@ -69,7 +69,7 @@ public sealed class Image : IDisposable
     public IntPtr DataPointer => _buffer == IntPtr.Zero ? IntPtr.Zero : PixelBuffers[0].DataPointer;
 
     /// <summary>
-    /// The largest decoded size, in bytes, the TIFF, TGA and SkiaSharp decoders accept. Larger images
+    /// The largest decoded size, in bytes, the TGA, TIFF and SkiaSharp decoders accept. Larger images
     /// are rejected before their pixels are allocated, because a tiny compressed file can declare huge
     /// dimensions. Defaults to 1 GiB (16384 x 16384 RGBA8).
     /// </summary>
@@ -398,8 +398,61 @@ public sealed class Image : IDisposable
 
     // ---- Loading ----
 
+    // Load returns null if there is no decoder. A null result is easy to miss, so if the data needs a codec
+    // package, a warning tells which one. LoadOrThrow has the same text in its exception.
+
     /// <summary>Loads an image from a managed byte array.</summary>
-    public static Image? Load(byte[] buffer)
+    /// <returns>
+    /// The image, or <c>null</c> if no registered decoder can load the data. This package itself only loads
+    /// DDS and TGA files. Other formats need a codec package, or a decoder registered with
+    /// <see cref="RegisterDecoder"/>.
+    /// </returns>
+    public static Image? Load(byte[] buffer) => WarnIfNull(LoadCore(buffer), buffer);
+
+    /// <summary>Loads an image from a stream.</summary>
+    /// <inheritdoc cref="Load(byte[])" path="/returns"/>
+    public static Image? Load(Stream imageStream) => Load(ReadToEnd(imageStream));
+
+    /// <summary>Loads an image from a file.</summary>
+    /// <inheritdoc cref="Load(byte[])" path="/returns"/>
+    public static Image? Load(string fileName) => Load(File.ReadAllBytes(fileName));
+
+    /// <summary>Loads an image from a stream, or throws if no registered decoder can load the data.</summary>
+    /// <exception cref="InvalidOperationException">
+    /// The data cannot be loaded. If its format needs a codec package, the message names it.
+    /// </exception>
+    public static Image LoadOrThrow(Stream imageStream)
+    {
+        var data = ReadToEnd(imageStream);
+        return LoadCore(data)
+            ?? throw new InvalidOperationException(
+                $"Failed to load image from stream. {CodecPackages.GetLoadError(data, _registry)}"
+            );
+    }
+
+    /// <summary>Loads an image from a file, or throws if no registered decoder can load the data.</summary>
+    /// <exception cref="InvalidOperationException">
+    /// The data cannot be loaded. If its format needs a codec package, the message names it.
+    /// </exception>
+    public static Image LoadOrThrow(string fileName)
+    {
+        var data = File.ReadAllBytes(fileName);
+        return LoadCore(data)
+            ?? throw new InvalidOperationException(
+                $"Failed to load image from file '{fileName}'. {CodecPackages.GetLoadError(data, _registry)}"
+            );
+    }
+
+    private static Image? WarnIfNull(Image? image, ReadOnlySpan<byte> data)
+    {
+        if (image is null && CodecPackages.Detect(data) is not null)
+        {
+            Logger.LogWarning("{MESSAGE}", CodecPackages.GetLoadError(data, _registry));
+        }
+        return image;
+    }
+
+    private static Image? LoadCore(byte[] buffer)
     {
         ArgumentNullException.ThrowIfNull(buffer);
         var size = buffer.Length;
@@ -412,7 +465,7 @@ public sealed class Image : IDisposable
             try
             {
                 var data = handle.AddrOfPinnedObject();
-                var image = Load(data, size, false);
+                var image = _registry.Load(data, size, false);
                 if (image is not null && image._buffer >= data && image._buffer < data + size)
                 {
                     // The image uses the array directly, so it must stay pinned until the image is disposed
@@ -435,12 +488,11 @@ public sealed class Image : IDisposable
         unsafe
         {
             fixed (void* pbuffer = buffer)
-                return Load((IntPtr)pbuffer, size, true);
+                return _registry.Load((IntPtr)pbuffer, size, true);
         }
     }
 
-    /// <summary>Loads an image from a stream.</summary>
-    public static Image? Load(Stream imageStream)
+    private static byte[] ReadToEnd(Stream imageStream)
     {
         ArgumentNullException.ThrowIfNull(imageStream);
 
@@ -452,20 +504,13 @@ public sealed class Image : IDisposable
             {
                 var data = new byte[remaining];
                 var read = imageStream.ReadAtLeast(data, data.Length, throwOnEndOfStream: false);
-                return Load(read == data.Length ? data : data[..read]);
+                return read == data.Length ? data : data[..read];
             }
         }
 
         using var ms = new MemoryStream();
         imageStream.CopyTo(ms);
-        return Load(ms.ToArray());
-    }
-
-    /// <summary>Loads an image from a file.</summary>
-    public static Image? Load(string fileName)
-    {
-        var data = File.ReadAllBytes(fileName);
-        return Load(data);
+        return ms.ToArray();
     }
 
     /// <summary>Loads an image from an unmanaged memory pointer.</summary>
@@ -480,8 +525,12 @@ public sealed class Image : IDisposable
     /// </param>
     /// <returns>The image, or <c>null</c> if no decoder can load the data.</returns>
     /// <exception cref="InvalidOperationException">The data is an invalid or unsupported DDS file.</exception>
-    public static Image? Load(IntPtr dataPointer, int dataSize, bool makeACopy = false) =>
-        _registry.Load(dataPointer, dataSize, makeACopy);
+    public static unsafe Image? Load(IntPtr dataPointer, int dataSize, bool makeACopy = false)
+    {
+        var image = _registry.Load(dataPointer, dataSize, makeACopy);
+        var size = dataPointer == IntPtr.Zero ? 0 : Math.Max(dataSize, 0);
+        return WarnIfNull(image, new ReadOnlySpan<byte>((void*)dataPointer, size));
+    }
 
     // ---- Saving ----
 

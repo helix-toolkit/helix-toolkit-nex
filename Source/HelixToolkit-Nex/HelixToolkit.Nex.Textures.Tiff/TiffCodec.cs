@@ -39,7 +39,7 @@ using Microsoft.Extensions.Logging;
 namespace HelixToolkit.Nex.Textures;
 
 /// <summary>
-/// TIFF image decoder/encoder backed by LibTiff.NET.
+/// TIFF image codec backed by LibTiff.NET. Call <see cref="Register"/> at startup to use it.
 /// </summary>
 /// <remarks>
 /// <para>All images are decoded to <see cref="Format.RGBA_UN8"/> (Rgba32) for maximum compatibility.</para>
@@ -48,21 +48,32 @@ namespace HelixToolkit.Nex.Textures;
 /// Two-channel formats are expanded to RGB.
 /// </para>
 /// </remarks>
-public sealed class TiffDecoder : IImageDecoder, IImageEncoder
+public sealed class TiffCodec : IImageDecoder, IImageEncoder
 {
     /// <summary>
-    /// Shared singleton instance registered for the TIFF file type.
+    /// Shared singleton instance. Use <see cref="Register"/> to register it.
     /// </summary>
-    public static readonly TiffDecoder Instance = new();
+    public static readonly TiffCodec Instance = new();
 
     /// <inheritdoc/>
     public IReadOnlyList<ImageFileType> FileTypes { get; } = [ImageFileType.Tiff];
 
-    private static readonly ILogger _logger = LogManager.Create<TiffDecoder>();
+    // Created on use, because codecs are registered before most apps set LogManager.Factory
+    private static ILogger Logger => LogManager.Create<TiffCodec>();
 
     private const int SignatureSize = 4;
 
-    private TiffDecoder() { }
+    private TiffCodec() { }
+
+    /// <summary>
+    /// Registers this codec for loading and saving TIFF images. Call it once at startup, before the first
+    /// image is loaded. Calling it again has no effect.
+    /// </summary>
+    public static void Register()
+    {
+        Image.RegisterDecoder(Instance);
+        Image.RegisterEncoder(Instance);
+    }
 
     /// <inheritdoc/>
     public unsafe Image? Decode(nint dataPointer, int dataSize, bool makeACopy)
@@ -88,7 +99,7 @@ public sealed class TiffDecoder : IImageDecoder, IImageEncoder
         catch (Exception ex)
         {
             // LibTiff.NET throws various exception types on malformed data.
-            _logger.LogWarning(ex, "Failed to decode a TIFF image.");
+            Logger.LogWarning(ex, "Failed to decode a TIFF image.");
             return null;
         }
     }
@@ -169,7 +180,7 @@ public sealed class TiffDecoder : IImageDecoder, IImageEncoder
         var height = heightField[0].ToInt();
         if (!Image.IsDecodableSize(width, height))
         {
-            _logger.LogWarning(
+            Logger.LogWarning(
                 "Rejected a TIFF image of {WIDTH}x{HEIGHT} pixels: invalid, or larger than Image.MaxDecodedSizeInBytes.",
                 width,
                 height
@@ -958,5 +969,17 @@ public sealed class TiffDecoder : IImageDecoder, IImageEncoder
             offset4 += bufferShift;
             rasterOffset += rasterShift;
         }
+    }
+
+    /// <summary>
+    /// A pixel in RGBA byte order.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    private struct Rgba8Pixel
+    {
+        public byte R;
+        public byte G;
+        public byte B;
+        public byte A;
     }
 }

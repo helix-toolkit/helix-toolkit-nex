@@ -53,13 +53,22 @@ public sealed class OmrTextureCombiner
     /// <param name="filePath">The file path of the source image.</param>
     /// <param name="channel">The color channel to read from the source image.</param>
     /// <returns>This builder instance for method chaining.</returns>
-    /// <exception cref="ArgumentException">Thrown when the image fails to load from the specified path.</exception>
+    /// <exception cref="FileLoadException">Thrown when the image fails to load from the specified path.</exception>
     public OmrTextureCombiner WithOcclusion(string filePath, ChannelComponent channel)
     {
-        var image = Image.Load(filePath);
-        return image is null
-            ? throw new FileLoadException($"Failed to load image from path: {filePath}", filePath)
-            : WithOcclusion(image, channel);
+        return WithOcclusion(LoadImage(filePath), channel);
+    }
+
+    private static Image LoadImage(string filePath)
+    {
+        try
+        {
+            return Image.LoadOrThrow(filePath);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new FileLoadException(ex.Message, filePath, ex);
+        }
     }
 
     // ---- Metallic (G output channel) ----
@@ -98,10 +107,7 @@ public sealed class OmrTextureCombiner
     /// <exception cref="FileLoadException">Thrown if the image cannot be loaded from the specified <paramref name="filePath"/>.</exception>
     public OmrTextureCombiner WithMetallic(string filePath, ChannelComponent channel)
     {
-        var image = Image.Load(filePath);
-        return image is null
-            ? throw new FileLoadException($"Failed to load image from path: {filePath}", filePath)
-            : WithMetallic(image, channel);
+        return WithMetallic(LoadImage(filePath), channel);
     }
 
     // ---- Roughness (B output channel) ----
@@ -140,10 +146,7 @@ public sealed class OmrTextureCombiner
     /// <exception cref="FileLoadException">Thrown if the image cannot be loaded from the specified <paramref name="filePath"/>.</exception>
     public OmrTextureCombiner WithRoughness(string filePath, ChannelComponent channel)
     {
-        var image = Image.Load(filePath);
-        return image is null
-            ? throw new FileLoadException($"Failed to load image from path: {filePath}", filePath)
-            : WithRoughness(image, channel);
+        return WithRoughness(LoadImage(filePath), channel);
     }
 
     /// <summary>
@@ -171,10 +174,7 @@ public sealed class OmrTextureCombiner
     /// <exception cref="FileLoadException">Thrown when the image fails to load from the specified path.</exception>
     public OmrTextureCombiner WithRoughnessFromGloss(string filePath, ChannelComponent channel)
     {
-        var image = Image.Load(filePath);
-        return image is null
-            ? throw new FileLoadException($"Failed to load image from path: {filePath}", filePath)
-            : WithRoughnessFromGloss(image, channel);
+        return WithRoughnessFromGloss(LoadImage(filePath), channel);
     }
 
     // ---- Execute ----

@@ -28,6 +28,8 @@ jobs:
             HelixToolkit.Nex.Geometries.Builders,
             HelixToolkit.Nex.Graphics,
             HelixToolkit.Nex.Textures,
+            HelixToolkit.Nex.Textures.SkiaSharp,
+            HelixToolkit.Nex.Textures.Tiff,
             HelixToolkit.Nex.Rendering,
             HelixToolkit.Nex.Geometries,
             HelixToolkit.Nex.Repository,

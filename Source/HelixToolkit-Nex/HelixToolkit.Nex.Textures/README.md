@@ -5,7 +5,7 @@ The `HelixToolkit.Nex.Textures` package is a comprehensive suite for handling te
 ## Overview
 
 The `HelixToolkit.Nex.Textures` package is responsible for:
-- Loading and saving image data in multiple formats (e.g., DDS, PNG, JPG).
+- Loading and saving DDS and TGA images, and other formats (e.g., PNG, JPG, TIFF) with a codec package.
 - Managing pixel data with the `Image` class, which acts as a container for texture data.
 - Providing utilities for creating GPU textures from images.
 - Supporting operations like mipmap generation and texture dimension management.
@@ -32,16 +32,29 @@ This package integrates seamlessly with the HelixToolkit-Nex engine, leveraging 
 
 ## Supported File Formats
 
-| `ImageFileType` | Load | Save | Notes                                                        |
+| `ImageFileType` | Load | Save | Package                                                      |
 | --------------- | ---- | ---- | ------------------------------------------------------------ |
-| `Dds`           | Yes  | Yes  | Native DDS codec.                                            |
-| `Png`           | Yes  | Yes  | Decoded and encoded via SkiaSharp.                           |
-| `Jpg`           | Yes  | Yes  | Decoded and encoded via SkiaSharp.                           |
-| `Webp`          | Yes  | Yes  | Decoded and encoded via SkiaSharp.                           |
-| `Bmp`           | Yes  | Yes  | Loaded via SkiaSharp; saved via `BmpEncoder` (RGBA/BGRA sources). |
-| `Gif`           | Yes  | No   | Decode only. Saving throws `NotSupportedException`.          |
-| `Tiff`          | Yes  | Yes  | Dedicated TIFF decoder/encoder.                              |
-| `Tga`           | Yes  | Yes  | Dedicated TGA decoder/encoder.                               |
+| `Dds`           | Yes  | Yes  | Built in.                                                    |
+| `Png`           | Yes  | Yes  | `HelixToolkit.Nex.Textures.SkiaSharp`                        |
+| `Jpg`           | Yes  | Yes  | `HelixToolkit.Nex.Textures.SkiaSharp`                        |
+| `Webp`          | Yes  | Yes  | `HelixToolkit.Nex.Textures.SkiaSharp`                        |
+| `Bmp`           | Yes  | Yes  | Loading: `HelixToolkit.Nex.Textures.SkiaSharp`. Saving RGBA/BGRA images is built in. |
+| `Gif`           | Yes  | No   | `HelixToolkit.Nex.Textures.SkiaSharp`                        |
+| `Tiff`          | Yes  | Yes  | `HelixToolkit.Nex.Textures.Tiff`                             |
+| `Tga`           | Yes  | Yes  | Built in.                                                    |
+
+### Codec Packages
+
+Reference the packages for the formats you use, and register their codecs once at startup:
+
+```csharp
+SkiaSharpCodec.Register(); // HelixToolkit.Nex.Textures.SkiaSharp
+TiffCodec.Register();      // HelixToolkit.Nex.Textures.Tiff
+```
+
+Without the codec, `Image.Load` returns `null` and logs a warning that names the package. If the codec is registered, the warning says that the image is damaged or too large. `Image.LoadOrThrow`, the texture repository and the glTF importer report it in their error message.
+
+**Upgrading**: earlier versions contained these codecs. If your app loads anything other than DDS and TGA images, including glTF models with PNG or JPG textures, add the packages and calls above. `SkiaSharpDecoder` and `TiffDecoder` are now `SkiaSharpCodec` and `TiffCodec`.
 
 ## Usage Examples
 

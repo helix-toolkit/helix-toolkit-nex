@@ -120,11 +120,7 @@ public static class TextureCreator
         Action<TextureHandle>? scheduleMipmapGeneration = null
     )
     {
-        var image =
-            Image.Load(stream)
-            ?? throw new InvalidOperationException(
-                "Failed to load image from stream: no registered loader could decode the data"
-            );
+        var image = Image.LoadOrThrow(stream);
         using (image)
         {
             return CreateTexture(context, image, generateMipmaps, debugName, scheduleMipmapGeneration);
@@ -338,11 +334,7 @@ public static class TextureCreator
             );
         }
 
-        var image =
-            Image.Load(stream)
-            ?? throw new InvalidOperationException(
-                "Failed to load image from stream: no registered loader could decode the data"
-            );
+        var image = Image.LoadOrThrow(stream);
         // Note: image is disposed after the async upload is initiated.
         // The pixel data is copied into managed arrays in CreateTextureAsync before disposal.
         using (image)

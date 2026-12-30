@@ -143,10 +143,7 @@ public interface ITextureRepository : IDisposable
         ArgumentNullException.ThrowIfNull(filePaths);
 
         var faces = filePaths
-            .Select(p =>
-                Image.Load(p)
-                ?? throw new InvalidOperationException($"Failed to decode cube face image: '{p}'")
-            )
+            .Select(p => Image.LoadOrThrow(p))
             .ToArray();
         try
         {

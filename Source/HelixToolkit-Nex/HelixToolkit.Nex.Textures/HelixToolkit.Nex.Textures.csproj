@@ -32,9 +32,6 @@
         </None>
     </ItemGroup>
     <ItemGroup>
-      <PackageReference Include="BitMiracle.LibTiff.NET" Version="2.4.660" />
-      <PackageReference Include="SkiaSharp" Version="4.159.0" />
-      <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.159.0" />
       <PackageReference Include="StbImageNext" Version="1.2.2" />
     </ItemGroup>
 </Project>

@@ -49,6 +49,7 @@
 *.tif binary
 *.tiff binary
 *.dds binary
+*.gz binary
 *.raw binary
 *.dat binary
 *.bin binary

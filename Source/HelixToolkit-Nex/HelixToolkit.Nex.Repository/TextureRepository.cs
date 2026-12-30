@@ -230,11 +230,7 @@ public sealed class TextureRepository
                 if (!File.Exists(path))
                     throw new FileNotFoundException($"Cube face file not found: '{path}'", path);
 
-                faces[i] =
-                    Image.Load(path)
-                    ?? throw new InvalidOperationException(
-                        $"Failed to decode cube face image: '{path}'"
-                    );
+                faces[i] = Image.LoadOrThrow(path);
             }
 
             var resolvedDebugName = debugName ?? "Cubemap";
@@ -270,9 +266,7 @@ public sealed class TextureRepository
             name,
             async () =>
             {
-                var image =
-                    Image.Load(stream)
-                    ?? throw new InvalidOperationException("Failed to load image from stream");
+                var image = Image.LoadOrThrow(stream);
 
                 using (image)
                 {
@@ -300,11 +294,8 @@ public sealed class TextureRepository
                 if (!File.Exists(filePath))
                     throw new FileNotFoundException($"Texture file not found: '{filePath}'", filePath);
 
-                using var stream = File.OpenRead(filePath);
                 var resolvedDebugName = debugName ?? Path.GetFileName(filePath);
-                var image =
-                    Image.Load(stream)
-                    ?? throw new InvalidOperationException("Failed to load image from file");
+                var image = Image.LoadOrThrow(filePath);
 
                 using (image)
                 {

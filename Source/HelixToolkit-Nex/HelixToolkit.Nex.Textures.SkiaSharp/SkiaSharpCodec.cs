@@ -6,7 +6,7 @@ using SkiaSharp;
 namespace HelixToolkit.Nex.Textures;
 
 /// <summary>
-/// Image decoder/encoder backed by SkiaSharp.
+/// Image codec backed by SkiaSharp. Call <see cref="Register"/> at startup to use it.
 /// Supports both decode and encode for PNG, JPG, and WebP formats. Supports decode only for BMP and GIF.
 /// </summary>
 /// <remarks>
@@ -15,12 +15,12 @@ namespace HelixToolkit.Nex.Textures;
 /// Encoding supports all pixel formats that have a matching value in <see cref="SKColorType"/>.
 /// </para>
 /// </remarks>
-public sealed class SkiaSharpDecoder : IImageDecoder, IImageEncoder
+public sealed class SkiaSharpCodec : IImageDecoder, IImageEncoder
 {
     /// <summary>
-    /// Shared singleton instance registered for all supported file types.
+    /// Shared singleton instance. Use <see cref="Register"/> to register it.
     /// </summary>
-    public static readonly SkiaSharpDecoder Instance = new();
+    public static readonly SkiaSharpCodec Instance = new();
 
     private static readonly Dictionary<ImageFileType, SKEncodedImageFormat> _encodedFormats = new()
     {
@@ -29,9 +29,20 @@ public sealed class SkiaSharpDecoder : IImageDecoder, IImageEncoder
         [ImageFileType.Webp] = SKEncodedImageFormat.Webp,
     };
 
-    private static readonly ILogger _logger = LogManager.Create<SkiaSharpDecoder>();
+    // Created on use, because codecs are registered before most apps set LogManager.Factory
+    private static ILogger Logger => LogManager.Create<SkiaSharpCodec>();
 
-    private SkiaSharpDecoder() { }
+    private SkiaSharpCodec() { }
+
+    /// <summary>
+    /// Registers this codec for loading and saving images. Call it once at startup, before the first
+    /// image is loaded. Calling it again has no effect.
+    /// </summary>
+    public static void Register()
+    {
+        Image.RegisterDecoder(Instance);
+        Image.RegisterEncoder(Instance);
+    }
 
     /// <inheritdoc/>
     public IReadOnlyList<ImageFileType> FileTypes { get; } =
@@ -56,7 +67,7 @@ public sealed class SkiaSharpDecoder : IImageDecoder, IImageEncoder
 
         if (!Image.IsDecodableSize(codec.Info.Width, codec.Info.Height))
         {
-            _logger.LogWarning(
+            Logger.LogWarning(
                 "Rejected an image of {WIDTH}x{HEIGHT} pixels: invalid, or larger than Image.MaxDecodedSizeInBytes.",
                 codec.Info.Width,
                 codec.Info.Height
