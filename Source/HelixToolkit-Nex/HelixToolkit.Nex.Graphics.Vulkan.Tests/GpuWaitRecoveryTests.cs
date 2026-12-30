@@ -84,6 +84,25 @@ public sealed class GpuWaitRecoveryTests
     }
 
     [TestMethod]
+    public void WaitedBuffer_CanBeRecordedWhileOthersAreRecycled()
+    {
+        using var context = CreateContext();
+        var commands = context.Immediate!;
+        // The buffer that is waited for is not the oldest one in flight
+        commands.Submit(commands.Acquire());
+        commands.Submit(commands.Acquire());
+        commands.Wait(commands.Submit(commands.Acquire()));
+
+        // Reuses the buffer that was waited for, like a frame that generates many mipmaps
+        var frame = commands.Acquire();
+        for (var i = 0; i < 100; ++i)
+        {
+            commands.Submit(commands.Acquire());
+        }
+        commands.Wait(commands.Submit(frame));
+    }
+
+    [TestMethod]
     public void WaitForIdle_TimesOut_WhenAnUploadHangs()
     {
         using var context = CreateContext();

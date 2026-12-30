@@ -13,6 +13,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan;
 /// Invariants:
 ///   - A buffer is only reset (vkResetCommandBuffer + vkResetFences) after its fence signals.
 ///   - Wait(handle) only resets the buffer if handle.SubmitId matches the buffer's current SubmitId.
+///   - The in-flight queue holds only submitted buffers that are not recycled yet.
 ///   - No external counter tracks availability — IsAvailable is the single source of truth.
 /// </summary>
 internal sealed class VulkanImmediateCommands : IDisposable
@@ -248,18 +249,11 @@ internal sealed class VulkanImmediateCommands : IDisposable
                 var idx = _inFlightQueue.Peek();
                 var buf = _buffers[idx];
 
-                // Skip if already recycled (e.g., by Wait())
-                if (buf.IsAvailable)
-                {
-                    _inFlightQueue.Dequeue();
-                    continue;
-                }
-
                 var fence = buf.Fence;
                 if (_deviceApi.vkWaitForFences(1, &fence, VkBool32.True, 0) == VkResult.Success)
                 {
-                    buf.Reset();
                     _inFlightQueue.Dequeue();
+                    buf.Reset();
                     _freeStack.Push(idx);
                 }
                 else
@@ -280,14 +274,6 @@ internal sealed class VulkanImmediateCommands : IDisposable
 
         var idx = _inFlightQueue.Peek();
         var buf = _buffers[idx];
-
-        // May have been recycled by Wait() already
-        if (buf.IsAvailable)
-        {
-            _inFlightQueue.Dequeue();
-            _freeStack.Push(idx);
-            return;
-        }
 
         unsafe
         {
@@ -870,8 +856,25 @@ internal sealed class VulkanImmediateCommands : IDisposable
 
             if (reset)
             {
+                RemoveFromInFlightQueue(handle.BufferIndex);
                 buf.Reset();
                 _freeStack.Push(handle.BufferIndex);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Removes a buffer that is recycled out of order. If it stayed in the queue, the entry would refer
+    /// to its next use, and <see cref="Acquire"/> could wait for a buffer that is still being recorded.
+    /// </summary>
+    private void RemoveFromInFlightQueue(uint32_t bufferIndex)
+    {
+        for (var remaining = _inFlightQueue.Count; remaining > 0; --remaining)
+        {
+            var index = _inFlightQueue.Dequeue();
+            if (index != bufferIndex)
+            {
+                _inFlightQueue.Enqueue(index);
             }
         }
     }
