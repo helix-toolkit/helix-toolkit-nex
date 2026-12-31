@@ -521,6 +521,16 @@ public static class GpuPicking
         return true;
     }
 
+    /// <summary>
+    /// Gets a segment of the lines of an entity, in the local space of the entity.
+    /// </summary>
+    /// <param name="entity">The entity with a <see cref="LineDrawInfo"/>.</param>
+    /// <param name="instanceId">
+    /// The index of the segment. This is the picked instance id, because each segment is drawn as an instance.
+    /// </param>
+    /// <param name="p0">The local position of the start of the segment.</param>
+    /// <param name="p1">The local position of the end of the segment.</param>
+    /// <returns><c>false</c> if the entity has no such segment.</returns>
     public static bool TryGetLine(
         this Entity entity,
         uint instanceId,
@@ -712,10 +722,15 @@ public static class PickingRegistry
         geometryType = PickedGeometryType.None;
         if (entity.Has<LineDrawInfo>() && entity.TryGetLine(instanceId, out var p0, out var p1))
         {
-            // For simplicity, we treat line primitives as points for picking purposes.
-            // A more robust implementation might compute the nearest point on the line segment to the ray.
-            ray.GetRayToLineDistance(p0, p1, out position, out _, out _, out _);
-            geometryType = PickedGeometryType.Line; // Reuse PointCloud type for lines
+            if (entity.Has<WorldTransform>())
+            {
+                ref var transform = ref entity.Get<WorldTransform>();
+                p0 = Vector3.Transform(p0, transform.Value);
+                p1 = Vector3.Transform(p1, transform.Value);
+            }
+            // The ray misses the segment, because the line is drawn with a width
+            ray.GetRayToLineDistance(p0, p1, out _, out position, out _, out _);
+            geometryType = PickedGeometryType.Line;
             return true;
         }
         return false;
