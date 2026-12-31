@@ -49,6 +49,8 @@ public class SceneGraphPropertyTests
     /// </summary>
     private sealed class MockGeometryManager : IGeometryManager
     {
+        public EventChannel Events { get; } = EventBus.CreateChannel("Mock");
+
         private uint _nextIndex = 1;
 
         public IReadOnlyList<Pool<GeometryResourceType, Geometry>.PoolEntry> Objects =>
@@ -94,6 +96,8 @@ public class SceneGraphPropertyTests
     /// </summary>
     private sealed class MockMaterialPropertyManager : IPBRMaterialPropertyManager
     {
+        public EventChannel Events { get; } = EventBus.CreateChannel("Mock");
+
         private readonly PBRMaterialPropertyManager _inner = new();
 
         public int Count => _inner.Count;

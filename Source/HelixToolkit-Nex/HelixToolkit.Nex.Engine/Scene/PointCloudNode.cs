@@ -39,7 +39,10 @@ public class PointCloudNode : Node
         get => Entity.Get<PointDrawInfo>().Geometry;
         set
         {
-            Entity.Update<PointDrawInfo>((ref PointDrawInfo comp) => comp.Geometry = value);
+            Entity.Update(
+                value,
+                static (ref PointDrawInfo comp, Geometry? v) => comp.Geometry = v
+            );
         }
     }
 
@@ -51,7 +54,10 @@ public class PointCloudNode : Node
         get => Entity.Get<PointDrawInfo>().Hitable;
         set
         {
-            Entity.Update<PointDrawInfo>((ref PointDrawInfo comp) => comp.Hitable = value);
+            Entity.Update(
+                value,
+                static (ref PointDrawInfo comp, bool v) => comp.Hitable = v
+            );
         }
     }
 
@@ -63,7 +69,10 @@ public class PointCloudNode : Node
         get => Entity.Get<PointDrawInfo>().Cullable;
         set
         {
-            Entity.Update<PointDrawInfo>((ref PointDrawInfo comp) => comp.Cullable = value);
+            Entity.Update(
+                value,
+                static (ref PointDrawInfo comp, bool v) => comp.Cullable = v
+            );
         }
     }
 
@@ -76,7 +85,10 @@ public class PointCloudNode : Node
         get => Entity.Get<PointDrawInfo>().RenderSpace;
         set
         {
-            Entity.Update<PointDrawInfo>((ref PointDrawInfo comp) => comp.RenderSpace = value);
+            Entity.Update(
+                value,
+                static (ref PointDrawInfo comp, RenderSpace v) => comp.RenderSpace = v
+            );
         }
     }
 
@@ -88,7 +100,10 @@ public class PointCloudNode : Node
         get => Entity.Get<PointDrawInfo>().PointMaterialTypeName;
         set
         {
-            Entity.Update<PointDrawInfo>((ref PointDrawInfo comp) => comp.PointMaterialTypeName = value);
+            Entity.Update(
+                value,
+                static (ref PointDrawInfo comp, string v) => comp.PointMaterialTypeName = v
+            );
         }
     }
 
@@ -100,7 +115,10 @@ public class PointCloudNode : Node
         get => Entity.Get<PointDrawInfo>().PointSize;
         set
         {
-            Entity.Update<PointDrawInfo>((ref PointDrawInfo comp) => comp.PointSize = value);
+            Entity.Update(
+                value,
+                static (ref PointDrawInfo comp, float v) => comp.PointSize = v
+            );
         }
     }
 
@@ -112,31 +130,40 @@ public class PointCloudNode : Node
         get => Entity.Get<PointDrawInfo>().PointColor;
         set
         {
-            Entity.Update<PointDrawInfo>((ref PointDrawInfo comp) => comp.PointColor = value);
+            Entity.Update(
+                value,
+                static (ref PointDrawInfo comp, Color4 v) => comp.PointColor = v
+            );
         }
     }
 
     /// <summary>
-    /// Gets or sets the texture index used for rendering.
+    /// Gets or sets the bindless texture used for rendering.
     /// </summary>
-    public uint TextureIndex
+    public TextureRef Texture
     {
-        get => Entity.Get<PointDrawInfo>().TextureIndex;
+        get => Entity.Get<PointDrawInfo>().Texture;
         set
         {
-            Entity.Update<PointDrawInfo>((ref PointDrawInfo comp) => comp.TextureIndex = value);
+            Entity.Update(
+                value,
+                static (ref PointDrawInfo comp, TextureRef v) => comp.Texture = v
+            );
         }
     }
 
     /// <summary>
-    /// Gets or sets the sampler index used for rendering.
+    /// Gets or sets the bindless sampler used for rendering.
     /// </summary>
-    public uint SamplerIndex
+    public SamplerRef Sampler
     {
-        get => Entity.Get<PointDrawInfo>().SamplerIndex;
+        get => Entity.Get<PointDrawInfo>().Sampler;
         set
         {
-            Entity.Update<PointDrawInfo>((ref PointDrawInfo comp) => comp.SamplerIndex = value);
+            Entity.Update(
+                value,
+                static (ref PointDrawInfo comp, SamplerRef v) => comp.Sampler = v
+            );
         }
     }
 

@@ -28,6 +28,7 @@ internal class App : Application
             {
                 TerminateOnValidationError = true,
                 OnCreateSurface = CreateSurface,
+                ShaderCacheDirectory = Paths.ShaderCacheDir,
             },
             MainWindow.Instance,
             0

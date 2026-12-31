@@ -99,7 +99,7 @@ public class ImageCubeTests
         var faces = new[] { MakeFace(1), MakeFace(2), MakeFace(3) };
         try
         {
-            Assert.ThrowsException<ArgumentException>(() => Image.NewCube(faces));
+            Assert.ThrowsExactly<ArgumentException>(() => Image.NewCube(faces));
         }
         finally
         {
@@ -115,7 +115,7 @@ public class ImageCubeTests
         faces[2] = Image.New2D(FaceSize, FaceSize * 2, 1, Format.RGBA_UN8);
         try
         {
-            Assert.ThrowsException<ArgumentException>(() => Image.NewCube(faces));
+            Assert.ThrowsExactly<ArgumentException>(() => Image.NewCube(faces));
         }
         finally
         {
@@ -131,7 +131,7 @@ public class ImageCubeTests
         faces[4] = MakeFace(5, size: FaceSize * 2);
         try
         {
-            Assert.ThrowsException<ArgumentException>(() => Image.NewCube(faces));
+            Assert.ThrowsExactly<ArgumentException>(() => Image.NewCube(faces));
         }
         finally
         {
@@ -147,7 +147,7 @@ public class ImageCubeTests
         faces[5] = Image.New2D(FaceSize, FaceSize, 1, Format.RG_UN8);
         try
         {
-            Assert.ThrowsException<ArgumentException>(() => Image.NewCube(faces));
+            Assert.ThrowsExactly<ArgumentException>(() => Image.NewCube(faces));
         }
         finally
         {

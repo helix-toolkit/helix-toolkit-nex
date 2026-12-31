@@ -14,6 +14,12 @@ public sealed class DepthPassNode() : RenderNode
         return CreatePipeline();
     }
 
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        return CreatePipeline();
+    }
+
     protected override void OnTeardown()
     {
         _pipelineOpaque.Dispose();
@@ -60,6 +66,11 @@ public sealed class DepthPassNode() : RenderNode
         Debug.Assert(_pipelineOpaque.Valid, "_pipeline is not valid.");
         using var _ = res.RenderContext.EnableExternalPipelineScoped();
         res.CmdBuffer.BindRenderPipeline(_pipelineOpaque);
+        if (res.RenderContext.CrossSection.IsActive)
+        {
+            // Must match MeshRenderHelper: a cut without cap shows the inside of the mesh
+            res.CmdBuffer.SetCullMode(CullMode.None);
+        }
 
         res.RenderContext.Statistics.DrawCalls += MeshRenderHelper.Render(
             in res,
@@ -105,11 +116,11 @@ public sealed class DepthPassNode() : RenderNode
             DebugName = "DepthPass",
             CullMode = CullMode.Back,
             FrontFaceWinding = WindingMode.CCW,
-            DepthFormat = GraphicsSettings.DepthBufferFormat,
+            DepthFormat = Renderer.RenderTargetFormats.DepthFormat,
             Topology = Topology.Triangle,
         };
 
-        _pipelineOpaque = Context.CreateRenderPipeline(pipelineDesc);
+        Disposer.Replace(ref _pipelineOpaque, Context.CreateRenderPipeline(pipelineDesc));
 
         return _pipelineOpaque.Valid;
     }

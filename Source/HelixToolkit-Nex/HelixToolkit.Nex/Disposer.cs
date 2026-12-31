@@ -23,4 +23,22 @@ public static class Disposer
             disposable = default;
         }
     }
+
+    /// <summary>
+    /// Assigns <paramref name="replacement"/> and disposes the previous object. The replacement is
+    /// evaluated first, so the previous object stays in use if creating the new one throws.
+    /// </summary>
+    /// <typeparam name="T">The type of the disposable object.</typeparam>
+    /// <param name="current">Reference to the object to replace.</param>
+    /// <param name="replacement">The new object.</param>
+    public static void Replace<T>(ref T current, T replacement)
+        where T : class, IDisposable
+    {
+        var previous = current;
+        current = replacement;
+        if (!ReferenceEquals(previous, replacement))
+        {
+            previous?.Dispose();
+        }
+    }
 }

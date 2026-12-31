@@ -17,6 +17,7 @@ using HelixToolkit.Nex.Scene;
 using ImGuiNET;
 using Microsoft.Extensions.Logging;
 using Gui = ImGuiNET.ImGui;
+using TextureHandle = HelixToolkit.Nex.Handle<HelixToolkit.Nex.Graphics.Texture>;
 using Viewport = HelixToolkit.Nex.ImGui.Viewport;
 
 /// <summary>
@@ -151,14 +152,13 @@ internal sealed class PickingDemo : IDisposable
         var meshBuilder = new MeshBuilder(true, true, true);
         meshBuilder.AddSphere(Vector3.Zero, 10f, 128, 128);
         meshBuilder.AddTorus(20, 2, 64, 64);
-        var meshGeom3D = meshBuilder.ToMesh();
+        _largeMeshGeometry = meshBuilder.ToGeometry();
         _logger.LogInformation(
             "Large mesh: {Positions} vertices, {Triangles} triangles",
-            meshGeom3D.Positions.Count,
-            meshGeom3D.TriangleIndices.Count / 3
+            _largeMeshGeometry.Vertices.Count,
+            _largeMeshGeometry.Indices.Count / 3
         );
 
-        _largeMeshGeometry = meshGeom3D.ToGeometry();
         bool succ = geometryManager.Add(_largeMeshGeometry);
         Debug.Assert(succ, "Failed to add large mesh geometry");
 
@@ -293,7 +293,11 @@ internal sealed class PickingDemo : IDisposable
 
         // --- ImGui frame ---
         _imGuiRenderer.BeginFrame(new Vector2(width, height));
-        DrawGui(width, height, _renderContext.FinalOutputTexture);
+        DrawGui(
+            width / _imGuiRenderer.DisplayScale,
+            height / _imGuiRenderer.DisplayScale,
+            _renderContext.FinalOutputTexture
+        );
         _imGuiRenderer.EndFrame();
         _engine.BeginFrame();
         // --- 3D scene (offscreen) ---
@@ -304,6 +308,12 @@ internal sealed class PickingDemo : IDisposable
         );
         // --- ImGui composite pass ---
         var swapchain = _context.GetCurrentSwapchainTexture();
+        if (swapchain.Empty)
+        {
+            // The window is minimized: finish the recorded work without presenting it
+            _engine.Submit(cmdBuf, TextureHandle.Null);
+            return;
+        }
         _imGuiFramebuffer.Colors[0].Texture = swapchain;
         _imGuiDeps.PushTexture(_renderContext.FinalOutputTexture);
         _imGuiRenderer.Render(cmdBuf, _imGuiPass, _imGuiFramebuffer, _imGuiDeps);
@@ -476,7 +486,7 @@ internal sealed class PickingDemo : IDisposable
         return geo;
     }
 
-    private void DrawGui(int width, int height, Handle<Texture> offscreenTex)
+    private void DrawGui(float width, float height, Handle<Texture> offscreenTex)
     {
         if (Gui.BeginMainMenuBar())
         {

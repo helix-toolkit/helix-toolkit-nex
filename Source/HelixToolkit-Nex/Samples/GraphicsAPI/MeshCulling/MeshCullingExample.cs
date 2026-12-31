@@ -7,6 +7,7 @@ using HelixToolkit.Nex.Material;
 using HelixToolkit.Nex.Maths;
 using HelixToolkit.Nex.Shaders;
 using HelixToolkit.Nex.Shaders.Frag;
+using TextureHandle = HelixToolkit.Nex.Handle<HelixToolkit.Nex.Graphics.Texture>;
 
 namespace MeshCulling;
 
@@ -318,6 +319,12 @@ internal class MeshCullingExample : IDisposable
 
         // 3.5 Render Visible Objects
         var target = _context.GetCurrentSwapchainTexture();
+        if (target.Empty)
+        {
+            // The window is minimized: finish the recorded work without presenting it
+            _context.Submit(cmdBuffer, TextureHandle.Null);
+            return;
+        }
         var invView = MatrixHelper.PsudoInvert(view);
         var invPersp = _camera.CreateInversePerspective(aspect);
         var invViewProj = invPersp * invView;
@@ -392,13 +399,13 @@ internal class MeshCullingExample : IDisposable
         // Create basic geometry
         var meshBuilder = new MeshBuilder();
         meshBuilder.AddBox(new Vector3(0, 0, 0), 1, 1, 1);
-        _boxMesh = meshBuilder.ToMesh().ToGeometry();
+        _boxMesh = meshBuilder.ToGeometry();
         _boxMesh.UpdateBuffers(_context);
         _meshes.Add(_boxMesh);
 
         meshBuilder.Reset();
         meshBuilder.AddSphere(new Vector3(2, 0, 0), 0.5f, 16, 16);
-        _sphereMesh = meshBuilder.ToMesh().ToGeometry();
+        _sphereMesh = meshBuilder.ToGeometry();
         _sphereMesh.UpdateBuffers(_context);
         _meshes.Add(_sphereMesh);
         _sphereMesh.IndexOffset = (uint)_boxMesh.Indices.Count;

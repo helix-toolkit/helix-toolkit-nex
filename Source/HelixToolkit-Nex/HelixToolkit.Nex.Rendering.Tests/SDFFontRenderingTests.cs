@@ -1,5 +1,6 @@
 using System.Numerics;
 using HelixToolkit.Nex.Geometries;
+using HelixToolkit.Nex.Graphics.Mock;
 using HelixToolkit.Nex.Maths;
 using HelixToolkit.Nex.Rendering.Components;
 using HelixToolkit.Nex.Rendering.SDF;
@@ -88,6 +89,27 @@ public class SDFFontRenderingTests
         Assert.IsTrue(descriptor.TextureHeight > 0);
         Assert.AreEqual(4.0f, descriptor.SDFSpread, 0.001f);
         Assert.AreEqual(1.252f, descriptor.LineHeight, 0.001f);
+    }
+
+    [TestMethod]
+    [DataRow(BuildinFontAtlas.GoogleSansRegular)]
+    [DataRow(BuildinFontAtlas.RobotoSlabRegular)]
+    [DataRow(BuildinFontAtlas.MichromaRegular)]
+    public void GetOrCreateBuiltIn_WithoutCodecPackages_LoadsTexture(BuildinFontAtlas atlasType)
+    {
+        // This project does not reference the codec packages, like an app that does not need them
+        using var context = new MockContext();
+        context.Initialize();
+        using var textures = new TextureRepository(context);
+        using var samplers = new SamplerRepository(context);
+        using var atlases = new FontAtlasRepository();
+
+        var atlas = atlases.GetOrCreateBuiltIn(atlasType, textures, samplers);
+
+        Assert.IsTrue(atlas.Texture.Valid);
+        var size = context.GetDimensions(atlas.Texture.GetHandle());
+        Assert.AreEqual((uint)atlas.TextureWidth, size.Width);
+        Assert.AreEqual((uint)atlas.TextureHeight, size.Height);
     }
 
     [TestMethod]

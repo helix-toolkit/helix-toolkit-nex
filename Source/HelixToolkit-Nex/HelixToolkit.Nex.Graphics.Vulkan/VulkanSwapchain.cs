@@ -5,7 +5,7 @@ internal sealed class VulkanSwapchain : IDisposable
     private static readonly ILogger _logger = LogManager.Create<VulkanSwapchain>();
 
     private readonly VulkanContext _ctx;
-    private readonly VkDevice _device;
+    private readonly VkDeviceApi _deviceApi;
     private readonly VkQueue _graphicsQueue;
     private uint32_t _currentImageIndex = 0; // [0...numSwapchainImages_)
     private bool _getNextImage = true;
@@ -31,15 +31,31 @@ internal sealed class VulkanSwapchain : IDisposable
     ];
     public readonly VkFence[] PresentFence = new VkFence[GraphicsSettings.MaxNumSwapChains];
     public readonly uint64_t[] TimelineWaitValues = new uint64_t[GraphicsSettings.MaxNumSwapChains];
+
+    /// <summary>
+    /// Whether the surface changed so that this swapchain has no more images to acquire. It has to be
+    /// recreated.
+    /// </summary>
+    public bool OutOfDate { get; private set; }
+
+    /// <summary>
+    /// Whether an image was acquired that is not presented yet. Commands may refer to it.
+    /// </summary>
+    public bool HasAcquiredImage => !_getNextImage;
+
     public bool Valid =>
         _swapchain != VkSwapchainKHR.Null && SurfaceFormat.format != VK.VK_FORMAT_UNDEFINED;
 
+    /// <summary>
+    /// Creates the swapchain. It is not <see cref="Valid"/> if the surface has no area, which is the
+    /// case for a minimized window.
+    /// </summary>
     public VulkanSwapchain(VulkanContext ctx, uint32_t width, uint32_t height)
     {
         this._ctx = ctx;
         Width = width;
         Height = height;
-        this._device = ctx.GetVkDevice();
+        _deviceApi = ctx.DeviceApi;
         SurfaceFormat = ChooseSwapSurfaceFormat(
             ctx.DeviceSurfaceFormats,
             ctx.Config.SwapchainRequestedColorSpace,
@@ -57,7 +73,15 @@ internal sealed class VulkanSwapchain : IDisposable
             TimelineWaitValues[i] = 0;
         }
 
-        CreateSwapchain(ctx.Config.PreferredPresentMode).CheckResult();
+        try
+        {
+            CreateSwapchain(ctx.Config.PreferredPresentMode).CheckResult();
+        }
+        catch
+        {
+            Dispose(); // A surface can only have one swapchain, so a leaked one blocks the next attempt
+            throw;
+        }
     }
 
     private VkResult CreateSwapchain(VkPresentModeKHR? forcedPresentMode = null)
@@ -74,7 +98,7 @@ internal sealed class VulkanSwapchain : IDisposable
         var queueFamilySupportsPresentation = VK_BOOL.False;
         unsafe
         {
-            VK.vkGetPhysicalDeviceSurfaceSupportKHR(
+            _ctx.InstanceApi.vkGetPhysicalDeviceSurfaceSupportKHR(
                     _ctx.GetVkPhysicalDevice(),
                     _ctx.DeviceQueues.GraphicsQueueFamilyIndex,
                     _ctx.VkSurface,
@@ -148,13 +172,13 @@ internal sealed class VulkanSwapchain : IDisposable
             VkFormatProperties2 props = new();
             unsafe
             {
-                VK.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
+                _ctx.InstanceApi.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
                         _ctx.GetVkPhysicalDevice(),
                         _ctx.VkSurface,
                         &caps
                     )
                     .CheckResult();
-                VK.vkGetPhysicalDeviceFormatProperties2(
+                _ctx.InstanceApi.vkGetPhysicalDeviceFormatProperties2(
                     _ctx.GetVkPhysicalDevice(),
                     SurfaceFormat.format,
                     &props
@@ -163,6 +187,10 @@ internal sealed class VulkanSwapchain : IDisposable
 
             Width = Math.Min(Width, caps.currentExtent.width);
             Height = Math.Min(Height, caps.currentExtent.height);
+            if (Width == 0 || Height == 0)
+            {
+                return VkResult.Success; // Minimized: Vulkan does not allow a swapchain without area
+            }
 
             var chooseUsageFlags = new Func<
                 VkSurfaceCapabilitiesKHR,
@@ -200,7 +228,7 @@ internal sealed class VulkanSwapchain : IDisposable
                 );
             var graphicsQueueFamilyIndex = _ctx.DeviceQueues.GraphicsQueueFamilyIndex;
             VkSurfaceCapabilitiesKHR capabilities = new();
-            VK.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
+            _ctx.InstanceApi.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
                     _ctx.VkPhysicalDevice,
                     _ctx.VkSurface,
                     &capabilities
@@ -236,7 +264,7 @@ internal sealed class VulkanSwapchain : IDisposable
                 pNext = _ctx.HasKHRSwapchainMaintenance1 ? &pmci : null,
             };
             VkSwapchainKHR sc = VkSwapchainKHR.Null;
-            VK.vkCreateSwapchainKHR(_device, &ci, null, &sc).CheckResult();
+            _deviceApi.vkCreateSwapchainKHR(&ci, null, &sc).CheckResult();
             HxDebug.Assert(
                 sc.IsNotNull,
                 "Failed to create swapchain. Ensure that the surface is created and the format is supported by the device."
@@ -263,19 +291,19 @@ internal sealed class VulkanSwapchain : IDisposable
                     maxContentLightLevel = 2000.0f,
                     maxFrameAverageLightLevel = 500.0f,
                 };
-                VK.vkSetHdrMetadataEXT(_device, 1, &sc, &metadata);
+                _deviceApi.vkSetHdrMetadataEXT(1, &sc, &metadata);
             }
 
             var swapchainImages = stackalloc VkImage[(int)GraphicsSettings.MaxNumSwapChains];
             uint numScImages = 0;
-            VK.vkGetSwapchainImagesKHR(_device, _swapchain, &numScImages, null).CheckResult();
+            _deviceApi.vkGetSwapchainImagesKHR(_swapchain, &numScImages, null).CheckResult();
             numScImages = Math.Min(numScImages, GraphicsSettings.MaxNumSwapChains);
             if (numScImages > GraphicsSettings.MaxNumSwapChains)
             {
                 HxDebug.Assert(numScImages <= GraphicsSettings.MaxNumSwapChains);
                 numScImages = GraphicsSettings.MaxNumSwapChains;
             }
-            VK.vkGetSwapchainImagesKHR(_device, _swapchain, &numScImages, swapchainImages)
+            _deviceApi.vkGetSwapchainImagesKHR(_swapchain, &numScImages, swapchainImages)
                 .CheckResult();
 
             HxDebug.Assert(numScImages > 0);
@@ -285,8 +313,8 @@ internal sealed class VulkanSwapchain : IDisposable
             // create images, image views and framebuffers
             for (uint32_t i = 0; i < NumSwapchainImages; i++)
             {
-                AcquireSemaphore[i] = _device.CreateSemaphore("Semaphore: swapchain-acquire");
-                RenderCompleteSemaphore[i] = _device.CreateSemaphore(
+                AcquireSemaphore[i] = _ctx.CreateSemaphore("Semaphore: swapchain-acquire");
+                RenderCompleteSemaphore[i] = _ctx.CreateSemaphore(
                     "Semaphore: swapchain-render-complete"
                 );
 
@@ -310,7 +338,6 @@ internal sealed class VulkanSwapchain : IDisposable
                 );
 
                 image.ImageView = image.CreateImageView(
-                    _device,
                     VK.VK_IMAGE_VIEW_TYPE_2D,
                     SurfaceFormat.format,
                     VK.VK_IMAGE_ASPECT_COLOR_BIT,
@@ -340,13 +367,13 @@ internal sealed class VulkanSwapchain : IDisposable
         }
         unsafe
         {
-            VK.vkDestroySwapchainKHR(_device, _swapchain, null);
+            _deviceApi.vkDestroySwapchainKHR(_swapchain, null);
 
             for (int i = 0; i < (int)NumSwapchainImages; i++)
             {
-                VK.vkDestroySemaphore(_device, AcquireSemaphore[i], null);
+                _deviceApi.vkDestroySemaphore(AcquireSemaphore[i], null);
                 AcquireSemaphore[i] = VkSemaphore.Null;
-                VK.vkDestroySemaphore(_device, RenderCompleteSemaphore[i], null);
+                _deviceApi.vkDestroySemaphore(RenderCompleteSemaphore[i], null);
                 RenderCompleteSemaphore[i] = VkSemaphore.Null;
             }
         }
@@ -361,6 +388,22 @@ internal sealed class VulkanSwapchain : IDisposable
     {
         unsafe
         {
+            if (_ctx.HasExtSwapchainMaintenance1)
+            {
+                if (PresentFence[_currentImageIndex].IsNull)
+                {
+                    PresentFence[_currentImageIndex] = _ctx.CreateFence(
+                        $"Fence: present-fence [{_currentImageIndex}]"
+                    );
+                }
+                else
+                {
+                    // Reset only now that the present signals it again: GetCurrentTexture is repeated
+                    // when it fails, and would then wait for a fence nobody signals.
+                    var fence = PresentFence[_currentImageIndex];
+                    _deviceApi.vkResetFences(1, &fence).CheckResult();
+                }
+            }
             VkFence presentFence = PresentFence[_currentImageIndex];
             VkSwapchainKHR swapchain_1 = _swapchain;
             var idx = _currentImageIndex;
@@ -380,20 +423,11 @@ internal sealed class VulkanSwapchain : IDisposable
                 pImageIndices = &idx,
             };
 
-            if (_ctx.HasExtSwapchainMaintenance1)
-            {
-                if (PresentFence[_currentImageIndex].IsNull)
-                {
-                    PresentFence[_currentImageIndex] = _device.CreateFence(
-                        $"Fence: present-fence [{_currentImageIndex}]"
-                    );
-                }
-            }
             // The graphics queue is shared with submits from background upload threads.
             VkResult r;
             lock (_ctx.GraphicsQueueLock)
             {
-                r = VK.vkQueuePresentKHR(_graphicsQueue, &pi);
+                r = _deviceApi.vkQueuePresentKHR(_graphicsQueue, &pi);
             }
             HxDebug.Assert(
                 r == VK.VK_SUCCESS || r == VK.VK_SUBOPTIMAL_KHR || r == VK.VK_ERROR_OUT_OF_DATE_KHR
@@ -544,8 +578,18 @@ internal sealed class VulkanSwapchain : IDisposable
         return formats[0];
     }
 
+    /// <summary>
+    /// Acquires the next image, unless the current one was not presented yet.
+    /// </summary>
+    /// <returns>
+    /// The image, or <see cref="TextureHandle.Null"/> if none was acquired. See <see cref="OutOfDate"/>.
+    /// </returns>
     public TextureHandle GetCurrentTexture()
     {
+        if (OutOfDate)
+        {
+            return TextureHandle.Null;
+        }
         unsafe
         {
             if (_getNextImage)
@@ -556,10 +600,7 @@ internal sealed class VulkanSwapchain : IDisposable
                     // Wait for the previous present operation to finish before acquiring the next image
                     // This is necessary to ensure that the image is ready for use
                     // VK_EXT_swapchain_maintenance1: wait for the fence associated with the current image index
-                    VK.vkWaitForFences(_device, 1, &fence, VkBool32.True, uint64_t.MaxValue)
-                        .CheckResult();
-                    VK.vkResetFences(_device, 1, &fence).CheckResult();
-                    PresentFence[_currentImageIndex] = fence;
+                    VulkanWait.ForFences(_deviceApi, 1, &fence);
                 }
                 var semaphore = _ctx.TimelineSemaphore;
                 {
@@ -573,30 +614,32 @@ internal sealed class VulkanSwapchain : IDisposable
                     };
                     // Wait for the timeline semaphore to be sign
 
-                    VK.vkWaitSemaphores(_device, &waitInfo, uint64_t.MaxValue).CheckResult();
-                    // when timeout is set to UINT64_MAX, we wait until the next image has been acquired
+                    VulkanWait.ThrowIfFailed(
+                        _deviceApi.vkWaitSemaphores(&waitInfo, VulkanWait.TimeoutNanoseconds)
+                    );
                     ref VkSemaphore acquireSemaphore = ref AcquireSemaphore[_currentImageIndex];
-                    VkResult r = VK.vkAcquireNextImageKHR(
-                        _device,
+                    VkResult r = _deviceApi.vkAcquireNextImageKHR(
                         _swapchain,
-                        uint64_t.MaxValue,
+                        VulkanWait.TimeoutNanoseconds,
                         acquireSemaphore,
                         VkFence.Null,
-                        out _currentImageIndex
+                        out var imageIndex
                     );
-                    if (
-                        r != VkResult.Success
-                        && r != VkResult.SuboptimalKHR
-                        && r != VkResult.ErrorOutOfDateKHR
-                    )
+                    if (r == VkResult.Timeout || r == VkResult.ErrorDeviceLost)
                     {
-                        HxDebug.Assert(false);
+                        VulkanWait.ThrowIfFailed(r);
                     }
-                    if (r == VkResult.Success || r == VkResult.SuboptimalKHR)
+                    if (r != VkResult.Success && r != VkResult.SuboptimalKHR)
                     {
-                        _getNextImage = false;
-                        _ctx.Immediate!.WaitSemaphore(acquireSemaphore);
+                        // No image was acquired and the semaphore is not signaled. Rendering to any
+                        // image now would reuse the semaphores of one that is still being presented.
+                        OutOfDate = r == VkResult.ErrorOutOfDateKHR;
+                        HxDebug.Assert(OutOfDate, $"Failed to acquire a swapchain image: {r}");
+                        return TextureHandle.Null;
                     }
+                    _currentImageIndex = imageIndex;
+                    _getNextImage = false;
+                    _ctx.Immediate!.WaitSemaphore(acquireSemaphore);
                 }
             }
         }
@@ -624,20 +667,20 @@ internal sealed class VulkanSwapchain : IDisposable
                 }
                 unsafe
                 {
-                    VK.vkDestroySwapchainKHR(_device, _swapchain, null);
+                    _deviceApi.vkDestroySwapchainKHR(_swapchain, null);
 
                     foreach (var sem in AcquireSemaphore)
                     {
-                        VK.vkDestroySemaphore(_device, sem, null);
+                        _deviceApi.vkDestroySemaphore(sem, null);
                     }
                     foreach (var sem in RenderCompleteSemaphore)
                     {
-                        VK.vkDestroySemaphore(_device, sem, null);
+                        _deviceApi.vkDestroySemaphore(sem, null);
                     }
                     foreach (var fence in PresentFence)
                     {
                         if (fence.IsNotNull)
-                            VK.vkDestroyFence(_device, fence, null);
+                            _deviceApi.vkDestroyFence(fence, null);
                     }
                 }
             }

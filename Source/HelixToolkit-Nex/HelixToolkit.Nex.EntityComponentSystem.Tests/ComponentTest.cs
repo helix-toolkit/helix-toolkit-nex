@@ -144,7 +144,7 @@ public class ComponentTest
                 e.Dispose();
             }
             entities.Clear();
-            Assert.AreEqual(World!.GetComponentManager<Speed>()!.Count, 0);
+            Assert.AreEqual(0, World!.GetComponentManager<Speed>()!.Count);
         }
     }
 

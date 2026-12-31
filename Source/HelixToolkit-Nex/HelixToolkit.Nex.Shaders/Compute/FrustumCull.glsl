@@ -2,6 +2,7 @@
 #include "HxHeaders/MeshDraw.glsl"
 #include "HxHeaders/FrustumCullingCommon.glsl"
 #include "HxHeaders/NodeInfo.glsl"
+#include "HxHeaders/DrawTypeCheck.glsl"
 // Enable subgroup extensions for efficient output compaction if allowed
 #extension GL_KHR_shader_subgroup_basic : enable
 #extension GL_KHR_shader_subgroup_ballot : enable
@@ -73,7 +74,13 @@ void main() {
         // If node is disabled, we can skip culling and set instance count to 0
         meshDrawBuf.draws[drawIdx].instanceCount = 0;
         return;
-    }   
+    }
+
+    if (cullingConst.value.shadowCastersOnly != 0 && !castsShadow(draw.drawType)) {
+        // Shadow view: meshes that do not cast shadows are never drawn.
+        meshDrawBuf.draws[drawIdx].instanceCount = 0;
+        return;
+    }
 
     if (cullingConst.value.cullingEnabled == 0 || draw.cullable == 0) {
         // If not cullable, we can skip culling and set instance count to 1 (or keep as is)

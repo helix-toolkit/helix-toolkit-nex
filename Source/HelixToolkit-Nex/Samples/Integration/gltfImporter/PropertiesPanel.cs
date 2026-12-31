@@ -41,6 +41,59 @@ internal class PropertiesPanel
     }
 
     /// <summary>
+    /// Draws the camera controller selection and the settings of the walkaround controller.
+    /// </summary>
+    private void DrawCameraSettings()
+    {
+        var mode = _app.CameraMode;
+        if (Gui.BeginCombo("Camera Controller", mode.ToString()))
+        {
+            foreach (var value in Enum.GetValues<CameraControllerMode>())
+            {
+                var isSelected = value == mode;
+                if (Gui.Selectable(value.ToString(), isSelected))
+                {
+                    _app.CameraMode = value;
+                }
+                if (isSelected)
+                {
+                    Gui.SetItemDefaultFocus();
+                }
+            }
+            Gui.EndCombo();
+        }
+        if (_app.CameraMode != CameraControllerMode.Walkaround)
+        {
+            return;
+        }
+        Gui.TextWrapped(
+            "Right-drag to look, WASD to move, Space/Ctrl for up/down, Shift to sprint."
+        );
+        // Relative to the model size, because models range from millimeters to kilometers.
+        var moveSpeed = _app.MoveSpeed;
+        if (
+            Gui.SliderFloat(
+                "Move Speed",
+                ref moveSpeed,
+                0.01f,
+                5f,
+                "%.2f",
+                ImGuiSliderFlags.Logarithmic
+            )
+        )
+        {
+            _app.MoveSpeed = moveSpeed;
+        }
+        var lookSensitivity = _app.LookSensitivity;
+        if (
+            Gui.SliderFloat("Look Sensitivity", ref lookSensitivity, 0.001f, 0.01f, "%.4f")
+        )
+        {
+            _app.LookSensitivity = lookSensitivity;
+        }
+    }
+
+    /// <summary>
     /// Draws the properties panel. Shows "No entity selected" when nothing
     /// is selected. Updates content on the same frame as selection changes.
     /// Numeric values are displayed to 3 decimal places.
@@ -110,6 +163,7 @@ internal class PropertiesPanel
                     light.Color = color.ToColor4(1);
                 }
                 Gui.Spacing();
+                DrawCameraSettings();
                 var orthographic = _app.UseOrthographicCamera;
                 if (Gui.Checkbox("Orthographic Camera", ref orthographic))
                 {
@@ -338,6 +392,8 @@ internal class PropertiesPanel
                     sky.ShowEnvironmentMapAsSpace = envAsSpace;
                 }
                 Gui.EndDisabled();
+
+                DrawShadowSettings();
             }
             Gui.EndChild();
             if (Gui.BeginChild("Properties"))
@@ -354,6 +410,114 @@ internal class PropertiesPanel
             Gui.EndChild();
         }
         Gui.End();
+    }
+
+    private static readonly uint[] ShadowResolutions = [512, 1024, 2048, 4096];
+
+    /// <summary>
+    /// Draws the cascaded shadow map settings of the viewport (<see cref="RenderContext.ShadowMap"/>).
+    /// </summary>
+    private void DrawShadowSettings()
+    {
+        Gui.Spacing();
+        Gui.Separator();
+        Gui.Text("Shadows");
+        var shadows = _renderContext.ShadowMap;
+        var enabled = shadows.Enabled;
+        if (Gui.Checkbox("Enable Shadows", ref enabled))
+        {
+            shadows.Enabled = enabled;
+        }
+        var showGround = _app.ShowGround;
+        if (Gui.Checkbox("Show Ground", ref showGround))
+        {
+            _app.ShowGround = showGround;
+        }
+        if (!_renderContext.SkyAtmosphere.Enabled)
+        {
+            // Without the sky, the light follows the camera, so shadows fall straight behind objects.
+            Gui.TextDisabled("Enable the sky to move the sun.");
+        }
+
+        Gui.BeginDisabled(!shadows.Enabled);
+        var cascades = shadows.CascadeCount;
+        if (Gui.SliderInt("Cascades", ref cascades, 1, ShadowMapConfig.MaxCascades))
+        {
+            shadows.CascadeCount = cascades;
+        }
+        if (Gui.BeginCombo("Resolution", shadows.Resolution.ToString()))
+        {
+            foreach (var resolution in ShadowResolutions)
+            {
+                var isSelected = resolution == shadows.Resolution;
+                if (Gui.Selectable(resolution.ToString(), isSelected))
+                {
+                    shadows.Resolution = resolution;
+                }
+                if (isSelected)
+                {
+                    Gui.SetItemDefaultFocus();
+                }
+            }
+            Gui.EndCombo();
+        }
+        var autoDistance = _app.AutoShadowDistance;
+        if (Gui.Checkbox("Fit Distance To Model", ref autoDistance))
+        {
+            _app.AutoShadowDistance = autoDistance;
+        }
+        Gui.BeginDisabled(autoDistance);
+        var maxDistance = shadows.MaxDistance;
+        if (
+            Gui.SliderFloat(
+                "Shadow Distance",
+                ref maxDistance,
+                0.1f,
+                10000f,
+                "%.2f",
+                ImGuiSliderFlags.Logarithmic
+            )
+        )
+        {
+            shadows.MaxDistance = maxDistance;
+            shadows.CasterExtrusion = maxDistance;
+        }
+        Gui.EndDisabled();
+        var strength = shadows.Strength;
+        if (Gui.SliderFloat("Shadow Strength", ref strength, 0f, 1f))
+        {
+            shadows.Strength = strength;
+        }
+        // Softness is in world units; scale the slider range to the model.
+        var softness = shadows.Softness;
+        var maxSoftness = MathF.Max(_app.ModelRadius * 0.2f, 0.01f);
+        if (Gui.SliderFloat("Softness", ref softness, 0f, maxSoftness, "%.4f"))
+        {
+            shadows.Softness = softness;
+        }
+        Gui.BeginDisabled(shadows.Softness <= 0f);
+        var samples = shadows.FilterSamples;
+        if (Gui.SliderInt("Filter Samples", ref samples, 1, ShadowMapConfig.MaxFilterSamples))
+        {
+            shadows.FilterSamples = samples;
+        }
+        Gui.EndDisabled();
+        var depthBias = shadows.DepthBias;
+        if (Gui.SliderFloat("Depth Bias", ref depthBias, 0f, 10f))
+        {
+            shadows.DepthBias = depthBias;
+        }
+        var slopeBias = shadows.SlopeScaledDepthBias;
+        if (Gui.SliderFloat("Slope Bias", ref slopeBias, 0f, 10f))
+        {
+            shadows.SlopeScaledDepthBias = slopeBias;
+        }
+        var normalBias = shadows.NormalBias;
+        if (Gui.SliderFloat("Normal Bias", ref normalBias, 0f, 5f))
+        {
+            shadows.NormalBias = normalBias;
+        }
+        Gui.EndDisabled();
     }
 
     private void DrawEntityProperties()
@@ -401,6 +565,14 @@ internal class PropertiesPanel
                         PBRMaterialTypeRegistry.GetTypeName(mesh.MaterialProperties.MaterialTypeId)
                         ?? "Unknown";
                     Gui.Text($"Material: {materialName}");
+
+                    var castShadow = mesh.CastShadow;
+                    if (Gui.Checkbox("Cast Shadow", ref castShadow))
+                    {
+                        entity.Update<MeshDrawInfo>(
+                            (ref MeshDrawInfo comp) => comp.CastShadow = castShadow
+                        );
+                    }
                 }
             }
             if (mesh.Morphing is { } morphing && mesh.Geometry is not null)

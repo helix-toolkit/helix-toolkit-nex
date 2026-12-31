@@ -25,7 +25,7 @@ rather than mutating the ECS `World` directly. This splits an import into two ph
 | `ImportResult`         | Contains the root node of the imported scene, diagnostics, the resource manifest, and the imported `Animations`. Implements `IDisposable`.                                         |
 | `ImportDiagnostic`     | A diagnostic entry with severity, message, and reference to the glTF element.                                                                                                      |
 | `DiagnosticSeverity`   | Severity level of a diagnostic (`Information`, `Warning`, `Error`).                                                                                                                |
-| `ImporterConfig`       | Configuration: default shading mode, Draco decompression, mesh instancing, animation import, point-light mesh options, etc.                                                        |
+| `ImporterConfig`       | Configuration: default shading mode, Draco decompression, mesh instancing, animation import, limits for untrusted files, etc.                                                      |
 | `ResourceManifest`     | Tracks all GPU resources created during import for disposal / readiness tracking.                                                                                                  |
 | `DirectionalLightInfo` | Directional light component attached to a node's entity (from `KHR_lights_punctual`).                                                                                              |
 | `RangeLightInfo`       | Point/spot light component attached to a node's entity (from `KHR_lights_punctual`).                                                                                               |
@@ -126,6 +126,8 @@ README; the glTF importer is its primary consumer.
 
 ## Architecture Notes
 
+- **PNG and JPG textures**: reference the `HelixToolkit.Nex.Textures.SkiaSharp` package and call `SkiaSharpCodec.Register()` at startup. Without it, models are imported without these textures and a warning diagnostic names the package.
+- **Untrusted files**: buffers and images are only loaded from the model's directory and the directories below it, unless `ImporterConfig.AllowExternalFilesOutsideModelDirectory` is set. Accessors without a buffer view are limited to `ImporterConfig.MaxBufferlessAccessorCount` elements (1,048,576 by default), GLB chunk lengths are validated before they are read, and node hierarchies must be trees at most 512 levels deep. Violations are reported as diagnostics.
 - **Deferred scene building**: The scene graph is constructed via `SceneCommandBuffer` (record on any thread, flush on the owning thread), keeping world mutation single-threaded.
 - **Dependencies**: `HelixToolkit.Nex.Scene` (nodes), `HelixToolkit.Nex.Engine` (`WorldDataProvider`, mesh/light components), `HelixToolkit.Nex.Material` (material properties), and `HelixToolkit.Nex.Repository` (GPU resources).
 - **Resource management**: `ResourceManifest` tracks GPU resources created during import. Ownership transfers to `ImportResult` on successful completion; otherwise dispose the `PreparedImport`.
@@ -141,5 +143,5 @@ README; the glTF importer is its primary consumer.
 
 ## Compatibility
 
-- **Target Framework**: The package now targets .NET 9.0, ensuring compatibility with the latest features and performance improvements.
+- **Target Framework**: The package now targets .NET 10.0, ensuring compatibility with the latest features and performance improvements.
 ```

@@ -61,6 +61,12 @@ public sealed class ForwardPlusLightCullingNode : ComputeNode
         return CreatePipeline();
     }
 
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        return CreatePipeline();
+    }
+
     protected override void OnTeardown()
     {
         _pipeline.Dispose();
@@ -166,9 +172,16 @@ public sealed class ForwardPlusLightCullingNode : ComputeNode
             ShaderStage.Compute,
             "FP_LightCull"
         );
+        if (!shaderModule.Valid)
+        {
+            return false;
+        }
 
-        _pipeline = Context.CreateComputePipeline(
-            new ComputePipelineDesc { ComputeShader = shaderModule }
+        Disposer.Replace(
+            ref _pipeline,
+            Context.CreateComputePipeline(
+                new ComputePipelineDesc { ComputeShader = shaderModule }
+            )
         );
 
         Debug.Assert(_pipeline.Valid, "Failed to create Forward+ light culling compute pipeline.");

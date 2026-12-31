@@ -35,8 +35,14 @@ internal class App : Application
         _ctx = VulkanBuilder.Create(
             new VulkanContextConfig
             {
+#if DEBUG
+                // A shader that is being edited may be invalid without failing to compile
+                TerminateOnValidationError = false,
+#else
                 TerminateOnValidationError = true,
+#endif
                 OnCreateSurface = CreateSurface,
+                ShaderCacheDirectory = Paths.ShaderCacheDir,
             },
             MainWindow.Instance,
             0

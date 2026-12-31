@@ -22,6 +22,9 @@ public class TestBase
     [AssemblyInitialize]
     public static void AssemblyInitialize(TestContext context)
     {
+        SkiaSharpCodec.Register();
+        TiffCodec.Register();
+
         // ArbMap is immutable in FsCheck 3.x; DefaultArbMap is built once at startup.
         // No global registration needed — pass DefaultArbMap to Prop.ForAll calls.
     }

@@ -1,11 +1,16 @@
 namespace HelixToolkit.Nex.Engine.Data;
 
-internal sealed class LineDrawStreamRegistry(IContext context, World world)
+internal sealed class LineDrawStreamRegistry(
+    IContext context,
+    World world,
+    IResourceManager? resourceManager = null
+)
     : Initializable,
         IDrawStreamRegistry<LineDraw>
 {
     private readonly IContext _context = context;
     private readonly World _world = world;
+    private readonly IResourceManager? _resourceManager = resourceManager;
     private readonly FastList<IDrawStream<LineDraw>?> _streams = [];
     private EntityCollection? _collections;
     private IComponents<LineDrawInfo> _lineComponents = world.GetComponents<LineDrawInfo>();
@@ -67,7 +72,8 @@ internal sealed class LineDrawStreamRegistry(IContext context, World world)
                 _context,
                 _world,
                 DrawStreamType.Line,
-                (DrawStreamName)i
+                (DrawStreamName)i,
+                _resourceManager
             );
             var ret = _streams[i]!.Initialize().CheckResult();
             if (ret != ResultCode.Ok)

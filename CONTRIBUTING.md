@@ -6,7 +6,7 @@ Thank you for your interest in contributing to HelixToolkit Nex! This document p
 
 ### Prerequisites
 
-- .NET 9 SDK
+- .NET 10 SDK
 - Vulkan SDK 1.3.296.0 or later
 - Git
 - Visual Studio 2022 or your preferred IDE with .NET support
@@ -73,7 +73,7 @@ To run the test suite:
 dotnet test Source/HelixToolkit-Nex/HelixToolkit.Nex.slnx --configuration Debug
 ```
 
-Note: Tests tagged with `TestCategory=GPURequired` require GPU access and are skipped in CI environments.
+Note: Tests tagged with `TestCategory=GPURequired` need a Vulkan 1.3 device. CI runs them on Mesa's software driver (lavapipe). Tests also tagged `TestCategory=HardwareGPURequired` need a physical GPU and are skipped in CI.
 
 ## Submitting Changes
 

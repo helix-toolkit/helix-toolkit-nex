@@ -2,8 +2,10 @@ using HelixToolkit.Nex.Engine.Components;
 
 namespace HelixToolkit.Nex.Engine.Data;
 
-internal class DirectionalLightData : Initializable, IRenderData
+internal class DirectionalLightData : Initializable, IDirectionalLightData
 {
+    private DirectionalLights _lights = new() { LightCount = 0 };
+
     private static readonly ILogger _logger = LogManager.Create<DirectionalLightData>();
 
     private long _lastBufferUpdateTicks = 0;
@@ -20,6 +22,10 @@ internal class DirectionalLightData : Initializable, IRenderData
     public uint Stride { get; } = DirectionalLights.SizeInBytes;
 
     public uint Count { private set; get; } = 0;
+
+    /// <inheritdoc/>
+    public DirectionalLights Lights => _lights;
+
     public ulong GpuAddress => _buffer is null ? 0 : _buffer.GpuAddress;
 
     public override string Name { get; }
@@ -85,6 +91,7 @@ internal class DirectionalLightData : Initializable, IRenderData
             }
         }
         Count = lights.LightCount;
+        _lights = lights;
         _buffer.AdvanceAndUpdate(ref lights);
         _lastBufferUpdateTicks = _lastDataUpdateTicks;
         return true;

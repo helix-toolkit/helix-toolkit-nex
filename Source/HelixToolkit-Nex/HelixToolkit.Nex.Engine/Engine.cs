@@ -64,7 +64,6 @@ namespace HelixToolkit.Nex.Engine;
 public partial class Engine : Initializable
 {
     private static readonly ILogger _logger = LogManager.Create<Engine>();
-    private static readonly EventBus _bus = EventBus.Instance;
 
     private readonly IInitializable[] _initializables;
 
@@ -96,6 +95,13 @@ public partial class Engine : Initializable
     public uint FrameIndex => _frameIndex;
 
     /// <summary>
+    /// Gets the id of this engine, which is unique within the process unless engines share a
+    /// <see cref="Engine.ResourceManager"/>. It is part of the name of the default event channel, for
+    /// example <c>Engine-1</c>, so log messages can be matched to an engine.
+    /// </summary>
+    public int Id { get; }
+
+    /// <summary>
     /// Gets the GPU graphics context.
     /// </summary>
     public IContext Context { get; }
@@ -111,6 +117,12 @@ public partial class Engine : Initializable
     public IResourceManager ResourceManager { get; }
 
     /// <summary>
+    /// Gets the event channel of this engine. No other engine sees or dispatches its events. They are
+    /// dispatched by <see cref="ProcessEvents"/>, which <see cref="BeginFrame"/> calls.
+    /// </summary>
+    public EventChannel Events => ResourceManager.Events;
+
+    /// <summary>
     /// Gets the renderer that owns all <see cref="RenderNode"/>s.
     /// </summary>
     public Renderer Renderer { get; }
@@ -119,6 +131,11 @@ public partial class Engine : Initializable
     /// Gets the render graph that defines the pass execution order.
     /// </summary>
     public RenderGraph RenderGraph { get; }
+
+    /// <summary>
+    /// Gets the shader hot reload of this engine, or <c>null</c> if it is not enabled.
+    /// </summary>
+    public ShaderHotReload? ShaderHotReload { get; private set; }
 
     public override string Name => nameof(Engine);
 
@@ -137,6 +154,14 @@ public partial class Engine : Initializable
         Context = Config.Services.GetRequiredService<IContext>();
         ResourceManager =
             Config.Services.GetService<IResourceManager>() ?? new ResourceManager(Config.Services);
+        Id = ResourceManager is ResourceManager resources
+            ? resources.EngineId
+            : Nex.Engine.ResourceManager.NextEngineId();
+        _logger.LogInformation(
+            "Created engine {ID} with event channel '{CHANNEL}'.",
+            Id,
+            Events.Name
+        );
 
         Renderer = new Renderer(Config.Services);
         RenderGraph = new RenderGraph();
@@ -169,6 +194,8 @@ public partial class Engine : Initializable
         // Dispose the engine-hosted gizmo service first, stopping tracking of every gizmo it owned
         // (Requirement 4.2). Done before node teardown so component removals run against a live world.
         TeardownGizmoService();
+        ShaderHotReload?.Dispose();
+        ShaderHotReload = null;
 
         for (var i = _initializables.Length - 1; i >= 0; --i)
         {
@@ -184,6 +211,18 @@ public partial class Engine : Initializable
             }
         }
         return ResultCode.Ok;
+    }
+
+    /// <inheritdoc/>
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing)
+        {
+            // Still active if the engine was never initialized, since there is no teardown then
+            ShaderHotReload?.Dispose();
+            ShaderHotReload = null;
+        }
     }
 
     /// <summary>
@@ -390,16 +429,55 @@ public partial class Engine : Initializable
             Context.Wait(currHandle);
         }
 
+        CancelRecordedPickings(); // The caller discarded the last frame
         ProcessPickingResults();
         ProcessEvents();
+        ShaderHotReload?.Update();
 
         _frameBegun = true;
         return frameIndex;
     }
 
+    /// <summary>
+    /// Dispatches the queued events of this engine, and those of the process-wide
+    /// <see cref="EventBus.Instance"/>, on the calling thread.
+    /// </summary>
     public void ProcessEvents()
     {
-        _bus.ProcessEvents();
+        ResourceManager.ProcessEvents();
+        EventBus.Instance.ProcessEvents();
+    }
+
+    /// <summary>
+    /// Reads the built-in shaders from their source files and applies changes to them while the
+    /// application runs. Use it during development only. Prefer
+    /// <see cref="EngineBuilder.WithShaderHotReload"/>: pipelines that already exist are only rebuilt
+    /// once one of their files is saved.
+    /// </summary>
+    /// <param name="sourceDirectory">
+    /// The <c>HelixToolkit.Nex.Shaders</c> project directory. If <c>null</c>, it is searched in the
+    /// parent directories of the application.
+    /// </param>
+    /// <returns>
+    /// <c>false</c> if the directory was not found. The embedded shaders are used in this case.
+    /// </returns>
+    public bool EnableShaderHotReload(string? sourceDirectory = null)
+    {
+        if (ShaderHotReload is not null)
+        {
+            return true;
+        }
+        var directory = sourceDirectory ?? ShaderSources.FindSourceDirectory();
+        if (directory is null || !Directory.Exists(directory))
+        {
+            _logger.LogWarning(
+                "Shader hot reload is not available: source directory '{DIRECTORY}' not found.",
+                directory ?? "HelixToolkit.Nex.Shaders"
+            );
+            return false;
+        }
+        ShaderHotReload = new ShaderHotReload(this, directory);
+        return true;
     }
 
     private void EnsureResources(RenderContext context)
@@ -409,7 +487,8 @@ public partial class Engine : Initializable
 
     /// <summary>
     /// Executes a full render frame: acquires the swapchain texture, executes the render
-    /// graph, and presents.
+    /// graph, and presents. Does nothing if there is no swapchain texture, for example while the
+    /// window is minimized.
     /// </summary>
     /// <param name="renderContext">
     /// The per-viewport render context (camera, window size, resource set). Created via
@@ -422,12 +501,12 @@ public partial class Engine : Initializable
     /// </param>
     public void Render(RenderContext renderContext, IRenderDataProvider dataProvider)
     {
-        var cmdBuf = RenderOffscreen(
-            renderContext,
-            dataProvider,
-            Context.GetCurrentSwapchainTexture(),
-            null
-        );
+        var target = Context.GetCurrentSwapchainTexture();
+        if (target.Empty)
+        {
+            return;
+        }
+        var cmdBuf = RenderOffscreen(renderContext, dataProvider, target, null);
         Submit(cmdBuf, renderContext.FinalOutputTexture);
     }
 
@@ -446,7 +525,8 @@ public partial class Engine : Initializable
     /// dispose this object.
     /// </param>
     /// <param name="target">The offscreen render target.</param>
-    /// <param name="commandBuffer">Optional command buffer to record into. If <c>null</c>, a new command buffer is created.</param>
+    /// <param name="commandBuffer">Optional command buffer to record into. If <c>null</c>, a new command buffer is created.
+    /// If this method throws, the command buffer has been discarded and must not be submitted.</param>
     /// <returns>The command buffer with recorded render graph commands.</returns>
     public ICommandBuffer RenderOffscreen(
         RenderContext renderContext,
@@ -455,20 +535,33 @@ public partial class Engine : Initializable
         ICommandBuffer? commandBuffer = null
     )
     {
-        EnsureResources(renderContext);
-        renderContext.Data = dataProvider;
-        renderContext.FinalOutputTexture = target;
-        var cmd = Renderer.Render(renderContext, RenderGraph, commandBuffer);
-        CreateHoverHighlightRequest(renderContext);
-        var frameSlot = (int)(FrameIndex % GraphicsSettings.MaxFrameInFlight);
-        renderContext.PickingContext.SendCommand(
-            cmd,
-            renderContext,
-            frameSlot,
-            _pickingReqIdsPerFrame
-        );
-        renderContext.FrameIndex = FrameIndex;
-        return cmd;
+        var cmd = commandBuffer;
+        try
+        {
+            EnsureResources(renderContext);
+            renderContext.Data = dataProvider;
+            renderContext.FinalOutputTexture = target;
+            cmd = Renderer.Render(renderContext, RenderGraph, cmd);
+            CreateHoverHighlightRequest(renderContext);
+            var frameSlot = (int)(FrameIndex % GraphicsSettings.MaxFrameInFlight);
+            renderContext.PickingContext.SendCommand(
+                cmd,
+                renderContext,
+                frameSlot,
+                _pickingReqIdsPerFrame
+            );
+            renderContext.FrameIndex = FrameIndex;
+            return cmd;
+        }
+        catch
+        {
+            if (cmd is not null)
+            {
+                Context.Discard(cmd);
+                CancelRecordedPickings();
+            }
+            throw;
+        }
     }
 
     /// <summary>
@@ -488,18 +581,30 @@ public partial class Engine : Initializable
         ICommandBuffer? commandBuffer = null
     )
     {
-        EnsureResources(renderContext);
-        if (!renderContext.ResourceSet.TryGetTexture(targetName, out var handle))
+        try
         {
-            _logger.LogError(
-                "RenderOffscreen failed: target texture '{TargetName}' was not found in the render context resource set.",
-                targetName
-            );
-            throw new InvalidOperationException(
-                $"RenderOffscreen target texture '{targetName}' was not found."
-            );
+            EnsureResources(renderContext);
+            if (!renderContext.ResourceSet.TryGetTexture(targetName, out var handle))
+            {
+                _logger.LogError(
+                    "RenderOffscreen failed: target texture '{TargetName}' was not found in the render context resource set.",
+                    targetName
+                );
+                throw new InvalidOperationException(
+                    $"RenderOffscreen target texture '{targetName}' was not found."
+                );
+            }
+            return RenderOffscreen(renderContext, dataProvider, handle, commandBuffer);
         }
-        return RenderOffscreen(renderContext, dataProvider, handle, commandBuffer);
+        catch
+        {
+            if (commandBuffer is not null)
+            {
+                Context.Discard(commandBuffer);
+                CancelRecordedPickings();
+            }
+            throw;
+        }
     }
 
     /// <summary>
@@ -533,8 +638,21 @@ public partial class Engine : Initializable
             );
         }
         var frameIndex = _frameIndex % GraphicsSettings.MaxFrameInFlight;
-        var submitHandle = Context.Submit(commandBuffer, present, syncInfo);
+        SubmitHandle submitHandle;
+        try
+        {
+            submitHandle = Context.Submit(commandBuffer, present, syncInfo);
+        }
+        catch
+        {
+            CancelRecordedPickings();
+            throw;
+        }
         _submitHandles[frameIndex] = submitHandle;
+        if (submitHandle.Empty)
+        {
+            CancelRecordedPickings(); // Nothing was submitted, for example without a swapchain image
+        }
 
         // If a picking copy was recorded into this command buffer, pair the request's pending
         // readback with the exact submit handle under which the copy was just submitted. Keyed by

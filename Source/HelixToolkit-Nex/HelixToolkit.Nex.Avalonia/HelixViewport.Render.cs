@@ -341,11 +341,11 @@ public partial class HelixViewport
                 {
                     Engine?.WaitForIdle();
                 }
-                catch (VkException ex) when (ex.Result == VkResult.ErrorDeviceLost)
+                catch (Exception ex) when (VulkanFault.IsFatal(ex))
                 {
                     await HandleEngineFaultAsync(
                         ex,
-                        "Vulkan device lost while waiting for idle before resize; halting rendering until a new Engine is assigned."
+                        "Vulkan device lost or hung while waiting for idle before resize; halting rendering until a new Engine is assigned."
                     );
                     return;
                 }
@@ -381,7 +381,7 @@ public partial class HelixViewport
             bool acquired = false;
             bool handedToCompositor = false;
             bool rendered = false;
-            VkException? deviceLostException = null;
+            Exception? deviceLostException = null;
             try
             {
                 if (requiresUiThreadHandoff)
@@ -411,7 +411,7 @@ public partial class HelixViewport
                 {
                     rendered = Render(width, height, _bridge.EngineTarget);
                 }
-                catch (VkException ex) when (ex.Result == VkResult.ErrorDeviceLost)
+                catch (Exception ex) when (VulkanFault.IsFatal(ex))
                 {
                     deviceLostException = ex;
                 }
@@ -445,7 +445,7 @@ public partial class HelixViewport
                     {
                         Engine?.WaitForLastSubmit();
                     }
-                    catch (VkException ex) when (ex.Result == VkResult.ErrorDeviceLost)
+                    catch (Exception ex) when (VulkanFault.IsFatal(ex))
                     {
                         deviceLostException = ex;
                     }
@@ -481,7 +481,7 @@ public partial class HelixViewport
             {
                 await HandleEngineFaultAsync(
                     deviceLostException,
-                    "Vulkan device lost during rendering; halting rendering until a new Engine is assigned."
+                    "Vulkan device lost or hung during rendering; halting rendering until a new Engine is assigned."
                 );
                 return;
             }

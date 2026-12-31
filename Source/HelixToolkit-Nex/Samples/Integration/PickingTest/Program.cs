@@ -27,6 +27,7 @@ internal sealed class PickingApp : Application
             {
                 TerminateOnValidationError = true,
                 OnCreateSurface = CreateSurface,
+                ShaderCacheDirectory = Paths.ShaderCacheDir,
             },
             MainWindow.Instance,
             0
@@ -42,6 +43,12 @@ internal sealed class PickingApp : Application
     {
         _ctx?.RecreateSwapchain(width, height);
         base.HandleResize(width, height);
+    }
+
+    protected override void OnDisplayScaleChanged(float scale)
+    {
+        if (_demo?.ImGui is not null && scale != 0)
+            _demo.ImGui.DisplayScale = scale;
     }
 
     protected override void OnTick()

@@ -214,4 +214,170 @@ public class TextureRepositoryTests
         );
         Assert.IsNotNull(entry, "Cache entry should not be null.");
     }
+
+    // -------------------------------------------------------------------------
+    // Failed uploads
+    // -------------------------------------------------------------------------
+
+    [TestMethod]
+    [DataRow("stream")]
+    [DataRow("file")]
+    [DataRow("image")]
+    public async Task GetOrCreateAsync_UploadFails_ThrowsAndIsNotCached(string source)
+    {
+        var ctx = new MockContext { TextureUploadResult = _ => ResultCode.OutOfMemory };
+        ctx.Initialize();
+        using var repo = new TextureRepository(ctx);
+        using var stream = CreateMinimalPngStream();
+        using var image = Image.New2D(4, 4, 1, Format.RGBA_UN8);
+        var file = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllBytes(file, stream.ToArray());
+            Task<TextureRef> Load()
+            {
+                stream.Position = 0;
+                return source switch
+                {
+                    "stream" => repo.GetOrCreateFromStreamAsync("key", stream),
+                    "file" => repo.GetOrCreateFromFileAsync(file),
+                    _ => repo.GetOrCreateFromImageAsync("key", image),
+                };
+            }
+
+            var exception = await Assert.ThrowsExactlyAsync<InvalidOperationException>(Load);
+            StringAssert.Contains(exception.Message, nameof(ResultCode.OutOfMemory));
+            Assert.AreEqual(0, repo.Count);
+            Assert.AreEqual(0, repo.PendingMipmapCount);
+
+            // The next attempt starts over instead of returning the failed texture
+            ctx.TextureUploadResult = null;
+            Assert.IsTrue((await Load()).Valid);
+            Assert.AreEqual(1, repo.Count);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Concurrent requests for the same key
+    // -------------------------------------------------------------------------
+
+    /// <summary>
+    /// Lets the first texture upload wait until the test releases it with a result.
+    /// </summary>
+    private sealed class BlockedUpload : IDisposable
+    {
+        private readonly ManualResetEventSlim _entered = new();
+        private readonly ManualResetEventSlim _released = new();
+        private ResultCode _result;
+        private int _uploads;
+
+        public int Uploads => Volatile.Read(ref _uploads);
+
+        public BlockedUpload(MockContext context)
+        {
+            context.TextureUploadResult = _ =>
+            {
+                if (Interlocked.Increment(ref _uploads) > 1)
+                    return ResultCode.Ok;
+                _entered.Set();
+                Assert.IsTrue(_released.Wait(TimeSpan.FromSeconds(30)));
+                return _result;
+            };
+        }
+
+        public void WaitUntilEntered() => Assert.IsTrue(_entered.Wait(TimeSpan.FromSeconds(30)));
+
+        public void Release(ResultCode result)
+        {
+            _result = result;
+            _released.Set();
+        }
+
+        public void Dispose()
+        {
+            _released.Set();
+        }
+    }
+
+    [TestMethod]
+    [DataRow(ResultCode.Ok)]
+    [DataRow(ResultCode.OutOfMemory)]
+    public async Task GetOrCreateAsync_ConcurrentRequests_ShareUploadAndResult(ResultCode uploadResult)
+    {
+        var ctx = new MockContext();
+        ctx.Initialize();
+        using var repo = new TextureRepository(ctx);
+        using var upload = new BlockedUpload(ctx);
+        using var image = Image.New2D(4, 4, 1, Format.RGBA_UN8);
+
+        var first = Task.Run(() => repo.GetOrCreateFromImageAsync("key", image));
+        upload.WaitUntilEntered();
+        var second = repo.GetOrCreateFromImageAsync("key", image);
+        Assert.IsFalse(second.IsCompleted, "The second request must wait for the upload.");
+        upload.Release(uploadResult);
+
+        if (uploadResult == ResultCode.Ok)
+        {
+            Assert.AreSame(await first, await second);
+            Assert.AreEqual(1, repo.Count);
+        }
+        else
+        {
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => first);
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => second);
+            Assert.AreEqual(0, repo.Count);
+        }
+        Assert.AreEqual(1, upload.Uploads);
+    }
+
+    [TestMethod]
+    [DataRow(false, ResultCode.Ok)]
+    [DataRow(true, ResultCode.Ok)]
+    [DataRow(true, ResultCode.OutOfMemory)]
+    public async Task GetOrCreate_AnotherRequestWasFaster_ReturnsItsTexture(
+        bool useAsync,
+        ResultCode uploadResult
+    )
+    {
+        var ctx = new MockContext();
+        ctx.Initialize();
+        using var repo = new TextureRepository(ctx);
+        using var upload = new BlockedUpload(ctx);
+        // Only images with layers and mip levels are uploaded after the texture was created
+        using var image = Image.New2D(4, 4, 2, Format.RGBA_UN8, arraySize: 2);
+
+        var slow = Task.Run(() =>
+            useAsync
+                ? repo.GetOrCreateFromImageAsync("key", image)
+                : Task.FromResult(repo.GetOrCreateFromImage("key", image))
+        );
+        upload.WaitUntilEntered();
+        var fast = repo.GetOrCreateFromImage("key", image);
+        upload.Release(uploadResult);
+
+        Assert.AreSame(fast, await slow);
+        Assert.IsTrue(fast.Valid);
+        Assert.IsTrue(repo.TryGet("key", out var entry));
+        Assert.AreSame(fast, entry!.Ref);
+    }
+
+    [TestMethod]
+    public async Task GetOrCreateAsync_RemovedTexture_IsLoadedAgain()
+    {
+        var ctx = new MockContext();
+        ctx.Initialize();
+        using var repo = new TextureRepository(ctx);
+        using var image = Image.New2D(4, 4, 1, Format.RGBA_UN8);
+
+        var first = await repo.GetOrCreateFromImageAsync("key", image);
+        Assert.IsTrue(repo.Remove("key"));
+        var second = await repo.GetOrCreateFromImageAsync("key", image);
+
+        Assert.AreNotSame(first, second);
+        Assert.IsTrue(second.Valid);
+    }
 }

@@ -56,6 +56,8 @@ public class PreservedSampleBehaviorTests
     /// </summary>
     private sealed class MockGeometryManager : IGeometryManager
     {
+        public EventChannel Events { get; } = EventBus.CreateChannel("Mock");
+
         private uint _nextIndex = 1;
 
         public IReadOnlyList<Pool<GeometryResourceType, Geometry>.PoolEntry> Objects =>

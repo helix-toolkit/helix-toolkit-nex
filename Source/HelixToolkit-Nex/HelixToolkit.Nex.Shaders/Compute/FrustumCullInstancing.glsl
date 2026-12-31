@@ -3,6 +3,7 @@
 #include "HxHeaders/MeshDraw.glsl"
 #include "HxHeaders/Instancing.glsl"
 #include "HxHeaders/NodeInfo.glsl"
+#include "HxHeaders/DrawTypeCheck.glsl"
 
 // Enable subgroup extensions for efficient output compaction if allowed
 #extension GL_KHR_shader_subgroup_basic : enable
@@ -85,6 +86,22 @@ void main() {
     }
     
     if (draw.instancingBufferAddress == 0) {
+        return;
+    }
+
+    if (cullingConst.value.shadowCastersOnly != 0 && !castsShadow(draw.drawType)) {
+        // Shadow view: the instance count was reset to 0 before culling, so leaving it untouched
+        // draws no instances of a mesh that does not cast shadows.
+        return;
+    }
+
+    if (draw.instancingIndexBufferAddress == 0) {
+        // No visible-index buffer (non-cullable instancing): every instance is drawn, and the vertex
+        // shader reads instances by gl_InstanceIndex. The count was reset to 0 before culling, so
+        // restore it in full.
+        if (gID == 0) {
+            meshDrawBuf.draws[pc.value.drawCommandIdx].instanceCount = pc.value.instanceCount;
+        }
         return;
     }
 

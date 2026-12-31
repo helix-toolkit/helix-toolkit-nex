@@ -225,6 +225,36 @@ public abstract class Repository<TKey, TEntry, TResource> : IRepository<TKey, TE
     }
 
     /// <summary>
+    /// Adds an entry, unless the cache already contains one for the key.
+    /// </summary>
+    /// <param name="cacheKey">The cache key.</param>
+    /// <param name="entry">The cache entry to add.</param>
+    /// <returns>
+    /// The entry that is in the cache. When it is not <paramref name="entry"/>, the caller is
+    /// responsible for disposing <paramref name="entry"/>.
+    /// </returns>
+    protected TEntry GetOrSet(TKey cacheKey, TEntry entry)
+    {
+        if (_maxEntries > 0 && _cache.Count >= _maxEntries && !_cache.ContainsKey(cacheKey))
+        {
+            EvictLeastRecentlyUsed();
+        }
+
+        return _cache.GetOrAdd(cacheKey, entry);
+    }
+
+    /// <summary>
+    /// Removes an entry without disposing it, unless another entry has taken its place.
+    /// </summary>
+    /// <param name="cacheKey">The cache key to remove.</param>
+    /// <param name="entry">The entry to remove.</param>
+    /// <returns><c>true</c> if the entry was in the cache; otherwise, <c>false</c>.</returns>
+    protected bool TryRemoveFromCache(TKey cacheKey, TEntry entry)
+    {
+        return _cache.TryRemove(new KeyValuePair<TKey, TEntry>(cacheKey, entry));
+    }
+
+    /// <summary>
     /// Clears all cached resources and disposes of them.
     /// </summary>
     public void Clear()

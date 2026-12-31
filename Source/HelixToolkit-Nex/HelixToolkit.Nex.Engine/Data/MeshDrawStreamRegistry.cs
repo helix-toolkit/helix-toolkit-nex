@@ -1,15 +1,21 @@
 namespace HelixToolkit.Nex.Engine.Data;
 
-internal sealed class MeshDrawStreamRegistry(IContext context, World world)
+internal sealed class MeshDrawStreamRegistry(
+    IContext context,
+    World world,
+    IResourceManager? resourceManager = null
+)
     : Initializable,
         IDrawStreamRegistry<MeshDraw>
 {
     private readonly IContext _context = context;
     private readonly World _world = world;
+    private readonly IResourceManager? _resourceManager = resourceManager;
     private readonly FastList<FastList<IDrawStream<MeshDraw>?>> _streamsByType = new(
         (int)DrawStreamType.MeshStreamTypeCount
     );
     private EntityCollection? _collections;
+    private ulong _indexLayoutVersion;
     private IComponents<MeshDrawInfo> _meshComponents = world.GetComponents<MeshDrawInfo>();
     private IComponents<Renderable> _renderables = world.GetComponents<Renderable>();
 
@@ -62,7 +68,8 @@ internal sealed class MeshDrawStreamRegistry(IContext context, World world)
                     _context,
                     _world,
                     (DrawStreamType)i,
-                    (DrawStreamName)j
+                    (DrawStreamName)j,
+                    _resourceManager
                 );
                 var ret = _streamsByType[i][j]!.Initialize().CheckResult();
                 if (ret != ResultCode.Ok)
@@ -76,6 +83,21 @@ internal sealed class MeshDrawStreamRegistry(IContext context, World world)
 
     public bool Update()
     {
+        // Draws cache the offset of their geometry in the shared static index buffer. Whenever that
+        // buffer is packed again the offsets may have moved, also those of untouched entities. Dynamic
+        // streams are included: they also hold static geometry with dynamic instancing.
+        var indexLayoutVersion = _resourceManager?.StaticMeshIndexData.LayoutVersion ?? 0;
+        if (indexLayoutVersion != _indexLayoutVersion)
+        {
+            _indexLayoutVersion = indexLayoutVersion;
+            foreach (var streams in _streamsByType)
+            {
+                foreach (var stream in streams.OfType<MeshDrawStream>())
+                {
+                    stream.MarkRebuildNeeded();
+                }
+            }
+        }
         foreach (var streams in _streamsByType)
         {
             foreach (var stream in streams)

@@ -76,7 +76,7 @@ internal sealed class DracoModelBuilder
     /// <returns>The index of the registered accessor.</returns>
     public int AddAccessor(
         int count,
-        Accessor.TypeEnum type = Accessor.TypeEnum.VEC3,
+        Accessor.TypeEnum? type = null,
         Accessor.ComponentTypeEnum componentType = Accessor.ComponentTypeEnum.FLOAT,
         int bufferView = 0
     )
@@ -87,7 +87,7 @@ internal sealed class DracoModelBuilder
                 BufferView = bufferView,
                 ByteOffset = 0,
                 ComponentType = componentType,
-                Type = type,
+                Type = type ?? Accessor.TypeEnum.VEC3,
                 Count = count,
             }
         );

@@ -197,7 +197,7 @@ internal sealed class VulkanImage : IDisposable
                         ImageFormat
                     );
                     _logger.LogError("VmaCreateImage() failed");
-                    return ResultCode.RuntimeError;
+                    return HxVkUtils.GetAllocationError(ret);
                 }
                 // handle memory-mapped buffers
                 if (memFlags.HasAllFlags(VK.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
@@ -214,7 +214,7 @@ internal sealed class VulkanImage : IDisposable
             {
                 fixed (VkImage* pImage = &_vkImage)
                 {
-                    VK.vkCreateImage(_ctx!.VkDevice, &ci, null, pImage).CheckResult();
+                    _ctx!.DeviceApi.vkCreateImage(&ci, null, pImage).CheckResult();
                 }
 
                 // back the image with some memory
@@ -252,27 +252,30 @@ internal sealed class VulkanImage : IDisposable
                     };
                 }
 
-                uint numMemoryAllocations = isMultiPlanar ? numPlanes : 1;
+                uint numMemoryAllocations = isDisjoint ? numPlanes : 1;
                 for (uint32_t p = 0; p != numMemoryAllocations; p++)
                 {
-                    VK.vkGetImageMemoryRequirements2(
-                        _ctx!.VkDevice,
+                    _ctx!.DeviceApi.vkGetImageMemoryRequirements2(
                         &((VkImageMemoryRequirementsInfo2*)pImageReq.Pointer)[p],
                         &((VkMemoryRequirements2*)pMemReq.Pointer)[p]
                     );
-                    HxVkUtils.AllocateMemory2(
-                        _ctx!.VkPhysicalDevice,
-                        _ctx!.VkDevice,
+                    var ret = HxVkUtils.AllocateMemory2(
+                        _ctx!,
                         memRequirements[p],
                         memFlags,
                         out _memory[p]
                     );
+                    if (ret != VkResult.Success)
+                    {
+                        _logger.LogError("Failed to allocate memory for image: {REASON}", ret);
+                        return HxVkUtils.GetAllocationError(ret);
+                    }
                 }
                 for (int i = 0; i < kNumMaxImagePlanes; i++)
                 {
                     bindImagePlaneMemoryInfo[i] = new VkBindImagePlaneMemoryInfo
                     {
-                        planeAspect = (VkImageAspectFlags)(1 << i), // VK_IMAGE_ASPECT_PLANE_0_BIT, VK_IMAGE_ASPECT_PLANE_1_BIT, etc.
+                        planeAspect = planes[i].planeAspect,
                     };
                     bindInfo[i] = new VkBindImageMemoryInfo
                     {
@@ -286,8 +289,7 @@ internal sealed class VulkanImage : IDisposable
                 }
                 using var pBindInfo = bindInfo.Pin();
 
-                VK.vkBindImageMemory2(
-                        _ctx!.VkDevice,
+                _ctx!.DeviceApi.vkBindImageMemory2(
                         numMemoryAllocations,
                         (VkBindImageMemoryInfo*)pBindInfo.Pointer
                     )
@@ -297,7 +299,7 @@ internal sealed class VulkanImage : IDisposable
                 if (memFlags.HasAllFlags(VK.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && numPlanes == 1)
                 {
                     void* mappedPtr;
-                    VK.vkMapMemory(_ctx!.VkDevice, _memory[0], 0, VK.VK_WHOLE_SIZE, 0, &mappedPtr)
+                    _ctx!.DeviceApi.vkMapMemory(_memory[0], 0, VK.VK_WHOLE_SIZE, 0, &mappedPtr)
                         .CheckResult();
                     MappedPtr = (nint)mappedPtr;
                 }
@@ -306,7 +308,7 @@ internal sealed class VulkanImage : IDisposable
         if (GraphicsSettings.EnableDebug && !string.IsNullOrEmpty(debugNameImage))
         {
             // set debug name for the image
-            _ctx!.VkDevice.SetDebugObjectName(
+            _ctx!.SetDebugObjectName(
                 VK.VK_OBJECT_TYPE_IMAGE,
                 (nuint)_vkImage,
                 $"[Vk.Image]: {debugNameImage}"
@@ -318,7 +320,7 @@ internal sealed class VulkanImage : IDisposable
             fixed (VkFormatProperties* props = &_formatProperties)
             {
                 // Get physical device's properties for the image's format
-                VK.vkGetPhysicalDeviceFormatProperties(_ctx!.VkPhysicalDevice, ImageFormat, props);
+                _ctx!.InstanceApi.vkGetPhysicalDeviceFormatProperties(_ctx!.VkPhysicalDevice, ImageFormat, props);
             }
         }
 
@@ -340,7 +342,6 @@ internal sealed class VulkanImage : IDisposable
         }
 
         ImageView = CreateImageView(
-            _ctx!.VkDevice,
             vkImageViewType,
             ImageFormat,
             aspect,
@@ -359,7 +360,6 @@ internal sealed class VulkanImage : IDisposable
             {
                 // use identity swizzle for storage images
                 ImageViewStorage = CreateImageView(
-                    _ctx!.VkDevice,
                     vkImageViewType,
                     ImageFormat,
                     aspect,
@@ -384,7 +384,6 @@ internal sealed class VulkanImage : IDisposable
     }
 
     public VkImageView CreateImageView(
-        in VkDevice device,
         VkImageViewType type,
         VkFormat format,
         VkImageAspectFlags aspectMask,
@@ -396,7 +395,6 @@ internal sealed class VulkanImage : IDisposable
     )
     {
         return CreateImageView(
-            device,
             type,
             format,
             aspectMask,
@@ -415,7 +413,6 @@ internal sealed class VulkanImage : IDisposable
      * image views with different number of levels.
      */
     public VkImageView CreateImageView(
-        in VkDevice device,
         VkImageViewType type,
         VkFormat format,
         VkImageAspectFlags aspectMask,
@@ -450,10 +447,10 @@ internal sealed class VulkanImage : IDisposable
                 },
             };
             VkImageView vkView = VkImageView.Null;
-            VK.vkCreateImageView(device, &ci, null, &vkView).CheckResult();
+            _ctx!.DeviceApi.vkCreateImageView(&ci, null, &vkView).CheckResult();
             if (GraphicsSettings.EnableDebug && !string.IsNullOrEmpty(debugName))
             {
-                device.SetDebugObjectName(
+                _ctx!.SetDebugObjectName(
                     VK.VK_OBJECT_TYPE_IMAGE_VIEW,
                     (nuint)vkView.Handle,
                     $"[Vk.ImageView]: {debugName}"
@@ -507,7 +504,7 @@ internal sealed class VulkanImage : IDisposable
                 utilsLabel.color[1] = 0.75f;
                 utilsLabel.color[2] = 1.0f;
                 utilsLabel.color[3] = 1.0f;
-                VK.vkCmdBeginDebugUtilsLabelEXT(commandBuffer, &utilsLabel);
+                _ctx!.InstanceApi.vkCmdBeginDebugUtilsLabelEXT(commandBuffer, &utilsLabel);
             }
 
             VkImageLayout originalImageLayout = ImageLayout;
@@ -532,11 +529,13 @@ internal sealed class VulkanImage : IDisposable
             {
                 int32_t mipWidth = (int32_t)Extent.width;
                 int32_t mipHeight = (int32_t)Extent.height;
+                int32_t mipDepth = (int32_t)Extent.depth;
 
                 for (uint32_t i = 1; i < NumLevels; ++i)
                 {
                     // 1: Transition the i-th level to VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; it will be copied into from the (i-1)-th layer
-                    commandBuffer.ImageMemoryBarrier2(
+                    _ctx!.ImageMemoryBarrier2(
+                        commandBuffer,
                         _vkImage,
                         new StageAccess2
                         {
@@ -555,6 +554,7 @@ internal sealed class VulkanImage : IDisposable
 
                     int32_t nextLevelWidth = mipWidth > 1 ? mipWidth / 2 : 1;
                     int32_t nextLevelHeight = mipHeight > 1 ? mipHeight / 2 : 1;
+                    int32_t nextLevelDepth = mipDepth > 1 ? mipDepth / 2 : 1;
 
                     // 2: Blit the image from the prev mip-level (i-1) (VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) to the current mip-level (i)
                     // (VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
@@ -575,10 +575,14 @@ internal sealed class VulkanImage : IDisposable
                         ),
                     };
                     blit.srcOffsets[0] = new VkOffset3D(0, 0, 0);
-                    blit.srcOffsets[1] = new VkOffset3D(mipWidth, mipHeight, 1);
+                    blit.srcOffsets[1] = new VkOffset3D(mipWidth, mipHeight, mipDepth);
                     blit.dstOffsets[0] = new VkOffset3D(0, 0, 0);
-                    blit.dstOffsets[1] = new VkOffset3D(nextLevelWidth, nextLevelHeight, 1);
-                    VK.vkCmdBlitImage(
+                    blit.dstOffsets[1] = new VkOffset3D(
+                        nextLevelWidth,
+                        nextLevelHeight,
+                        nextLevelDepth
+                    );
+                    _ctx!.DeviceApi.vkCmdBlitImage(
                         commandBuffer,
                         _vkImage,
                         VK.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -589,7 +593,8 @@ internal sealed class VulkanImage : IDisposable
                         blitFilter
                     );
                     // 3: Transition i-th level to VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL as it will be read from in the next iteration
-                    commandBuffer.ImageMemoryBarrier2(
+                    _ctx!.ImageMemoryBarrier2(
+                        commandBuffer,
                         _vkImage,
                         new StageAccess2
                         {
@@ -609,11 +614,13 @@ internal sealed class VulkanImage : IDisposable
                     // Compute the size of the next mip-level
                     mipWidth = nextLevelWidth;
                     mipHeight = nextLevelHeight;
+                    mipDepth = nextLevelDepth;
                 }
             }
 
             // 4: Transition all levels and layers (faces) to their final layout
-            commandBuffer.ImageMemoryBarrier2(
+            _ctx!.ImageMemoryBarrier2(
+                commandBuffer,
                 _vkImage,
                 new StageAccess2
                 {
@@ -632,7 +639,7 @@ internal sealed class VulkanImage : IDisposable
 
             if (GraphicsSettings.EnableDebug)
             {
-                VK.vkCmdEndDebugUtilsLabelEXT(commandBuffer);
+                _ctx!.InstanceApi.vkCmdEndDebugUtilsLabelEXT(commandBuffer);
             }
 
             ImageLayout = originalImageLayout;
@@ -676,7 +683,8 @@ internal sealed class VulkanImage : IDisposable
             src.Access |= VkAccessFlags2.ColorAttachmentRead | VkAccessFlags2.ColorAttachmentWrite;
             dst.Access |= VkAccessFlags2.ColorAttachmentRead | VkAccessFlags2.ColorAttachmentWrite;
         }
-        commandBuffer.ImageMemoryBarrier2(
+        _ctx!.ImageMemoryBarrier2(
+            commandBuffer,
             _vkImage,
             src,
             dst,
@@ -730,7 +738,6 @@ internal sealed class VulkanImage : IDisposable
             // Multiview broadcasts each draw to the layers selected by the view mask, so the
             // attachment must be an array view over all of the image's layers.
             var multiview = CreateImageView(
-                ctx.GetVkDevice(),
                 VK.VK_IMAGE_VIEW_TYPE_2D_ARRAY,
                 ImageFormat,
                 GetImageAspectFlags(),
@@ -748,7 +755,6 @@ internal sealed class VulkanImage : IDisposable
             $"Image View: '{_debugName}' imageViewForFramebuffer_[{level}][{layer}]";
 
         var view = CreateImageView(
-            ctx.GetVkDevice(),
             VK.VK_IMAGE_VIEW_TYPE_2D,
             ImageFormat,
             GetImageAspectFlags(),
@@ -793,6 +799,16 @@ internal sealed class VulkanImage : IDisposable
         };
     }
 
+    #region Transfers
+    private readonly TransferGuard _transferGuard = new();
+
+    /// <inheritdoc cref="TransferGuard.TryBegin"/>
+    public bool TryBeginTransfer() => Valid && _transferGuard.TryBegin();
+
+    /// <inheritdoc cref="TransferGuard.End"/>
+    public void EndTransfer() => _transferGuard.End(_ctx!);
+    #endregion
+
     #region IDisposable Support
     private bool _disposedValue;
 
@@ -806,20 +822,20 @@ internal sealed class VulkanImage : IDisposable
                 {
                     return;
                 }
-                var vkDevice = _ctx!.VkDevice;
+                var deviceApi = _ctx!.DeviceApi;
                 if (ImageView.IsNotNull)
                 {
                     var view = ImageView;
                     ImageView = VkImageView.Null;
-                    _ctx!.DeferredTask(
+                    _transferGuard.Release(
+                        _ctx!,
                         () =>
                         {
                             unsafe
                             {
-                                VK.vkDestroyImageView(vkDevice, view, null);
+                                deviceApi.vkDestroyImageView(view, null);
                             }
-                        },
-                        SubmitHandle.Null
+                        }
                     );
                 }
 
@@ -830,15 +846,15 @@ internal sealed class VulkanImage : IDisposable
                         var v = ImageViewForFramebuffer[i][j];
                         if (v.IsNotNull)
                         {
-                            _ctx!.DeferredTask(
+                            _transferGuard.Release(
+                                _ctx!,
                                 () =>
                                 {
                                     unsafe
                                     {
-                                        VK.vkDestroyImageView(vkDevice, v, null);
+                                        deviceApi.vkDestroyImageView(v, null);
                                     }
-                                },
-                                SubmitHandle.Null
+                                }
                             );
                             ImageViewForFramebuffer[i][j] = VkImageView.Null;
                         }
@@ -848,15 +864,15 @@ internal sealed class VulkanImage : IDisposable
                         var v = ImageViewForFramebufferMultiview[i];
                         if (v.IsNotNull)
                         {
-                            _ctx!.DeferredTask(
+                            _transferGuard.Release(
+                                _ctx!,
                                 () =>
                                 {
                                     unsafe
                                     {
-                                        VK.vkDestroyImageView(vkDevice, v, null);
+                                        deviceApi.vkDestroyImageView(v, null);
                                     }
-                                },
-                                SubmitHandle.Null
+                                }
                             );
                             ImageViewForFramebufferMultiview[i] = VkImageView.Null;
                         }
@@ -872,64 +888,64 @@ internal sealed class VulkanImage : IDisposable
                 {
                     var storage = ImageViewStorage;
                     ImageViewStorage = VkImageView.Null;
-                    _ctx!.DeferredTask(
+                    _transferGuard.Release(
+                        _ctx!,
                         () =>
                         {
                             unsafe
                             {
-                                VK.vkDestroyImageView(vkDevice, storage, null);
+                                deviceApi.vkDestroyImageView(storage, null);
                             }
-                        },
-                        SubmitHandle.Null
+                        }
                     );
                 }
 
-                if (_ctx.UseVmaAllocator && _memory[1].IsNull)
+                if (_vmaAllocation.IsNotNull)
                 {
                     if (MappedPtr.Valid())
                     {
                         Vma.vmaUnmapMemory(_ctx!.VmaAllocator, _vmaAllocation);
                     }
                     var image = _vkImage;
-                    _ctx!.DeferredTask(
+                    _transferGuard.Release(
+                        _ctx!,
                         () =>
                         {
                             Vma.vmaDestroyImage(_ctx!.VmaAllocator, image, _vmaAllocation);
-                        },
-                        SubmitHandle.Null
+                        }
                     );
                 }
                 else
                 {
                     if (MappedPtr.Valid())
                     {
-                        VK.vkUnmapMemory(vkDevice, _memory[0]);
+                        deviceApi.vkUnmapMemory(_memory[0]);
                     }
                     var image = _vkImage;
                     var mem0 = _memory[0];
                     var mem1 = _memory[1];
                     var mem2 = _memory[2];
-                    _ctx!.DeferredTask(
+                    _transferGuard.Release(
+                        _ctx!,
                         () =>
                         {
                             unsafe
                             {
-                                VK.vkDestroyImage(vkDevice, image, null);
+                                deviceApi.vkDestroyImage(image, null);
                                 if (mem0.IsNotNull)
                                 {
-                                    VK.vkFreeMemory(vkDevice, mem0, null);
+                                    deviceApi.vkFreeMemory(mem0, null);
                                 }
                                 if (mem1.IsNotNull)
                                 {
-                                    VK.vkFreeMemory(vkDevice, mem1, null);
+                                    deviceApi.vkFreeMemory(mem1, null);
                                 }
                                 if (mem2.IsNotNull)
                                 {
-                                    VK.vkFreeMemory(vkDevice, mem2, null);
+                                    deviceApi.vkFreeMemory(mem2, null);
                                 }
                             }
-                        },
-                        SubmitHandle.Null
+                        }
                     );
                 }
             }

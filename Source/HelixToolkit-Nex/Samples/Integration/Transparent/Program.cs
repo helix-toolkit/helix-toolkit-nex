@@ -39,6 +39,7 @@ internal class App : Application
             {
                 TerminateOnValidationError = true,
                 OnCreateSurface = CreateSurface,
+                ShaderCacheDirectory = Paths.ShaderCacheDir,
                 ForceIntegratedGPU = false,
             },
             MainWindow.Instance,

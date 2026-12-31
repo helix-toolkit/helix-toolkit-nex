@@ -5,14 +5,14 @@ internal class HxVkUtils
     private static readonly ILogger _logger = LogManager.Create<HxVkUtils>();
 
     public static unsafe uint32_t FindQueueFamilyIndex(
-        in VkPhysicalDevice physicalDevice,
+        VulkanContext ctx,
         VkQueueFlags flags
     )
     {
         uint32_t queueFamilyCount = 0;
         // Use a temporary variable to avoid taking the address of a local variable directly
         uint32_t tempQueueFamilyCount = 0;
-        VK.vkGetPhysicalDeviceQueueFamilyProperties2(physicalDevice, &tempQueueFamilyCount, null);
+        ctx.InstanceApi.vkGetPhysicalDeviceQueueFamilyProperties2(ctx.VkPhysicalDevice, &tempQueueFamilyCount, null);
         queueFamilyCount = tempQueueFamilyCount;
 
         var queueFamilies = Enumerable
@@ -20,8 +20,8 @@ internal class HxVkUtils
             .ToArray();
         using var pQueueFamilies = queueFamilies.Pin();
         {
-            VK.vkGetPhysicalDeviceQueueFamilyProperties2(
-                physicalDevice,
+            ctx.InstanceApi.vkGetPhysicalDeviceQueueFamilyProperties2(
+                ctx.VkPhysicalDevice,
                 &tempQueueFamilyCount,
                 (VkQueueFamilyProperties2*)pQueueFamilies.Pointer
             );
@@ -147,7 +147,7 @@ internal class HxVkUtils
     }
 
     public static uint32_t FindMemoryType(
-        in VkPhysicalDevice physDev,
+        VulkanContext ctx,
         uint32_t memoryTypeBits,
         VkMemoryPropertyFlags flags
     )
@@ -155,7 +155,7 @@ internal class HxVkUtils
         VkPhysicalDeviceMemoryProperties2 memProperties = new();
         unsafe
         {
-            VK.vkGetPhysicalDeviceMemoryProperties2(physDev, &memProperties);
+            ctx.InstanceApi.vkGetPhysicalDeviceMemoryProperties2(ctx.VkPhysicalDevice, &memProperties);
         }
 
         for (uint32_t i = 0; i < memProperties.memoryProperties.memoryTypeCount; i++)
@@ -173,9 +173,13 @@ internal class HxVkUtils
         return 0;
     }
 
+    public static ResultCode GetAllocationError(VkResult reason) =>
+        reason is VkResult.ErrorOutOfDeviceMemory or VkResult.ErrorOutOfHostMemory
+            ? ResultCode.OutOfMemory
+            : ResultCode.RuntimeError;
+
     public static VkResult AllocateMemory2(
-        in VkPhysicalDevice physDev,
-        in VkDevice device,
+        VulkanContext ctx,
         in VkMemoryRequirements2 memRequirements,
         VkMemoryPropertyFlags props,
         out VkDeviceMemory outMemory
@@ -193,14 +197,14 @@ internal class HxVkUtils
                 pNext = &memoryAllocateFlagsInfo,
                 allocationSize = memRequirements.memoryRequirements.size,
                 memoryTypeIndex = FindMemoryType(
-                    physDev,
+                    ctx,
                     memRequirements.memoryRequirements.memoryTypeBits,
                     props
                 ),
             };
             fixed (VkDeviceMemory* pOutMemory = &outMemory)
             {
-                return VK.vkAllocateMemory(device, &ai, null, pOutMemory);
+                return ctx.DeviceApi.vkAllocateMemory(&ai, null, pOutMemory);
             }
         }
     }
@@ -298,13 +302,16 @@ internal class HxVkUtils
         }
     }
 
+    /// <summary>Copies a UTF-8 name into a managed string.</summary>
+    public static string ToName(ReadOnlySpan<byte> name) => System.Text.Encoding.UTF8.GetString(name);
+
     public static void GetOptimalValidationLayers(
-        HashSet<VkUtf8String> availableLayers,
-        List<VkUtf8String> instanceLayers
+        HashSet<string> availableLayers,
+        List<string> instanceLayers
     )
     {
-        List<VkUtf8String> nvidia = [
-            "VK_LAYER_NV_optimus"u8,
+        List<string> nvidia = [
+            "VK_LAYER_NV_optimus",
         ];
         if (ValidateLayers(availableLayers, nvidia))
         {
@@ -312,10 +319,10 @@ internal class HxVkUtils
         }
 
         // The preferred validation layer is "VK_LAYER_KHRONOS_validation"
-        List<VkUtf8String> validationLayers =
+        List<string> validationLayers =
         [
-            "VK_LAYER_KHRONOS_validation"u8,
-            "VK_LAYER_KHRONOS_synchronization2"u8,
+            "VK_LAYER_KHRONOS_validation",
+            "VK_LAYER_KHRONOS_synchronization2",
         ];
 
         if (ValidateLayers(availableLayers, validationLayers))
@@ -325,7 +332,7 @@ internal class HxVkUtils
         }
 
         // Otherwise we fallback to using the LunarG meta layer
-        validationLayers = ["VK_LAYER_LUNARG_standard_validation"u8];
+        validationLayers = ["VK_LAYER_LUNARG_standard_validation"];
 
         if (ValidateLayers(availableLayers, validationLayers))
         {
@@ -336,11 +343,11 @@ internal class HxVkUtils
         // Otherwise we attempt to enable the individual layers that compose the LunarG meta layer since it doesn't exist
         validationLayers =
         [
-            "VK_LAYER_GOOGLE_threading"u8,
-            "VK_LAYER_LUNARG_parameter_validation"u8,
-            "VK_LAYER_LUNARG_object_tracker"u8,
-            "VK_LAYER_LUNARG_core_validation"u8,
-            "VK_LAYER_GOOGLE_unique_objects"u8,
+            "VK_LAYER_GOOGLE_threading",
+            "VK_LAYER_LUNARG_parameter_validation",
+            "VK_LAYER_LUNARG_object_tracker",
+            "VK_LAYER_LUNARG_core_validation",
+            "VK_LAYER_GOOGLE_unique_objects",
         ];
 
         if (ValidateLayers(availableLayers, validationLayers))
@@ -350,7 +357,7 @@ internal class HxVkUtils
         }
 
         // Otherwise as a last resort we fallback to attempting to enable the LunarG core layer
-        validationLayers = ["VK_LAYER_LUNARG_core_validation"u8];
+        validationLayers = ["VK_LAYER_LUNARG_core_validation"];
 
         if (ValidateLayers(availableLayers, validationLayers))
         {
@@ -359,31 +366,9 @@ internal class HxVkUtils
         }
     }
 
-    private static bool ValidateLayers(
-        HashSet<VkUtf8String> availableLayers,
-        List<VkUtf8String> required
-    )
+    private static bool ValidateLayers(HashSet<string> availableLayers, List<string> required)
     {
-        foreach (VkUtf8String layer in required)
-        {
-            bool found = false;
-            foreach (VkUtf8String availableLayer in availableLayers)
-            {
-                if (availableLayer == layer)
-                {
-                    found = true;
-                    break;
-                }
-            }
-
-            if (!found)
-            {
-                _logger.LogWarning("Validation Layer '{}' not found", layer);
-                return false;
-            }
-        }
-
-        return true;
+        return required.TrueForAll(availableLayers.Contains);
     }
 
     public ref struct SwapChainSupportDetails
@@ -394,31 +379,44 @@ internal class HxVkUtils
     }
 
     public static SwapChainSupportDetails QuerySwapChainSupport(
+        VkInstanceApi instanceApi,
         in VkPhysicalDevice physicalDevice,
         in VkSurfaceKHR surface
     )
     {
         SwapChainSupportDetails details = new();
-        VK.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
+        instanceApi.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
                 physicalDevice,
                 surface,
                 out details.Capabilities
             )
             .CheckResult();
 
-        details.Formats = VK.vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface);
-        details.PresentModes = VK.vkGetPhysicalDeviceSurfacePresentModesKHR(
-            physicalDevice,
-            surface
-        );
+        instanceApi
+            .vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, out uint formatCount)
+            .CheckResult();
+        var formats = new VkSurfaceFormatKHR[formatCount];
+        instanceApi
+            .vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, formats)
+            .CheckResult();
+        details.Formats = formats;
+
+        instanceApi
+            .vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, out uint modeCount)
+            .CheckResult();
+        var presentModes = new VkPresentModeKHR[modeCount];
+        instanceApi
+            .vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, presentModes)
+            .CheckResult();
+        details.PresentModes = presentModes;
         return details;
     }
 
-    public static uint32_t CalcNumMipLevels(uint32_t width, uint32_t height)
+    public static uint32_t CalcNumMipLevels(uint32_t width, uint32_t height, uint32_t depth = 1)
     {
         int32_t levels = 1;
 
-        while ((width | height) >> levels != 0)
+        while ((width | height | depth) >> levels != 0)
             levels++;
 
         return (uint32_t)levels;
@@ -537,7 +535,11 @@ internal class HxVkUtils
         return ResultCode.Ok;
     }
 
-    public static uint32_t GetTextureBytesPerLayer(
+    /// <summary>
+    /// Gets the size in bytes of one layer of a mip level. The result is 64-bit because a layer of
+    /// a large texture can exceed 4 GiB.
+    /// </summary>
+    public static uint64_t GetTextureBytesPerLayer(
         uint32_t width,
         uint32_t height,
         Format format,
@@ -551,17 +553,20 @@ internal class HxVkUtils
 
         if (!props.Compressed)
         {
-            return props.BytesPerBlock * levelWidth * levelHeight;
+            return (uint64_t)props.BytesPerBlock * levelWidth * levelHeight;
         }
 
         uint32_t blockWidth = Math.Max(props.BlockWidth, 1u);
         uint32_t blockHeight = Math.Max(props.BlockHeight, 1u);
         uint32_t widthInBlocks = (levelWidth + blockWidth - 1) / blockWidth;
         uint32_t heightInBlocks = (levelHeight + blockHeight - 1) / blockHeight;
-        return widthInBlocks * heightInBlocks * props.BytesPerBlock;
+        return (uint64_t)widthInBlocks * heightInBlocks * props.BytesPerBlock;
     }
 
-    public static uint32_t GetTextureBytesPerPlane(
+    /// <summary>
+    /// Gets the size in bytes of one plane of the first mip level of a layer.
+    /// </summary>
+    public static uint64_t GetTextureBytesPerPlane(
         uint32_t width,
         uint32_t height,
         Format format,
@@ -574,8 +579,8 @@ internal class HxVkUtils
 
         return format switch
         {
-            Format.YUV_NV12 => width * height / (plane + 1),
-            Format.YUV_420p => width * height / (plane != 0 ? 4u : 1u),
+            Format.YUV_NV12 => (uint64_t)width * height / (plane + 1),
+            Format.YUV_420p => (uint64_t)width * height / (plane != 0 ? 4u : 1u),
             _ => GetTextureBytesPerLayer(width, height, format, 0),
         };
     }

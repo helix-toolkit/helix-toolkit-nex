@@ -1,6 +1,6 @@
 # Helix Toolkit NEX Documentation
 
-Welcome to the Helix Toolkit NEX documentation. This is a modern, high-performance 3D graphics toolkit for .NET 9.
+Welcome to the Helix Toolkit NEX documentation. This is a modern, high-performance 3D graphics toolkit for .NET 10.
 
 ## Overview
 
@@ -32,6 +32,8 @@ Helix Toolkit NEX is a collection of libraries for 3D graphics programming using
 - **[HelixToolkit.Nex.Geometries](../Source/HelixToolkit-Nex/HelixToolkit.Nex.Geometry/README.md)** - Geometric data structures and operations for vertices, indices, and vertex properties.
 - **[HelixToolkit.Nex.Geometries.Builders](../Source/HelixToolkit-Nex/HelixToolkit.Nex.Geometries.Builders/README.md)** - Utilities for building meshes, polygons, and other 3D shapes.
 - **[HelixToolkit.Nex.Textures](../Source/HelixToolkit-Nex/HelixToolkit.Nex.Textures/README.md)** - Loading, manipulating, and saving image formats and creating GPU textures.
+- **[HelixToolkit.Nex.Textures.SkiaSharp](../Source/HelixToolkit-Nex/HelixToolkit.Nex.Textures.SkiaSharp/README.md)** - Codec package for PNG, JPG, WebP, BMP and GIF images.
+- **[HelixToolkit.Nex.Textures.Tiff](../Source/HelixToolkit-Nex/HelixToolkit.Nex.Textures.Tiff/README.md)** - Codec package for TIFF images.
 - **[HelixToolkit.Nex.glTF](../Source/HelixToolkit-Nex/HelixToolkit.Nex.glTF/README.md)** - glTF 2.0 / GLB importer that integrates assets into the scene graph.
 
 ### Integration & Platform
@@ -48,7 +50,7 @@ Browse the [API Documentation](api/index.md) to explore the available classes an
 ## Key Features
 
 - Modern Vulkan-based rendering pipeline
-- Cross-platform support (.NET 9)
+- Cross-platform support (.NET 10)
 - High-performance graphics operations
 - Comprehensive mathematics library
 - Scene graph management
@@ -61,7 +63,7 @@ Browse the [API Documentation](api/index.md) to explore the available classes an
 
 ## Requirements
 
-- .NET 9.0 or later
+- .NET 10.0 or later
 - Vulkan 1.3 or later compatible GPU
 
 ## License

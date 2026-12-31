@@ -17,6 +17,7 @@ using HelixToolkit.Nex.Scene;
 using HelixToolkit.Nex.Shaders.Frag;
 using HelixToolkit.Nex.Textures;
 using Microsoft.Extensions.Logging;
+using TextureHandle = HelixToolkit.Nex.Handle<HelixToolkit.Nex.Graphics.Texture>;
 using Viewport = HelixToolkit.Nex.ImGui.Viewport;
 
 namespace TextureTest;
@@ -346,7 +347,7 @@ internal sealed partial class TextureDemo : IDisposable
         // ---- Sphere geometry ----
         var meshBuilder = new MeshBuilder(true, true, true);
         meshBuilder.AddSphere(Vector3.Zero, 1.5f, 128, 128);
-        var sphereGeo = meshBuilder.ToMesh().ToGeometry();
+        var sphereGeo = meshBuilder.ToGeometry();
         _engine.Add(sphereGeo);
 
         // ---- Shared sampler ----
@@ -715,6 +716,12 @@ internal sealed partial class TextureDemo : IDisposable
         );
 
         var swapchainTex = _context.GetCurrentSwapchainTexture();
+        if (swapchainTex.Empty)
+        {
+            // The window is minimized: finish the recorded work without presenting it
+            _engine.Submit(cmdBuf, TextureHandle.Null);
+            return;
+        }
 
         _imGuiFramebuffer.Colors[0].Texture = swapchainTex;
         _imGuiDeps.PushTexture(_renderContext.FinalOutputTexture);

@@ -1,9 +1,13 @@
 using HelixToolkit.Nex;
 using HelixToolkit.Nex.Graphics.Vulkan;
 using HelixToolkit.Nex.Sample.Application;
+using HelixToolkit.Nex.Textures;
 using ImGuiNET;
 using Microsoft.Extensions.Logging;
 using SDL3;
+
+// The light icons are PNG images
+SkiaSharpCodec.Register();
 
 using var app = new GizmoApp();
 app.Run();
@@ -27,6 +31,7 @@ internal sealed class GizmoApp : Application
             {
                 TerminateOnValidationError = true,
                 OnCreateSurface = CreateSurface,
+                ShaderCacheDirectory = Paths.ShaderCacheDir,
             },
             MainWindow.Instance,
             0
@@ -42,6 +47,12 @@ internal sealed class GizmoApp : Application
     {
         _ctx?.RecreateSwapchain(width, height);
         base.HandleResize(width, height);
+    }
+
+    protected override void OnDisplayScaleChanged(float scale)
+    {
+        if (_demo?.ImGui is not null && scale != 0)
+            _demo.ImGui.DisplayScale = scale;
     }
 
     protected override void OnTick()

@@ -172,7 +172,7 @@ public class GizmoModelBuilderUnitTests
 
     // --- Requirements 3.1, 3.2, 3.3: distinct per-axis colors ---
 
-    [DataTestMethod]
+    [TestMethod]
     [TestCategory("Gizmo")]
     [DataRow(GizmoMode.Translate)]
     [DataRow(GizmoMode.Rotate)]
@@ -195,7 +195,7 @@ public class GizmoModelBuilderUnitTests
 
     // --- Requirement 3.4: generated handles are non-degenerate ---
 
-    [DataTestMethod]
+    [TestMethod]
     [TestCategory("Gizmo")]
     [DataRow(GizmoMode.Translate)]
     [DataRow(GizmoMode.Rotate)]

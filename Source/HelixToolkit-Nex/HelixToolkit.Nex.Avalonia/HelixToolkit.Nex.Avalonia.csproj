@@ -3,10 +3,10 @@
         Single cross-platform assembly. Both the Windows (D3D11 shared-texture) and Linux
         (Vulkan external-memory) bridges are compiled in; the concrete bridge is selected at
         runtime via OperatingSystem.IsWindows() (see HelixViewport.Render.cs). This lets a single
-        net9.0 DLL ship in one NuGet package for both platforms.
+        net10.0 DLL ship in one NuGet package for both platforms.
     -->
     <PropertyGroup>
-        <TargetFramework>net9.0</TargetFramework>
+        <TargetFramework>net10.0</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -35,7 +35,7 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Avalonia" Version="12.0.0" />
+        <PackageReference Include="Avalonia" Version="12.2.2" />
     </ItemGroup>
 
     <ItemGroup>

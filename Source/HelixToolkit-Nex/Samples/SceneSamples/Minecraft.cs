@@ -156,14 +156,14 @@ public class MinecraftScene : IScene
         // Single 1×1×1 cube mesh shared by all block types via GPU instancing
         var meshBuilder = new MeshBuilder(true, true, true);
         meshBuilder.AddCube();
-        var cube = meshBuilder.ToMesh().ToGeometry();
+        var cube = meshBuilder.ToGeometry();
         var (succ, _) = await geometryManager.AddAsync(cube);
         Debug.Assert(succ, "Failed to add cube geometry");
 
         // Small sphere mesh used to visualise each point light source
         meshBuilder = new MeshBuilder(true, true, true);
         meshBuilder.AddSphere(Vector3.Zero, 0.3f, 12, 12);
-        var lightSphere = meshBuilder.ToMesh().ToGeometry();
+        var lightSphere = meshBuilder.ToGeometry();
         (succ, _) = await geometryManager.AddAsync(lightSphere);
         Debug.Assert(succ, "Failed to add light sphere geometry");
 

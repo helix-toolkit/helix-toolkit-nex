@@ -4,6 +4,7 @@
 #include "HxHeaders/NodeInfo.glsl"
 #include "HxHeaders/Instancing.glsl"
 #include "HxHeaders/PBRProperties.glsl"
+#include "HxHeaders/ClipPlanes.glsl"
 
 invariant gl_Position;
 
@@ -23,6 +24,11 @@ uint64_t vertexPropsBufferAddress;
 
 uint64_t indexBufferAddress;
 uint64_t instancingBufferAddress;
+
+uint clipDisableMask; // See MeshDrawPushConstant
+uint _padding0;
+uint _padding1;
+uint _padding2;
 };
 
 layout(push_constant) uniform Pc {
@@ -118,6 +124,7 @@ void main() {
     }
     
     gl_Position = fpBuffer.value.viewProjection * worldPos;
+    writeClipDistances(fpBuffer.value.clipPlanes, fpBuffer.value.clipPlaneCount, worldPos.xyz, pc.value.clipDisableMask);
     
     // Because we are drawing non-indexed, gl_VertexIndex % 3 works perfectly!
     const vec3 barycentrics[3] = vec3[](

@@ -7,7 +7,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
             using var t = _tracer.BeginScope(nameof(InitPhysicalDevice), nameof(VulkanContext));
             // Find physical device, setup queue's and create device.
             uint physicalDevicesCount = 0;
-            VK.vkEnumeratePhysicalDevices(_vkInstance, &physicalDevicesCount, null).CheckResult();
+            InstanceApi.vkEnumeratePhysicalDevices(&physicalDevicesCount, null).CheckResult();
 
             if (physicalDevicesCount == 0)
             {
@@ -15,7 +15,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
             }
 
             var physicalDevices = stackalloc VkPhysicalDevice[(int)physicalDevicesCount];
-            VK.vkEnumeratePhysicalDevices(_vkInstance, &physicalDevicesCount, physicalDevices)
+            InstanceApi.vkEnumeratePhysicalDevices(&physicalDevicesCount, physicalDevices)
                 .CheckResult();
 
             var luidFilterActive = Config.RequiredDeviceLuid is { Length: 8 };
@@ -31,7 +31,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
                 _logger.LogError("Vulkan: No suitable physical device found");
                 return ResultCode.RuntimeError;
             }
-            VK.vkGetPhysicalDeviceProperties(
+            InstanceApi.vkGetPhysicalDeviceProperties(
                 _vkPhysicalDevice,
                 out VkPhysicalDeviceProperties properties
             );
@@ -67,15 +67,15 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
                 """
             );
             DeviceQueues.GraphicsQueueFamilyIndex = HxVkUtils.FindQueueFamilyIndex(
-                _vkPhysicalDevice,
+                this,
                 VkQueueFlags.Graphics
             );
             DeviceQueues.ComputeQueueFamilyIndex = HxVkUtils.FindQueueFamilyIndex(
-                _vkPhysicalDevice,
+                this,
                 VkQueueFlags.Compute
             );
             DeviceQueues.TransferQueueFamilyIndex = HxVkUtils.FindQueueFamilyIndex(
-                _vkPhysicalDevice,
+                this,
                 VkQueueFlags.Transfer
             );
 
@@ -95,10 +95,14 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
         private unsafe ResultCode InitDevice()
         {
             using var t = _tracer.BeginScope(nameof(InitDevice), nameof(VulkanContext));
-            var availableDeviceExtensions = VK.vkEnumerateDeviceExtensionProperties(
-                _vkPhysicalDevice
-            );
-            if (!availableDeviceExtensions.IsEmpty)
+            InstanceApi
+                .vkEnumerateDeviceExtensionProperties(_vkPhysicalDevice, out uint extensionCount)
+                .CheckResult();
+            var availableDeviceExtensions = new VkExtensionProperties[extensionCount];
+            InstanceApi
+                .vkEnumerateDeviceExtensionProperties(_vkPhysicalDevice, availableDeviceExtensions)
+                .CheckResult();
+            if (availableDeviceExtensions.Length > 0)
             {
                 _supportedExtensions.Clear();
                 foreach (var ext in availableDeviceExtensions)
@@ -118,14 +122,14 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
                 ).ToString();
                 if (extName is not null && _supportedExtensions.Contains(extName))
                 {
-                    _deviceExtensions.Add(VK.VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
+                    _deviceExtensions.Add(HxVkUtils.ToName(VK.VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME));
                 }
                 extName = new VkUtf8ReadOnlyString(
                     VK.VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME
                 ).ToString();
                 if (extName is not null && _supportedExtensions.Contains(extName))
                 {
-                    _deviceExtensions.Add(VK.VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
+                    _deviceExtensions.Add(HxVkUtils.ToName(VK.VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME));
                     HasDiagnosticCheckPoints = true;
                     CheckpointType = CheckpointType.Nvidia;
                 }
@@ -134,7 +138,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
                 ).ToString()!;
                 if (_supportedExtensions.Contains(extDeviceFault))
                 {
-                    _deviceExtensions.Add(VK.VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+                    _deviceExtensions.Add(HxVkUtils.ToName(VK.VK_EXT_DEVICE_FAULT_EXTENSION_NAME));
                     HasExtDeviceFault = true;
                 }
             }
@@ -149,7 +153,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
                 ).ToString()!;
                 if (_supportedExtensions.Contains(khrDynamicRenderingLocalRead))
                 {
-                    _deviceExtensions.Add(VK.VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME);
+                    _deviceExtensions.Add(HxVkUtils.ToName(VK.VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME));
                 }
             }
 
@@ -212,17 +216,12 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
 
             void** features_chain = &features1_2.pNext;
 
-            using var additionalExts = new VkStringArray(Config.ExtensionsDevice);
-            byte** pAdditionalExts = additionalExts;
-            for (int i = 0; i < additionalExts.Length; ++i)
-            {
-                _deviceExtensions.Add(new VkUtf8String(pAdditionalExts[i]));
-            }
+            _deviceExtensions.AddRange(Config.ExtensionsDevice);
 
             // Conditionally enable VK_KHR_external_memory_win32 for DirectX interop
             if (Config.EnableExternalMemoryWin32)
             {
-                _deviceExtensions.Add(VK.VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME);
+                _deviceExtensions.Add(HxVkUtils.ToName(VK.VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME));
 
                 // D3D11 keyed-mutex synchronization is submitted through
                 // VkWin32KeyedMutexAcquireReleaseInfoKHR; the structure is only valid when this
@@ -230,7 +229,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
                 // NT-handle consumers can synchronize with the compositor.
                 if (_supportedExtensions.Contains(Win32KeyedMutexExtension))
                 {
-                    _deviceExtensions.Add(VK.VK_KHR_WIN32_KEYED_MUTEX_EXTENSION_NAME);
+                    _deviceExtensions.Add(HxVkUtils.ToName(VK.VK_KHR_WIN32_KEYED_MUTEX_EXTENSION_NAME));
                 }
             }
 
@@ -247,8 +246,8 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
             // Conditionally enable external-memory-fd extensions for Linux (Avalonia/EGL) interop
             if (Config.EnableExternalMemoryFd)
             {
-                _deviceExtensions.Add(VK.VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
-                _deviceExtensions.Add(VK.VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME);
+                _deviceExtensions.Add(HxVkUtils.ToName(VK.VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME));
+                _deviceExtensions.Add(HxVkUtils.ToName(VK.VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME));
 
                 // VK_EXT_external_memory_dma_buf is optional/best-effort: only enable it
                 // when the physical device advertises support for it.
@@ -257,7 +256,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
                 ).ToString()!;
                 if (_supportedExtensions.Contains(dmaBufExt))
                 {
-                    _deviceExtensions.Add(VK.VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME);
+                    _deviceExtensions.Add(HxVkUtils.ToName(VK.VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME));
                     _logger.LogInformation(
                         "Enabled optional device extension VK_EXT_external_memory_dma_buf."
                     );
@@ -270,7 +269,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
                 }
             }
 
-            VK.vkGetPhysicalDeviceFeatures2(_vkPhysicalDevice, &feature_1_0);
+            InstanceApi.vkGetPhysicalDeviceFeatures2(_vkPhysicalDevice, &feature_1_0);
             SupportsDynamicLocalRead = localReadFeatures.dynamicRenderingLocalRead == VK_BOOL.True;
             _logger.LogInformation(
                 $"Physical device supports VK_KHR_dynamic_rendering_local_read: {SupportsDynamicLocalRead}"
@@ -300,7 +299,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
             VkPhysicalDeviceVulkan12Properties deviceProps1_2 = new() { pNext = &deviceProps1_3 };
             VkPhysicalDeviceVulkan11Properties deviceProps1_1 = new() { pNext = &deviceProps1_2 };
             VkPhysicalDeviceProperties2 deviceProps2 = new() { pNext = &deviceProps1_1 };
-            VK.vkGetPhysicalDeviceProperties2(_vkPhysicalDevice, &deviceProps2);
+            InstanceApi.vkGetPhysicalDeviceProperties2(_vkPhysicalDevice, &deviceProps2);
             _vkPhysicalDeviceProperties2 = deviceProps2;
             _vkPhysicalDeviceVulkan11Properties = deviceProps1_1;
             _vkPhysicalDeviceVulkan12Properties = deviceProps1_2;
@@ -308,7 +307,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
 
             VkPhysicalDeviceIDProperties idProperties = new();
             VkPhysicalDeviceProperties2 idProperties2 = new() { pNext = &idProperties };
-            VK.vkGetPhysicalDeviceProperties2(_vkPhysicalDevice, &idProperties2);
+            InstanceApi.vkGetPhysicalDeviceProperties2(_vkPhysicalDevice, &idProperties2);
             if (idProperties.deviceLUIDValid)
             {
                 PhysicalDeviceLuid = new ReadOnlySpan<byte>(idProperties.deviceLUID, 8).ToArray();
@@ -328,23 +327,21 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
                 pEnabledFeatures = null,
             };
 
-            VK.vkCreateDevice(_vkPhysicalDevice, &deviceCreateInfo, null, out _vkDevice)
+            InstanceApi.vkCreateDevice(_vkPhysicalDevice, &deviceCreateInfo, null, out _vkDevice)
                 .CheckResult("Failed to create Vulkan Logical Device");
-            VK.vkLoadDevice(_vkDevice);
+            DeviceApi = VK.GetApi(_vkInstance, _vkDevice);
             return ResultCode.Ok;
         }
 
         private void InitImmediateCommands()
         {
             using var t = _tracer.BeginScope(nameof(InitImmediateCommands), nameof(VulkanContext));
-            VK.vkGetDeviceQueue(
-                _vkDevice,
+            DeviceApi.vkGetDeviceQueue(
                 DeviceQueues.GraphicsQueueFamilyIndex,
                 0,
                 out GraphicsQueue.GraphicsQueue
             );
-            VK.vkGetDeviceQueue(
-                _vkDevice,
+            DeviceApi.vkGetDeviceQueue(
                 DeviceQueues.ComputeQueueFamilyIndex,
                 0,
                 out GraphicsQueue.ComputeQueue
@@ -353,8 +350,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
             // Get the transfer queue if a dedicated one is available
             if (DeviceQueues.TransferQueueFamilyIndex != DeviceQueues.INVALID)
             {
-                VK.vkGetDeviceQueue(
-                    _vkDevice,
+                DeviceApi.vkGetDeviceQueue(
                     DeviceQueues.TransferQueueFamilyIndex,
                     0,
                     out DeviceQueues.TransferQueue
@@ -363,7 +359,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
 
             if (GraphicsSettings.EnableDebug)
             {
-                _vkDevice.SetDebugObjectName(
+                this.SetDebugObjectName(
                     VkObjectType.Device,
                     (nuint)_vkDevice.Handle,
                     "[Vk.Device]: vkDevice"
@@ -396,7 +392,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
                 initialDataSize = (uint)Config.PipelineCacheDataSize,
                 pInitialData = (void*)Config.PipelineCacheData,
             };
-            VK.vkCreatePipelineCache(_vkDevice, &ci, null, out _pipelineCache);
+            DeviceApi.vkCreatePipelineCache(&ci, null, out _pipelineCache);
         }
 
         private void InitVma()
@@ -423,7 +419,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
             try
             {
                 VkPhysicalDeviceMemoryProperties2 memProperties = new();
-                VK.vkGetPhysicalDeviceMemoryProperties2(_vkPhysicalDevice, &memProperties);
+                InstanceApi.vkGetPhysicalDeviceMemoryProperties2(_vkPhysicalDevice, &memProperties);
 
                 for (uint i = 0; i < memProperties.memoryProperties.memoryTypeCount; i++)
                 {
@@ -513,7 +509,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
         private unsafe void InitDescriptorSets()
         {
             using var t = _tracer.BeginScope(nameof(InitDescriptorSets), nameof(VulkanContext));
-            GrowDescriptorPool(CurrentMaxTextures, CurrentMaxSamplers);
+            GrowDescriptorPool(CurrentMaxTextures, CurrentMaxSamplers, TexturesPool.GetSnapshot());
             QuerySurfaceCapabilities();
             var bindings = stackalloc VkDescriptorSetLayoutBinding[Constants.MAX_COLOR_ATTACHMENTS];
             for (uint32_t i = 0; i < Constants.MAX_COLOR_ATTACHMENTS; i++)
@@ -537,17 +533,17 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
                 pBindings = bindings,
             };
             VkDescriptorSetLayout dslInputAttachmentLayout;
-            VK.vkCreateDescriptorSetLayout(_vkDevice, &dslci, null, &dslInputAttachmentLayout)
+            DeviceApi.vkCreateDescriptorSetLayout(&dslci, null, &dslInputAttachmentLayout)
                 .CheckResult();
             _dslInputAttachments = dslInputAttachmentLayout;
-            _vkDevice.SetDebugObjectName(
+            this.SetDebugObjectName(
                 VK.VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT,
                 (nuint)dslInputAttachmentLayout.Handle,
                 "Descriptor Set Layout: VulkanContext::dslInputAttachments"
             );
         }
 
-        private static unsafe VkPhysicalDevice FindBestDevice(
+        private unsafe VkPhysicalDevice FindBestDevice(
             VkSurfaceKHR surface,
             ReadOnlySpan<VkPhysicalDevice> devices,
             VulkanContextConfig config,
@@ -572,7 +568,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
                 {
                     VkPhysicalDeviceIDProperties idProps = new();
                     VkPhysicalDeviceProperties2 props2 = new() { pNext = &idProps };
-                    VK.vkGetPhysicalDeviceProperties2(candidate, &props2);
+                    InstanceApi.vkGetPhysicalDeviceProperties2(candidate, &props2);
 
                     byte* luidPtr = idProps.deviceLUID;
                     for (int j = 0; j < 8; j++)
@@ -593,7 +589,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan
                     continue;
                 }
 
-                VK.vkGetPhysicalDeviceProperties(
+                InstanceApi.vkGetPhysicalDeviceProperties(
                     candidate,
                     out VkPhysicalDeviceProperties checkProperties
                 );

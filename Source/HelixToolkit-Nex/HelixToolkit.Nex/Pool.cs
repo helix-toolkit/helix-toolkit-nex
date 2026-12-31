@@ -10,6 +10,11 @@ namespace HelixToolkit.Nex;
 /// <remarks>
 /// This pool uses a free-list algorithm for efficient allocation and deallocation of objects.
 /// Each object is associated with a generation number to prevent the ABA problem and ensure handle validity.
+/// <para>
+/// Creating, destroying and getting objects by handle is thread-safe. Enumerating the pool, <see cref="Objects"/>,
+/// references returned by <c>GetRef</c> and <see cref="Clear"/> are not. Use <see cref="GetSnapshot"/> to go
+/// through the objects while other threads use the pool.
+/// </para>
 /// </remarks>
 public sealed class Pool<ObjectType, ImplObjectType> : IEnumerable<ImplObjectType>, IDisposable
     where ObjectType : new()
@@ -43,6 +48,11 @@ public sealed class Pool<ObjectType, ImplObjectType> : IEnumerable<ImplObjectTyp
         public ImplObjectType? Obj = obj; // The actual object in the pool
     }
 
+    /// <summary>
+    /// Guards the slots and the free list. Never held while an object is disposed: that may wait for
+    /// locks whose owners use the pool.
+    /// </summary>
+    private readonly Lock _lock = new();
     private uint32_t _freeListHead = ListEndSentinel;
     private bool _disposedValue;
 
@@ -70,24 +80,27 @@ public sealed class Pool<ObjectType, ImplObjectType> : IEnumerable<ImplObjectTyp
     /// <returns>A <see cref="Handle{T}"/> that can be used to retrieve or destroy the object.</returns>
     public Handle<ObjectType> Create(in ImplObjectType obj)
     {
-        int idx;
-        if (_freeListHead != ListEndSentinel)
+        lock (_lock)
         {
-            // Reuse a freed entry from the free list
-            idx = (int32_t)_freeListHead;
-            ref var entry = ref _objects.At(idx);
-            _freeListHead = entry.NextFree;
-            entry.Obj = obj;
-            entry.IsAlive = true;
+            int idx;
+            if (_freeListHead != ListEndSentinel)
+            {
+                // Reuse a freed entry from the free list
+                idx = (int32_t)_freeListHead;
+                ref var entry = ref _objects.At(idx);
+                _freeListHead = entry.NextFree;
+                entry.Obj = obj;
+                entry.IsAlive = true;
+            }
+            else
+            {
+                idx = _objects.Count;
+                _objects.Add(new PoolEntry(obj));
+            }
+            ++Count;
+            LastObjectIndex = Math.Max(LastObjectIndex, idx);
+            return new Handle<ObjectType>((uint32_t)idx, _objects.At(idx).Gen);
         }
-        else
-        {
-            idx = _objects.Count;
-            _objects.Add(new PoolEntry(obj));
-        }
-        ++Count;
-        LastObjectIndex = Math.Max(LastObjectIndex, idx);
-        return new Handle<ObjectType>((uint32_t)idx, _objects.At(idx).Gen);
     }
 
     /// <summary>
@@ -101,7 +114,8 @@ public sealed class Pool<ObjectType, ImplObjectType> : IEnumerable<ImplObjectTyp
     }
 
     /// <summary>
-    /// Destroys an object in the pool identified by the handle.
+    /// Destroys an object in the pool identified by the handle. The handle is already invalid when the
+    /// object is disposed.
     /// </summary>
     /// <param name="handle">The handle to the object to destroy.</param>
     /// <exception cref="ArgumentException">Thrown if the handle is invalid or has an incorrect generation.</exception>
@@ -112,32 +126,38 @@ public sealed class Pool<ObjectType, ImplObjectType> : IEnumerable<ImplObjectTyp
             return;
         }
         int32_t idx = (int32_t)handle.Index;
-        if (idx < 0 || idx >= _objects.Count || _objects.At(idx).Gen != handle.Gen)
+        ImplObjectType? obj;
+        lock (_lock)
         {
-            throw new ArgumentException("Invalid handle for destruction.");
-        }
-        ref var entry = ref _objects.At(idx);
-        if (entry.Obj is IDisposable disposableObj)
-        {
-            disposableObj.Dispose(); // Dispose the object if it implements IDisposable
-        }
-        entry.Obj = default; // Clear the object reference
-        entry.IsAlive = false;
-        entry.Gen = Interlocked.Increment(ref entry.Gen);
-        entry.NextFree = _freeListHead;
-        _freeListHead = (uint32_t)idx;
-        --Count;
-        if (idx == LastObjectIndex)
-        {
-            LastObjectIndex = -1;
-            for (int32_t i = idx - 1; i >= 0; i--)
+            if (idx < 0 || idx >= _objects.Count || _objects.At(idx).Gen != handle.Gen)
             {
-                if (_objects.At(i).IsAlive)
+                throw new ArgumentException("Invalid handle for destruction.");
+            }
+            ref var entry = ref _objects.At(idx);
+            obj = entry.Obj;
+            // Before the slot changes, Get relies on it
+            entry.Gen = Interlocked.Increment(ref entry.Gen);
+            entry.Obj = default; // Clear the object reference
+            entry.IsAlive = false;
+            entry.NextFree = _freeListHead;
+            _freeListHead = (uint32_t)idx;
+            --Count;
+            if (idx == LastObjectIndex)
+            {
+                LastObjectIndex = -1;
+                for (int32_t i = idx - 1; i >= 0; i--)
                 {
-                    LastObjectIndex = i;
-                    break;
+                    if (_objects.At(i).IsAlive)
+                    {
+                        LastObjectIndex = i;
+                        break;
+                    }
                 }
             }
+        }
+        if (obj is IDisposable disposableObj)
+        {
+            disposableObj.Dispose(); // Dispose the object if it implements IDisposable
         }
     }
 
@@ -154,9 +174,36 @@ public sealed class Pool<ObjectType, ImplObjectType> : IEnumerable<ImplObjectTyp
             return default;
         }
         int32_t idx = (int32_t)handle.Index;
-        return idx < 0 || idx >= _objects.Count || _objects.At(idx).Gen != handle.Gen
-            ? default
-            : _objects.At(idx).Obj;
+        if (idx < 0 || idx >= _objects.Count)
+        {
+            return default;
+        }
+        ref var entry = ref _objects.At(idx);
+        if (entry.Gen != handle.Gen)
+        {
+            return default;
+        }
+        var obj = entry.Obj;
+        // Another thread may have reused the slot since the first check
+        Volatile.ReadBarrier();
+        return entry.Gen == handle.Gen ? obj : default;
+    }
+
+    /// <summary>
+    /// Copies the objects of the first slots, indexed like their handles. Free slots are empty.
+    /// </summary>
+    /// <param name="maxCount">The maximum number of slots to copy.</param>
+    public ImplObjectType?[] GetSnapshot(int32_t maxCount = int32_t.MaxValue)
+    {
+        lock (_lock)
+        {
+            var objects = new ImplObjectType?[Math.Min(_objects.Count, maxCount)];
+            for (var i = 0; i < objects.Length; ++i)
+            {
+                objects[i] = _objects.At(i).Obj;
+            }
+            return objects;
+        }
     }
 
     /// <summary>

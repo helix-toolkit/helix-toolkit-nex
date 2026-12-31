@@ -65,8 +65,9 @@ public static class TangentGenerator
             var deltaUV2 = uv3 - uv1;
 
             float denom = deltaUV1.X * deltaUV2.Y - deltaUV2.X * deltaUV1.Y;
-            // Skip degenerate triangles (zero UV area)
-            if (MathF.Abs(denom) < 1e-8f)
+            // Skip degenerate triangles (zero UV area), independent of the UV scale. SkinVertices.glsl
+            // uses the same test.
+            if (MathF.Abs(denom) <= 1e-6f * deltaUV1.Length() * deltaUV2.Length())
                 continue;
 
             float r = 1.0f / denom;
@@ -100,10 +101,13 @@ public static class TangentGenerator
             var tOrtho = t - n * Vector3.Dot(n, t);
             var tangentXYZ = tOrtho.LengthSquared() > 1e-12f
                 ? Vector3.Normalize(tOrtho)
-                : Vector3.UnitX;
+                : n.LengthSquared() > 1e-12f
+                    ? Vector3.Normalize(n.FindAnyPerpendicular())
+                    : Vector3.UnitX;
 
-            // Handedness: if cross(N,T) and tan2 point in opposite directions, flip
-            float w = Vector3.Dot(Vector3.Cross(n, tangentXYZ), tan2[i]) < 0.0f ? -1.0f : 1.0f;
+            // Handedness: the bitangent points to the top of the image, where V decreases, as glTF
+            // normal maps (+Y up) expect. SkinVertices.glsl uses the same sign.
+            float w = Vector3.Dot(Vector3.Cross(n, tangentXYZ), tan2[i]) > 0.0f ? -1.0f : 1.0f;
 
             prop.Tangent = new Vector4(tangentXYZ, w);
             props[i] = prop;

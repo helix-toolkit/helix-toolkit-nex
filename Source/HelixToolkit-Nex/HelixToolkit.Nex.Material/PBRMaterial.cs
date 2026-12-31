@@ -98,14 +98,38 @@ public class PBRMaterial : IDisposable
         return false;
     }
 
+    /// <summary>
+    /// Replaces the pipelines after a shader has changed.
+    /// </summary>
+    internal bool ReloadPipelines(IContext context, IList<RenderPipelineDesc> pipelineDescSets)
+    {
+        return !_initialized || OnReloadPipelines(context, pipelineDescSets);
+    }
+
     protected virtual bool OnCreate(IContext context, IList<RenderPipelineDesc> pipelineDescSets)
+    {
+        return CreatePipelines(context, pipelineDescSets);
+    }
+
+    /// <summary>
+    /// Called instead of <see cref="OnCreate"/> when the pipelines are rebuilt from changed shaders.
+    /// Override it if <see cref="OnCreate"/> modifies the pipeline descriptions.
+    /// </summary>
+    protected virtual bool OnReloadPipelines(
+        IContext context,
+        IList<RenderPipelineDesc> pipelineDescSets
+    )
+    {
+        return CreatePipelines(context, pipelineDescSets);
+    }
+
+    private bool CreatePipelines(IContext context, IList<RenderPipelineDesc> pipelineDescSets)
     {
         for (var i = 0; i < pipelineDescSets.Count; i++)
         {
             pipelineDescSets[i].WriteSpecInfo(0, MaterialId);
             // Create the pipeline
-            Pipelines[i].Dispose();
-            Pipelines[i] = context.CreateRenderPipeline(pipelineDescSets[i]);
+            Disposer.Replace(ref Pipelines[i], context.CreateRenderPipeline(pipelineDescSets[i]));
         }
 
         return Pipelines.Take(pipelineDescSets.Count).All(pipeline => pipeline.Valid);

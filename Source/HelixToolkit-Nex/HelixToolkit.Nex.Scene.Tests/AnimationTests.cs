@@ -138,16 +138,16 @@ public sealed class AnimationSamplerTests
     [TestMethod]
     public void Constructor_ValidatesInput()
     {
-        Assert.ThrowsException<ArgumentException>(() =>
+        Assert.ThrowsExactly<ArgumentException>(() =>
             new AnimationSampler([], [], AnimationInterpolation.Linear)
         );
-        Assert.ThrowsException<ArgumentException>(() =>
+        Assert.ThrowsExactly<ArgumentException>(() =>
             new AnimationSampler([0f, 1f], [V(0)], AnimationInterpolation.Linear)
         );
-        Assert.ThrowsException<ArgumentException>(() =>
+        Assert.ThrowsExactly<ArgumentException>(() =>
             new AnimationSampler([0f, 1f], [V(0), V(1)], AnimationInterpolation.CubicSpline)
         );
-        Assert.ThrowsException<ArgumentException>(() =>
+        Assert.ThrowsExactly<ArgumentException>(() =>
             new AnimationSampler([1f, 0f], [V(0), V(1)], AnimationInterpolation.Linear)
         );
     }

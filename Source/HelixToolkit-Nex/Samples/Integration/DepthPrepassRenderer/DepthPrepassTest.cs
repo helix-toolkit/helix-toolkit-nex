@@ -70,18 +70,18 @@ internal class DepthPrepassTest(IContext context) : IDisposable
         var materialPropertyPool = _resourceManager!.PBRPropertyManager;
         var meshbuilder = new MeshBuilder(true, true, true);
         meshbuilder.AddSphere(Vector3.Zero);
-        var sphere = meshbuilder.ToMesh().ToGeometry();
+        var sphere = meshbuilder.ToGeometry();
         var succ = geometryManager.Add(sphere);
         Debug.Assert(succ, "Failed to add geometry");
         meshbuilder = new MeshBuilder(true, true, true);
         meshbuilder.AddCube();
-        var cube = meshbuilder.ToMesh().ToGeometry();
+        var cube = meshbuilder.ToGeometry();
         succ = geometryManager.Add(cube);
         Debug.Assert(succ, "Failed to add geometry");
 
         meshbuilder = new MeshBuilder(true, true, true);
         meshbuilder.AddTetrahedron(Vector3.Zero, Vector3.UnitX, Vector3.UnitY, 2);
-        var tetrahron = meshbuilder.ToMesh().ToGeometry();
+        var tetrahron = meshbuilder.ToGeometry();
         succ = geometryManager.Add(tetrahron);
 
         _root = new Node(_worldDataProvider!.World, "Root");
@@ -157,11 +157,16 @@ internal class DepthPrepassTest(IContext context) : IDisposable
 
     public void Render(int width, int height)
     {
-        EventBus.Instance.ProcessEvents();
+        _resourceManager!.ProcessEvents();
+        var target = _context.GetCurrentSwapchainTexture();
+        if (target.Empty)
+        {
+            return; // The window is minimized
+        }
         var aspectRatio = (float)width / height;
         RotateCamera();
         _renderContext!.Update(new Size(width, height), _camera);
-        _renderContext.FinalOutputTexture = _context.GetCurrentSwapchainTexture();
+        _renderContext.FinalOutputTexture = target;
         _renderGraph!.EnsureResources(_renderContext);
         var cmd = _renderer!.Render(_renderContext!, _renderGraph!);
         _context.Submit(cmd, _renderContext.FinalOutputTexture);

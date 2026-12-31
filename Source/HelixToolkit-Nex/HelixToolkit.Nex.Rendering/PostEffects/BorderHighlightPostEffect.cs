@@ -210,6 +210,12 @@ public sealed class BorderHighlightPostEffect : PostEffect
         return CreatePipelines();
     }
 
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        return CreatePipelines() == ResultCode.Ok;
+    }
+
     protected override ResultCode OnTearingDown()
     {
         _maskPipeline.Dispose();
@@ -312,13 +318,15 @@ public sealed class BorderHighlightPostEffect : PostEffect
                 }
                 else
                 {
-                    // Dynamic mesh — bind its own index buffer.
                     var geom = context.Data.GetGeometry(meshDraw.MeshId);
                     if (geom is null)
                     {
                         continue;
                     }
-                    cmdBuffer.BindIndexBuffer(geom.IndexBuffer, IndexFormat.UI32);
+                    cmdBuffer.BindIndexBuffer(
+                        context.Data.GetIndexBuffer(geom),
+                        IndexFormat.UI32
+                    );
                 }
 
                 cmdBuffer.PushConstants(
@@ -476,29 +484,50 @@ public sealed class BorderHighlightPostEffect : PostEffect
             "Highlight_Frag"
         );
 
+        var maskResult = shaderCompiler.CompileVertexShader(
+            GlslUtils.GetEmbeddedGlslShader("Vert.vsMainTemplate")
+        );
+        if (!maskResult.Success || maskResult.Source is null)
         {
-            var vsResult = shaderCompiler.CompileVertexShader(
-                GlslUtils.GetEmbeddedGlslShader("Vert.vsMainTemplate")
+            _logger.LogError(
+                "Failed to compile highlight mask vertex shader: {ERRORS}",
+                string.Join("\n", maskResult.Errors)
             );
-            if (!vsResult.Success || vsResult.Source is null)
-            {
-                _logger.LogError(
-                    "Failed to compile highlight mask vertex shader: {ERRORS}",
-                    string.Join("\n", vsResult.Errors)
-                );
-                return ResultCode.CompileError;
-            }
+            return ResultCode.CompileError;
+        }
+        using var maskVs = Renderer!.ShaderRepository.GetOrCreateFromGlsl(
+            ShaderStage.Vertex,
+            maskResult.Source,
+            [new ShaderDefine(BuildFlags.EXCLUDE_MESH_PROPS)],
+            "Highlight_Mask"
+        );
 
-            using var vs = Renderer!.ShaderRepository.GetOrCreateFromGlsl(
-                ShaderStage.Vertex,
-                vsResult.Source,
-                [new ShaderDefine(BuildFlags.EXCLUDE_MESH_PROPS)],
-                "Highlight_Mask"
+        // ----- Composite pipeline -----
+        // Vertex shader: standard full-screen-quad VS.
+        // Fragment shader: edge-detect/blend stage (HIGHLIGHT_STAGE == COMPOSITE == 1).
+        var compositeResult = shaderCompiler.CompileVertexShader(
+            GlslUtils.GetEmbeddedGlslShader("Vert/vsFullScreenQuad.glsl")
+        );
+        if (!compositeResult.Success || compositeResult.Source is null)
+        {
+            _logger.LogError(
+                "Failed to compile highlight composite vertex shader: {ERRORS}",
+                string.Join("\n", compositeResult.Errors)
             );
+            return ResultCode.CompileError;
+        }
+        using var compositeVs = Renderer!.ShaderRepository.GetOrCreateFromGlsl(
+            ShaderStage.Vertex,
+            compositeResult.Source,
+            [new ShaderDefine(BuildFlags.EXCLUDE_MESH_PROPS)],
+            "FullScreenQuad_Vertex"
+        );
 
+        // All shaders are valid. Replace both pipelines.
+        {
             var desc = new RenderPipelineDesc
             {
-                VertexShader = vs,
+                VertexShader = maskVs,
                 FragmentShader = fs,
                 DebugName = "Highlight_Mask",
                 CullMode = CullMode.None,
@@ -506,35 +535,13 @@ public sealed class BorderHighlightPostEffect : PostEffect
             };
             desc.Colors[0] = ColorAttachment.CreateOpaque(Format.R_UN8);
             desc.WriteSpecInfo(0, (uint)HighlightMode.Mask);
-            _maskPipeline = Context.CreateRenderPipeline(desc);
+            Disposer.Replace(ref _maskPipeline, Context.CreateRenderPipeline(desc));
         }
 
-        // ----- Composite pipeline -----
-        // Vertex shader: standard full-screen-quad VS.
-        // Fragment shader: edge-detect/blend stage (HIGHLIGHT_STAGE == COMPOSITE == 1).
         {
-            var vsResult = shaderCompiler.CompileVertexShader(
-                GlslUtils.GetEmbeddedGlslShader("Vert/vsFullScreenQuad.glsl")
-            );
-            if (!vsResult.Success || vsResult.Source is null)
-            {
-                _logger.LogError(
-                    "Failed to compile highlight composite vertex shader: {ERRORS}",
-                    string.Join("\n", vsResult.Errors)
-                );
-                return ResultCode.CompileError;
-            }
-
-            using var vs = Renderer!.ShaderRepository.GetOrCreateFromGlsl(
-                ShaderStage.Vertex,
-                vsResult.Source,
-                [new ShaderDefine(BuildFlags.EXCLUDE_MESH_PROPS)],
-                "FullScreenQuad_Vertex"
-            );
-
             var desc = new RenderPipelineDesc
             {
-                VertexShader = vs,
+                VertexShader = compositeVs,
                 FragmentShader = fs,
                 DebugName = "Highlight_Composite",
                 CullMode = CullMode.None,
@@ -544,7 +551,7 @@ public sealed class BorderHighlightPostEffect : PostEffect
                 GraphicsSettings.IntermediateTargetFormat
             );
             desc.WriteSpecInfo(0, (uint)HighlightMode.Composite);
-            _compositePipeline = Context.CreateRenderPipeline(desc);
+            Disposer.Replace(ref _compositePipeline, Context.CreateRenderPipeline(desc));
         }
 
         if (!_maskPipeline.Valid || !_compositePipeline.Valid)

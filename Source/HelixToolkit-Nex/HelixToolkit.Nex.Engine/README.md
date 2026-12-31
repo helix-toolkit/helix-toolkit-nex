@@ -32,6 +32,7 @@ HelixToolkit.Nex.Engine is a core component of the HelixToolkit.Nex suite, respo
 | `DirectionalLightNode`        | Represents a directional light node in the scene graph.                         |
 | `PointLightNode`              | Represents a point light node in the scene graph.                               |
 | `SpotLightNode`               | Represents a spotlight node in the scene graph.                                 |
+| `ShaderHotReload`             | Applies changes to the GLSL source files while the application runs. Enabled by `EngineBuilder.WithShaderHotReload()`. |
 | `EngineBuilder`               | Fluent builder for creating and configuring an `Engine` instance.               |
 | `BillboardData`               | Manages billboard entities and their data for rendering.                        |
 | `DynamicMeshDrawData`         | Represents dynamic mesh draw data.                                              |
@@ -67,6 +68,30 @@ viewport.WindowSize = new Size(width, height);
 viewport.CameraParams = camera.ToCameraParams(aspectRatio);
 engine.Render(viewport, worldData);
 ```
+
+### Editing Shaders While the Application Runs
+
+```csharp
+using var engine = EngineBuilder.Create(context)
+#if DEBUG
+    .WithShaderHotReload() // or pass the path of the HelixToolkit.Nex.Shaders project
+#endif
+    .WithDefaultNodes()
+    .Build();
+
+// Optional: show the outcome in the UI
+engine.ShaderHotReload?.Reloaded += report => status = report.Succeeded ? "OK" : "Shader error, see log";
+```
+
+Save a `.glsl` file of `HelixToolkit.Nex.Shaders`, and the next `BeginFrame()` rebuilds the pipelines that use it, directly or through an include. If a shader does not compile, the error is logged and the previous pipelines stay in use until the file is fixed.
+
+- Some errors are only found when the driver creates the pipeline, after the previous one was replaced, for example a varying that the vertex shader does not write. The pass then renders incorrectly until the file is fixed. Set `VulkanContextConfig.TerminateOnValidationError` to `false` while editing, so that such an error does not end the application.
+- A file that another application has locked is reloaded as soon as it can be read.
+- Without a path, the project is searched in the parent directories of the application. If it is not found, a warning is logged and the embedded shaders are used.
+- The fields of `@code_gen` structs have a generated C# counterpart. Changing them logs a warning, because the application must be rebuilt.
+- GLSL that is passed as a C# string, such as custom material code, is not watched.
+- Custom `RenderNode`s and `PostEffect`s that use the built-in shader files must override `OnReloadShaders()`. A custom `PBRMaterial` that changes the pipeline descriptions in `OnCreate` must override `OnReloadPipelines()`.
+- Compilation blocks the frame. Changing a header that the PBR shaders include takes the longest.
 
 ### Using a First-Person Camera Controller
 
@@ -175,6 +200,30 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 
 ## Recent Additions
 
+### Engine-Owned Resources
+
+- Every engine owns its geometries, materials and instancings. Events about them are now published to the channel of the engine, `Engine.Events`, instead of `EventBus.Instance`, so other engines in the process do not see them (issues #182, #185).
+- Mesh draw streams rebuild when the shared static index buffer is packed again (`IStaticMeshIndexData.LayoutVersion`), so no draw keeps a stale `FirstIndex` (issue #181).
+- Every engine has an id, `Engine.Id`, which is logged when the engine is created. It is part of the channel name (`Engine-1`), and the log message about a failed event handler names the channel.
+
+### First-Person Strafe Direction (behavior change)
+
+- `FirstPersonCameraController` and `WalkaroundCameraController` strafed left for `right` and right for `left`. `SetMovementInput` now moves in the named direction. Code that swapped the two flags to compensate must be adjusted.
+
+### Mesh Bounds of a Subtree (behavior change)
+
+- `Node.GetMeshBound()` measures the meshes of the node and its descendants. It used to measure every mesh in the world, whichever node it was called on.
+
+### Pan Sensitivity (behavior change)
+
+- `PanSensitivity` of the orbit, turntable and pan/zoom controllers now scales panning for perspective and orthographic cameras (issue #113). The default changed to `1`, which keeps the panned point under the cursor as before. Code that set small values such as `0.01`, which had no effect until now, must be adjusted.
+
+### Ring-Slot Safety for World Data
+
+- **Draw streams (issue #176)**: incremental draw updates no longer write the GPU ring slot that submits in flight may still read. They advance the ring and patch the new slot with every draw changed since that slot was last written (or re-upload all draws if the slot predates the last rebuild).
+- **`SceneState`** (node infos): partial updates follow the same scheme, using a CPU copy of the node infos. A full upload no longer idles the GPU (`WaitAll`) to rewrite every slot.
+- Both rely on the fence-retired `RingElementBuffer<T>` (HelixToolkit.Nex.Graphics), so any number of `RenderOffscreen` calls per `Submit` is safe.
+
 ### Updates to Camera Controllers
 
 - Added `FocusOn(Vector3 target, float? distance = null)` method to `ICameraController` and all implementing classes (`FirstPersonCameraController`, `OrbitCameraController`, `PanZoomCameraController`, `TurntableCameraController`) to re-center the camera on a new target point and optionally adjust the distance.
@@ -216,6 +265,18 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 - Added `WithSSAO(SsaoQuality quality = SsaoQuality.Medium)`: Registers a single `SsaoPostEffect` into the `PostEffectsNode`, unless an effect named `"SsaoPostEffect"` is already present.
 - Added `WithEnvironment()`: Enables the environment-map (skybox) background by registering an `EnvironmentMapNode` into the default pipeline.
 - Added `WithSkyAtmosphere()`: Registers a `SkyAtmosphereNode` that draws a dynamic sky atmosphere once `RenderContext.SkyAtmosphere.Enabled` is set, replacing the environment-map background while enabled, plus a `SkyAtmosphereIblNode` that bakes the sky into a cubemap for PBR image-based lighting.
+- Added `WithCrossSection()`: Cuts the scene with up to 4 planes per viewport (`RenderContext.CrossSection`) and fills the cuts of closed opaque meshes with stencil caps. The side the plane normal points to is kept: `viewport.CrossSection.SetPlanes(new Plane(-Vector3.UnitZ, 0));`. Opt out per mesh with `MeshNode.Clippable`, or `MeshNode.HasCrossSectionCap` for open meshes. See the sample `Samples/Integration/CrossSection`. Picking a cap returns `PickedGeometryType.CrossSectionCap`.
+- Added `WithStencilBuffer()`: The scene depth buffer only has a stencil aspect if a node or post effect of the engine returns `true` from `RequiresStencil`. Call this if such a feature is added after the build.
+- Added `WithShadowMap()`: Registers a `ShadowMapNode` that renders cascaded shadow maps for one directional light. Configure per viewport via `RenderContext.ShadowMap` (enabled by default once the node is present). Opaque meshes cast shadows unless `MeshNode.CastShadow` / `MeshDrawInfo.CastShadow` is `false`.
+
+```csharp
+using var engine = EngineBuilder.Create(context)
+    .WithDefaultNodes()
+    .WithShadowMap()
+    .Build();
+viewport.ShadowMap.MaxDistance = 50f;
+groundNode.CastShadow = false; // receives shadows only
+```
 
 ### `OrbitCameraController` and `TurntableCameraController` Enhancements
 
@@ -229,6 +290,7 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 ### Light Data Management
 
 - Updated `DirectionalLightData` and `RangeLightData` to use `RingFixSizeBuffer` and `RingElementBuffer` respectively, improving resource management and update efficiency.
+- `DirectionalLightData` implements `IDirectionalLightData` and keeps a CPU copy of the uploaded lights (`Lights`), used to fit the shadow cascades. `WorldDataProvider.DirectionalLights` now returns `IDirectionalLightData`.
 
 ### New `PointDrawStream` and `PointDrawStreamRegistry`
 
@@ -278,6 +340,6 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 
 ### Codebase Updates
 
-- Updated target framework to .NET 9.0 for improved performance and feature set.
+- Updated target framework to .NET 10.0 for improved performance and feature set.
 - Simplified ECS component updates using lambda expressions for `Entity.Update<T>()` calls.
 ```

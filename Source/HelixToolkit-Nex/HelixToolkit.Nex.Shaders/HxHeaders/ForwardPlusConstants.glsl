@@ -66,6 +66,30 @@ struct AtmosphereConstants {
     uint sunColorFromDirectionalLight; // 1 = sunColor is replaced by directional light 0's colour.
 };
 
+// Cascaded shadow map of one directional light. The cascades are laid out side by side
+// horizontally in a single depth atlas (cascade i covers u in [i / cascadeCount, (i + 1) / cascadeCount]).
+@code_gen
+struct ShadowConstants {
+    mat4 lightViewProjection[4]; // World to light clip space per cascade (orthographic, reverse-Z).
+    vec4 cascadeSplits;          // Far view-space distance of each cascade.
+    vec4 cascadeTexelSizes;      // World-space size of one shadow-map texel per cascade.
+
+    uint enabled;                // 0 = no shadows, 1 = sample shadowMapTexIndex.
+    uint cascadeCount;           // Number of active cascades (1..4).
+    uint shadowMapTexIndex;      // Bindless index of the shadow atlas.
+    uint shadowSamplerIndex;     // Bindless index of the depth-comparison sampler.
+
+    uint lightIndex;             // Index of the directional light casting the shadow.
+    float depthBias;             // Receiver depth bias. Reverse-Z, so it moves the receiver toward the light.
+    float normalBias;            // Receiver offset along its normal, in shadow-map texels.
+    float filterRadius;          // Soft-shadow filter radius in world units (0 = a single hardware-filtered tap).
+
+    float fadeStart;             // View distance where shadows start to fade out.
+    float maxDistance;           // View distance beyond which nothing is shadowed.
+    float strength;              // 0 = shadows have no effect, 1 = fully shadowed.
+    uint filterSamples;          // Number of filter taps on the rotated sample disk (1 = a single hardware-filtered tap).
+};
+
 @code_gen
 struct FPConstants {
     mat4 viewProjection;
@@ -101,4 +125,11 @@ struct FPConstants {
     PointerRing pointerRing;
     EnvironmentMapConstants environmentMap;
     AtmosphereConstants atmosphere;
+    ShadowConstants shadow;
+
+    vec4 clipPlanes[4];  // World-space cross-section planes. Geometry with a negative distance is clipped.
+    uint clipPlaneCount; // Number of active planes. 0 = no clipping.
+    uint _padding0;
+    uint _padding1;
+    uint _padding2;
 };

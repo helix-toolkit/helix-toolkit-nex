@@ -45,7 +45,11 @@ public sealed class Polygon3D
     {
         // http://forums.xna.com/forums/P/16529/86802.aspx
         // http://stackoverflow.com/questions/1023948/rotate-Normal-vector-onto-axis-plane
-        var up = Vector3.Normalize(this.GetNormal());
+        var up = this.GetNormal();
+        if (up == Vector3.Zero)
+        {
+            up = Vector3.UnitZ; // No area, any plane will do
+        }
         var right = Vector3.Cross(
             up,
             Math.Abs(up.X) > Math.Abs(up.Z) ? Vector3.UnitZ : Vector3.UnitX
@@ -89,7 +93,7 @@ public sealed class Polygon3D
     /// Gets the Normal of the polygon.
     /// </summary>
     /// <returns>
-    /// The Normal.
+    /// The Normal, or zero if the polygon has no area.
     /// </returns>
     public Vector3 GetNormal()
     {
@@ -100,21 +104,18 @@ public sealed class Polygon3D
             );
         }
 
-        var v1 = this.Points[1] - this.Points[0];
-        for (var i = 2; i < this.Points.Count; i++)
+        // The sum over all edges also works for concave polygons and repeated or collinear points
+        var sum = Vector3.Zero;
+        for (var i = 1; i + 1 < this.Points.Count; i++)
         {
-            var n = Vector3.Cross(v1, this.Points[i] - this.Points[0]);
-
-            if (n.LengthSquared() > 1e-10f)
-            {
-                n = Vector3.Normalize(n);
-                return n;
-            }
+            sum += Vector3.Cross(
+                this.Points[i] - this.Points[0],
+                this.Points[i + 1] - this.Points[0]
+            );
         }
 
-        var result = Vector3.Cross(v1, this.Points[2] - this.Points[0]);
-        result = Vector3.Normalize(result);
-        return result;
+        var length = sum.Length();
+        return length > 0 ? sum / length : Vector3.Zero;
     }
 
     /// <summary>

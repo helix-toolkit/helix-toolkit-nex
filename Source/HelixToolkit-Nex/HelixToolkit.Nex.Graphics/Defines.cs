@@ -806,6 +806,12 @@ public sealed class StencilState()
     /// </summary>
     public uint32_t WriteMask = 0xFFFFFFFF;
 
+    /// <summary>
+    /// Value the stencil buffer is compared with, and written by <see cref="StencilOp.Replace"/>.
+    /// Defaults to 0.
+    /// </summary>
+    public uint32_t Reference = 0;
+
     public static readonly StencilState Disabled = new();
 }
 
@@ -1327,6 +1333,7 @@ public readonly struct TextureFormatProperties
         new(Format.BGRA_SRGB8, 4),
         new(Format.A2B10G10R10_UN, 4),
         new(Format.A2R10G10B10_UN, 4),
+        new(Format.A_UN8, 1),
         new(Format.ETC2_RGB8, 8, 4, 4, compressed: true),
         new(Format.ETC2_SRGB8, 8, 4, 4, compressed: true),
         new(Format.BC7_RGBA, 16, 4, 4, compressed: true),
@@ -1376,6 +1383,29 @@ public static class FormatExtensions
     public static bool IsDepthFormat(this Format format)
     {
         return TextureFormatProperties.Properties[(int)format].Depth;
+    }
+
+    /// <summary>
+    /// Checks if a texture format has a stencil aspect.
+    /// </summary>
+    public static bool IsStencilFormat(this Format format)
+    {
+        return TextureFormatProperties.Properties[(int)format].Stencil;
+    }
+
+    /// <summary>
+    /// Gets the depth format with a stencil aspect that has at least the depth precision of
+    /// <paramref name="format"/>. Formats which already have one are returned unchanged.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="format"/> is not a depth format.</exception>
+    public static Format WithStencil(this Format format)
+    {
+        return format switch
+        {
+            Format.Z_UN16 or Format.Z_UN24 or Format.Z_UN24_S_UI8 => Format.Z_UN24_S_UI8,
+            Format.Z_F32 or Format.Z_F32_S_UI8 => Format.Z_F32_S_UI8,
+            _ => throw new ArgumentException($"{format} is not a depth format.", nameof(format)),
+        };
     }
 
     /// <summary>

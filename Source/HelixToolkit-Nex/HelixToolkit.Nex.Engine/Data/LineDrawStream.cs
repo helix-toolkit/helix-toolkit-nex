@@ -9,8 +9,15 @@ internal sealed class LineDrawStream : DrawStreamBase<LineDraw, LineDrawInfo>
 
     public override uint Stride => LineDraw.SizeInBytes;
 
-    public LineDrawStream(IContext context, World world, DrawStreamType type, DrawStreamName name)
-        : base(context, world, type, name, _logger) { }
+    public LineDrawStream(
+        IContext context,
+        World world,
+        DrawStreamType type,
+        DrawStreamName name,
+        IResourceManager? resourceManager = null
+    )
+        : base(context, world, type, name, _logger, resourceManager)
+    { }
 
     protected override LineDraw CreateDrawInfo(Entity entity)
     {
@@ -35,8 +42,8 @@ internal sealed class LineDrawStream : DrawStreamBase<LineDraw, LineDrawInfo>
             // screen-space pixel width and clamps it to [1,64] (Req 2.3).
             LineWidth = lineComp.LineThickness,
             DrawType = (uint)lineComp.Variants,
-            TextureId = lineComp.TextureIndex,
-            SamplerId = lineComp.SamplerIndex,
+            TextureId = lineComp.Texture,
+            SamplerId = lineComp.Sampler,
             RenderSpace = (uint)lineComp.RenderSpace,
             LineCap = (uint)lineComp.Cap,
             LineJoin = (uint)lineComp.Join,

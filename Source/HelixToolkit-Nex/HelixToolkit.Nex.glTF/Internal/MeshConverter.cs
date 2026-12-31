@@ -110,6 +110,11 @@ internal sealed class MeshConverter
             return (null, Handle<GeometryResourceType>.Null);
         }
 
+        if (!ValidatePrimitiveAccessors(primitive, null, meshIndex, primIndex))
+        {
+            return (null, Handle<GeometryResourceType>.Null);
+        }
+
         // Create geometry with the mapped topology
         var geometry = new Geometry(topology);
 
@@ -304,6 +309,11 @@ internal sealed class MeshConverter
             return (null, Handle<GeometryResourceType>.Null);
         }
 
+        if (!ValidatePrimitiveAccessors(primitive, null, meshIndex, primIndex))
+        {
+            return (null, Handle<GeometryResourceType>.Null);
+        }
+
         // Create geometry with the mapped topology
         var geometry = new Geometry(topology);
 
@@ -425,6 +435,75 @@ internal sealed class MeshConverter
 
         _manifest.AddGeometry(geometry);
         return (geometry, handle);
+    }
+
+    private static readonly string[] _accessorSemantics =
+    [
+        PositionSemantic,
+        NormalSemantic,
+        TexCoordSemantic,
+        TexCoord1Semantic,
+        TangentSemantic,
+        ColorSemantic,
+    ];
+
+    /// <summary>
+    /// Validates every accessor that is read for a primitive before anything is allocated for it.
+    /// Skinning attributes and morph targets are validated when they are read, because the primitive
+    /// can be imported without them.
+    /// </summary>
+    /// <param name="primitive">The mesh primitive being converted.</param>
+    /// <param name="draco">
+    /// The Draco extension of the primitive, or <see langword="null"/>. Attributes it carries and
+    /// the indices are not read through accessors.
+    /// </param>
+    /// <param name="meshIndex">The index of the mesh (for diagnostics).</param>
+    /// <param name="primIndex">The index of the primitive within the mesh (for diagnostics).</param>
+    /// <returns><see langword="false"/> after recording one error when an accessor is invalid.</returns>
+    private bool ValidatePrimitiveAccessors(
+        MeshPrimitive primitive,
+        DracoExtensionData? draco,
+        int meshIndex,
+        int primIndex
+    )
+    {
+        string? invalid = null;
+        string? error = null;
+        foreach (var semantic in _accessorSemantics)
+        {
+            if (
+                primitive.Attributes is not null
+                && primitive.Attributes.TryGetValue(semantic, out int accessorIndex)
+                && (draco is null || (semantic != PositionSemantic && !draco.Attributes.ContainsKey(semantic)))
+                && !_accessorReader.ValidateAccessor(accessorIndex, out error)
+            )
+            {
+                invalid = semantic;
+                break;
+            }
+        }
+        if (
+            invalid is null
+            && draco is null
+            && primitive.Indices is int indicesAccessorIndex
+            && !_accessorReader.ValidateAccessor(indicesAccessorIndex, out error)
+        )
+        {
+            invalid = "indices";
+        }
+        if (invalid is null)
+        {
+            return true;
+        }
+        _diagnostics.Add(
+            new ImportDiagnostic(
+                DiagnosticSeverity.Error,
+                $"Mesh {meshIndex} primitive {primIndex} {invalid} cannot be read: {error} Skipping primitive.",
+                "Mesh",
+                meshIndex
+            )
+        );
+        return false;
     }
 
     /// <summary>
@@ -1004,6 +1083,11 @@ internal sealed class MeshConverter
             return (null, Handle<GeometryResourceType>.Null);
         }
 
+        if (!ValidatePrimitiveAccessors(primitive, data, meshIndex, primIndex))
+        {
+            return (null, Handle<GeometryResourceType>.Null);
+        }
+
         int vertexCount = positionAttr.ElementCount;
 
         // Requirement 3.9: before building, verify every consumed engine attribute that is present in
@@ -1419,10 +1503,6 @@ internal sealed class MeshConverter
     private const string WeightsSemantic = "WEIGHTS_0";
 
     /// <summary>
-    /// Reads <c>JOINTS_0</c>/<c>WEIGHTS_0</c> into the geometry's joint influences when both are present.
-    /// Influences whose count does not match the vertex count are dropped with a warning.
-    /// </summary>
-    /// <summary>
     /// Reads the morph targets of a primitive (<c>POSITION</c>, <c>NORMAL</c> and <c>TANGENT</c>
     /// displacements) into <see cref="Geometry.MorphTargets"/>. When any target cannot be read, the
     /// primitive keeps no morph targets, since the target order must match the mesh weights.
@@ -1493,6 +1573,10 @@ internal sealed class MeshConverter
         return true;
     }
 
+    /// <summary>
+    /// Reads <c>JOINTS_0</c>/<c>WEIGHTS_0</c> into the geometry's joint influences when both are present.
+    /// Influences whose count does not match the vertex count are dropped with a warning.
+    /// </summary>
     private void ReadSkinAttributes(
         MeshPrimitive primitive,
         Geometry geometry,
@@ -1610,7 +1694,7 @@ internal sealed class MeshConverter
         {
             var builder = new MeshBuilder();
             builder.AddSphere(Vector3.Zero, 0.5f);
-            _sphere = builder.ToMesh().ToGeometry();
+            _sphere = builder.ToGeometry();
             _manifest.AddGeometry(_sphere);
             _geometryManager.Add(_sphere);
         }
@@ -1627,7 +1711,7 @@ internal sealed class MeshConverter
         {
             var builder = new MeshBuilder();
             builder.AddSphere(Vector3.Zero, 0.5f);
-            _sphere = builder.ToMesh().ToGeometry();
+            _sphere = builder.ToGeometry();
             _manifest.AddGeometry(_sphere);
             await _geometryManager.AddAsync(_sphere).ConfigureAwait(false);
         }

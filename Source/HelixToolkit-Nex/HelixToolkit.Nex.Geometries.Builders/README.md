@@ -21,10 +21,9 @@ This package fits into the HelixToolkit-Nex engine by providing the foundational
 | `ContourHelper`         | Class for calculating contour slices through 3D meshes.                     |
 | `CuttingEarsTriangulator` | Static class implementing the cutting ears triangulation algorithm.        |
 | `LineGeometryBuilder`   | Static class for constructing line-list geometries for visual indicators.   |
-| `MeshBuilder`           | Class for constructing `MeshGeometry3D` objects with various shapes.        |
+| `MeshBuilder`           | Class for constructing `Geometry` objects with various shapes.              |
 | `MeshFaces`             | Enum representing different mesh face configurations.                       |
-| `MeshGeometry3D`        | Class representing a 3D mesh with positions, normals, and texture coordinates. |
-| `MeshGeometryHelper`    | Static class providing helper methods for mesh geometries.                  |
+| `MeshGeometryHelper`    | Extension methods for triangle `Geometry` objects, e.g. cutting and finding edges. |
 | `MeshSimplification`    | Class implementing mesh simplification using the Fast-Quadric-Mesh-Simplification algorithm. |
 | `Polygon`               | Class representing a 2D polygon.                                            |
 | `Polygon3D`             | Class representing a 3D polygon.                                            |
@@ -37,7 +36,7 @@ This package fits into the HelixToolkit-Nex engine by providing the foundational
 ```csharp
 var meshBuilder = new MeshBuilder();
 meshBuilder.AddBox(new Vector3(0, 0, 0), 1, 1, 1);
-MeshGeometry3D boxMesh = meshBuilder.ToMesh();
+Geometry box = meshBuilder.ToGeometry();
 ```
 
 ### Triangulating a Polygon
@@ -57,7 +56,7 @@ var indices = SweepLinePolygonTriangulator.Triangulate(polygonPoints);
 
 ```csharp
 var meshSimplification = new MeshSimplification(originalMesh);
-MeshGeometry3D simplifiedMesh = meshSimplification.Simplify(targetCount: 100);
+Geometry simplifiedMesh = meshSimplification.Simplify(targetCount: 100);
 ```
 
 ### Building a Direction Arrow
@@ -95,18 +94,29 @@ This package is crucial for developers working with the HelixToolkit-Nex engine,
 
 - **LineGeometryBuilder**: Added a new static class `LineGeometryBuilder` for creating line-list geometries used for visual indicators such as direction arrows and spot cones. This class provides methods like `BuildDirectionArrow` and `BuildSpotCone` to facilitate the creation of these geometries.
 
-### MeshGeometry3D
+### `MeshGeometry3D` removed
 
-- **Tangent Calculation Update**: The tangent vector in `MeshGeometry3D` is now represented as a `Vector4`, with the W component set to `1.0f`. This change ensures compatibility with shaders that expect a 4D tangent vector.
+`MeshBuilder` and the mesh helpers now work directly with `Geometry`:
 
-```csharp
-var tangentXYZ = Tangents is not null ? Tangents[i] : Vector3.Zero;
-var tangent = new Vector4(tangentXYZ, 1.0f);
-```
+- `meshBuilder.ToMesh().ToGeometry()` is now `meshBuilder.ToGeometry()`.
+- `MeshGeometryHelper`, `MeshSimplification`, `ContourHelper` and `MeshBuilder.Append` take and return `Geometry`.
+- `MeshBuilder.ComputeTangents(MeshGeometry3D)` is replaced by `TangentGenerator.ComputeTangents(Geometry)`.
 
-This change affects how tangents are stored and should be considered when interfacing with shaders or other systems that utilize tangent data.
+The geometry has its own copy of the data, so later changes to the builder do not affect it. Call `Reset()` to start a new mesh with the same builder.
+
+### Bug fixes
+
+- Missing normals and texture coordinates are now created by `AddSubdivisionSphere`, `AddRegularIcosahedron` with shared vertices, `AddPolygon` and `Append`, which made the export fail before.
+- `AddSurfaceOfRevolution` and `AddTorus` with a tube wider than the torus no longer throw.
+- `AddDodecahedron`, `AddExtrudedGeometry` and the front cap of `AddTube` are correct when the builder already contains other shapes.
+- `AddOctahedron` creates an octahedron with the given half height instead of a pyramid.
+- `AddTorus` with a torus diameter of 0 creates a sphere with the tube *diameter*, not twice its size.
+- Exported tangents contain the handedness in `W`. It was always `1`, which inverted normal maps where the texture is mirrored.
+- `Scale` keeps normals perpendicular to the surface and the front faces outside when mirroring.
+- `Cut` and `GetContourSegments` support planes with a non-unit normal and planes through vertices.
+- Degenerate triangles no longer create `NaN` normals or tangents.
 
 ### Target Framework Update
 
-- The target framework for the `HelixToolkit.Nex.Geometries.Builders` package has been updated from `net8.0` to `net9.0`. This change may require updates to your development environment to ensure compatibility with the latest .NET features and improvements.
+- The target framework for the `HelixToolkit.Nex.Geometries.Builders` package has been updated from `net9.0` to `net10.0`. This change may require updates to your development environment to ensure compatibility with the latest .NET features and improvements.
 ```

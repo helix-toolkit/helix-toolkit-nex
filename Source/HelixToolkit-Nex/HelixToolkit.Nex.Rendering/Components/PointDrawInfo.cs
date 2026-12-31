@@ -47,14 +47,14 @@ public struct PointDrawInfo(
     public RenderSpace RenderSpace { set; get; } = RenderSpace.World;
 
     /// <summary>
-    /// Gets or sets the index of the bindless texture used when rendering points.
+    /// Gets or sets the bindless texture used when rendering points. <see cref="TextureRef.Null"/> (default) means no texture.
     /// </summary>
-    public uint TextureIndex { set; get; }
+    public TextureRef Texture { set; get; } = TextureRef.Null;
 
     /// <summary>
-    /// Gets or sets the index of the bindless sampler used when rendering points.
+    /// Gets or sets the bindless sampler used when rendering points. Defaults to <see cref="SamplerRef.Null"/>.
     /// </summary>
-    public uint SamplerIndex { set; get; }
+    public SamplerRef Sampler { set; get; } = SamplerRef.Null;
 
     /// <summary>
     /// Number of points in the cloud, equal to <see cref="Geometry.Vertices"/> count because the

@@ -182,7 +182,7 @@ public class FirstPersonCameraController : ICameraController
         float speed = MoveSpeed * (IsSprinting ? SprintMultiplier : 1f) * deltaTime;
 
         var forward = GetForwardDirection();
-        var right = Vector3.Normalize(Vector3.Cross(Vector3.UnitY, forward));
+        var right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitY));
         var up = Vector3.UnitY;
 
         var movement = Vector3.Zero;

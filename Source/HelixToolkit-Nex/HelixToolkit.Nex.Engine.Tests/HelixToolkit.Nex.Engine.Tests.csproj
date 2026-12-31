@@ -1,6 +1,6 @@
-<Project Sdk="MSTest.Sdk/3.6.4">
+<Project Sdk="MSTest.Sdk/4.5.3">
     <PropertyGroup>
-        <TargetFramework>net9.0</TargetFramework>
+        <TargetFramework>net10.0</TargetFramework>
         <LangVersion>latest</LangVersion>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
@@ -12,13 +12,23 @@
     <ItemGroup>
         <ProjectReference Include="..\HelixToolkit.Nex.Engine\HelixToolkit.Nex.Engine.csproj" />
         <ProjectReference Include="..\HelixToolkit.Nex.Graphics.Mock\HelixToolkit.Nex.Graphics.Mock.csproj" />
+        <!-- Headless Vulkan and mesh builders for the GPURequired end-to-end rendering tests. -->
+        <ProjectReference Include="..\HelixToolkit.Nex.Graphics.Vulkan\HelixToolkit.Nex.Graphics.Vulkan.csproj" />
+        <ProjectReference Include="..\HelixToolkit.Nex.Geometries.Builders\HelixToolkit.Nex.Geometries.Builders.csproj" />
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="FsCheck" Version="3.3.3" />
+        <PackageReference Include="FsCheck" Version="3.6.0" />
     </ItemGroup>
 
     <ItemGroup>
-      <PackageReference Update="Microsoft.NET.Test.Sdk" Version="18.6.0" />
+      <PackageReference Update="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <PackageReference Update="MSTest.Analyzers" Version="4.5.3">
+        <PrivateAssets>all</PrivateAssets>
+        <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      </PackageReference>
     </ItemGroup>
 </Project>

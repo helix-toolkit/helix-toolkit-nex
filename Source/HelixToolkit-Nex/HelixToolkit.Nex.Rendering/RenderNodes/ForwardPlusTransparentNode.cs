@@ -45,6 +45,7 @@ public class ForwardPlusTransparentNode : RenderNode
 
         // Dependencies.
         res.Deps.PushTexture(res.Textures[SystemBufferNames.TextureDepthF32]);
+        ShadowMapNode.PushShadowMapDependency(in res);
         res.Deps.PushBuffer(res.Buffers[SystemBufferNames.BufferLightGrid]);
         res.Deps.PushBuffer(res.Buffers[SystemBufferNames.BufferLightIndex]);
         res.Deps.PushBuffer(res.Buffers[SystemBufferNames.BufferPBRProperties]);

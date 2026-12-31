@@ -1,6 +1,8 @@
+using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Text;
 using HelixToolkit.Nex.Graphics;
+using Microsoft.Extensions.Logging;
 using StbImageNext;
 using WritePixelsAction = System.Action<System.IO.BinaryWriter, System.ReadOnlySpan<byte>>;
 
@@ -13,27 +15,57 @@ namespace HelixToolkit.Nex.Textures;
 /// <para>All images are decoded to <see cref="Format.RGBA_UN8"/> (Rgba32) for maximum compatibility.</para>
 /// <para>Encoding supports <see cref="Format.RGBA_UN8"/> and <see cref="Format.BGRA_UN8"/>.</para>
 /// </remarks>
-public sealed class TgaDecoder : IImageDecoder
+public sealed class TgaDecoder : IImageDecoder, IImageEncoder
 {
     /// <summary>
     /// Shared singleton instance registered for the TGA file type.
     /// </summary>
     public static readonly TgaDecoder Instance = new();
 
+    /// <inheritdoc/>
+    public IReadOnlyList<ImageFileType> FileTypes { get; } = [ImageFileType.Tga];
+
+    private const int TgaHeaderSize = 18;
+
+    // Created on use, because codecs are registered before most apps set LogManager.Factory
+    private static ILogger Logger => LogManager.Create<TgaDecoder>();
+
     private TgaDecoder() { }
 
     /// <inheritdoc/>
-    public unsafe Image? Decode(nint dataPointer, int dataSize, bool makeACopy, GCHandle? handle)
+    public unsafe Image? Decode(nint dataPointer, int dataSize, bool makeACopy)
     {
-        if (dataPointer == IntPtr.Zero || dataSize <= 0)
+        if (dataPointer == IntPtr.Zero || dataSize < TgaHeaderSize)
         {
+            return null;
+        }
+
+        var header = new ReadOnlySpan<byte>((void*)dataPointer, TgaHeaderSize);
+
+        // TGA files have no signature, and data that no other decoder recognizes ends up here. Check the color
+        // map type and the image type, so that such data is not reported as a TGA image below.
+        if (header[1] > 1 || header[2] is not (1 or 2 or 3 or 9 or 10 or 11))
+        {
+            return null;
+        }
+
+        // The header stores the width and height as 16-bit integers at offsets 12 and 14.
+        int width = BinaryPrimitives.ReadUInt16LittleEndian(header[12..]);
+        int height = BinaryPrimitives.ReadUInt16LittleEndian(header[14..]);
+        if (!Image.IsDecodableSize(width, height))
+        {
+            Logger.LogWarning(
+                "Rejected a TGA image of {WIDTH}x{HEIGHT} pixels: invalid, or larger than Image.MaxDecodedSizeInBytes.",
+                width,
+                height
+            );
             return null;
         }
 
         try
         {
             using var stream = new UnmanagedMemoryStream((byte*)dataPointer, dataSize);
-            var image = StbImageNext.Decoders.TgaDecoder.Load(stream, ColorComponents.RedGreenBlueAlpha);
+            var image = StbImageNext.Decoders.TgaDecoder.Decode(stream, ColorComponents.RedGreenBlueAlpha);
 
             return ConvertToImage(image);
         }
@@ -46,7 +78,7 @@ public sealed class TgaDecoder : IImageDecoder
     }
 
     /// <inheritdoc/>
-    public void Save(PixelBuffer[] pixelBuffers, int count, ImageDescription description, Stream stream)
+    public void Save(PixelBuffer[] pixelBuffers, int count, ImageDescription description, Stream stream, ImageFileType fileType)
     {
         ArgumentNullException.ThrowIfNull(pixelBuffers);
         ArgumentNullException.ThrowIfNull(stream);

@@ -3,7 +3,6 @@ namespace HelixToolkit.Nex.Engine.Data;
 public sealed class StaticMeshIndexData : Initializable, IStaticMeshIndexData
 {
     public const int InitialBufferSize = 1024 * 10;
-    private static readonly EventBus _eventBus = EventBus.Instance;
     private static readonly ITracer _tracer = TracerFactory.GetTracer(nameof(StaticMeshIndexData));
     private static readonly ILogger _logger = LogManager.Create(nameof(StaticMeshIndexData));
 
@@ -23,13 +22,15 @@ public sealed class StaticMeshIndexData : Initializable, IStaticMeshIndexData
     public uint Count => _buffer is null ? 0 : (uint)_buffer.Count;
     public ulong GpuAddress => _buffer is null ? 0 : _buffer.Buffer.GpuAddress;
 
+    public ulong LayoutVersion { get; private set; }
+
     public override string Name => nameof(StaticMeshIndexData);
 
     public StaticMeshIndexData(ResourceManager resourceManager)
     {
         _context = resourceManager.Context;
         _resourceManager = resourceManager;
-        _sub = _eventBus.Subscribe<GeometryUpdatedEvent>(
+        _sub = _resourceManager.Geometries.Events.Subscribe<GeometryUpdatedEvent>(
             (e) =>
             {
                 var geometry = _resourceManager.Geometries.GetGeometryById(e.GeometryId);
@@ -80,16 +81,20 @@ public sealed class StaticMeshIndexData : Initializable, IStaticMeshIndexData
         {
             return true;
         }
+        // Read before uploading, so an event arriving meanwhile triggers another update.
+        var dataUpdateTicks = _lastDataUpdateTicks;
         using var t = _tracer.BeginScope(nameof(Update));
         // Make sure GPU is not using the buffer before updating.
         // Must not reset the fence here, engine will handle it.
         _context.WaitAll(false);
         _logger.LogInformation("Updating static mesh index buffer...");
-        _buffer.WriteDynamic(
-            _resourceManager.Geometries.TotalStaticIndexCount,
-            (ctx) => _resourceManager.Geometries?.UploadStaticMeshIndices(ref ctx)
-        );
-        _lastBufferUpdateTicks = _lastDataUpdateTicks;
+        var result = _resourceManager.Geometries.UploadStaticMeshIndices(_buffer);
+        // The offsets may have moved even when the upload failed halfway.
+        ++LayoutVersion;
+        if (result == ResultCode.Ok)
+        {
+            _lastBufferUpdateTicks = dataUpdateTicks;
+        }
         return true;
     }
 }

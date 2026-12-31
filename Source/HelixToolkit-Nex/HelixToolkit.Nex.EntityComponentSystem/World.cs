@@ -18,7 +18,9 @@ public sealed class World : IEnumerable<Entity>, IDisposable
         /// The generation.
         /// </value>
         public byte Generation { private set; get; }
-        public World? World { set; get; }
+
+        // Read without a lock, written under _worldsLock
+        public World? World;
 
         public void Reset()
         {
@@ -36,9 +38,10 @@ public sealed class World : IEnumerable<Entity>, IDisposable
         }
     }
 
-    private static readonly FastList<WorldProxy> _worlds = [];
+    // One slot per world id; slot 0 stays empty. Never resized, so a lookup needs no lock.
+    private static readonly WorldProxy[] _worlds = new WorldProxy[MaxNumberOfWorlds];
     private static readonly IdHelper _worldIdGen = new();
-    private static readonly ReaderWriterLockSlim _worldsLock = new();
+    private static readonly object _worldsLock = new();
 
     private readonly FastList<EntityState> _entityState = new(1024);
     private readonly IdHelper _entityIdGen = new();
@@ -48,7 +51,6 @@ public sealed class World : IEnumerable<Entity>, IDisposable
     public byte Generation { private set; get; }
 
     public byte Id { private set; get; }
-    internal static int WorldCapacity => _worlds.Capacity;
     internal int EntityStateCapcity => _entityState.Capacity;
 
     /// <summary>
@@ -65,8 +67,8 @@ public sealed class World : IEnumerable<Entity>, IDisposable
     /// <returns></returns>
     public static World CreateWorld()
     {
-        _worldsLock.EnterWriteLock();
-        try
+        World world;
+        lock (_worldsLock)
         {
             var nextId = _worldIdGen.GetNextId();
             if (nextId > Limits.MaxWorldId)
@@ -76,20 +78,14 @@ public sealed class World : IEnumerable<Entity>, IDisposable
                 );
             }
             // Monotonically increasing. Preserves worlds generation. Max number of worlds is only 255.
-            _worlds.Resize(_worldIdGen.MaxId + 1, true);
-            var worldArray = _worlds.GetInternalArray();
-            Debug.Assert(worldArray[nextId].World == null);
-            worldArray[nextId].Reset();
-            var generation = worldArray[nextId].Generation;
-            var world = new World((byte)nextId, generation);
-            worldArray[nextId].World = world;
-            ECSEventBus.Send(world, new WorldCreatedEvent());
-            return world;
+            ref var slot = ref _worlds[nextId];
+            Debug.Assert(slot.World == null);
+            slot.Reset();
+            world = new World((byte)nextId, slot.Generation);
+            Volatile.Write(ref slot.World, world);
         }
-        finally
-        {
-            _worldsLock.ExitWriteLock();
-        }
+        ECSEventBus.Send(world, new WorldCreatedEvent());
+        return world;
     }
 
     public static bool TryCreateWorld(out World? world)
@@ -124,19 +120,9 @@ public sealed class World : IEnumerable<Entity>, IDisposable
     /// <returns></returns>
     internal static World? GetWorldInternal(int worldId)
     {
-        if (worldId == 0)
-        {
-            return null;
-        }
-        _worldsLock.EnterReadLock();
-        try
-        {
-            return _worlds.Count > worldId ? _worlds[worldId].World : null;
-        }
-        finally
-        {
-            _worldsLock.ExitReadLock();
-        }
+        return (uint)worldId < (uint)_worlds.Length
+            ? Volatile.Read(ref _worlds[worldId].World)
+            : null;
     }
 
     internal static World? GetWorld(in Generation entityGeneration)
@@ -145,36 +131,18 @@ public sealed class World : IEnumerable<Entity>, IDisposable
         {
             return null;
         }
-        _worldsLock.EnterReadLock();
-        try
-        {
-            if (_worlds.Count > entityGeneration.WorldId)
-            {
-                var w = _worlds[entityGeneration.WorldId].World;
-                if (w != null && w.Generation == entityGeneration.WorldGeneration)
-                {
-                    return w;
-                }
-            }
-            return null;
-        }
-        finally
-        {
-            _worldsLock.ExitReadLock();
-        }
+        var world = GetWorldInternal(entityGeneration.WorldId);
+        return world != null && world.Generation == entityGeneration.WorldGeneration
+            ? world
+            : null;
     }
 
     private static void RemoveWorld(int worldId)
     {
-        _worldsLock.EnterWriteLock();
-        try
+        lock (_worldsLock)
         {
-            _worlds.GetInternalArray()[worldId].World = null;
+            Volatile.Write(ref _worlds[worldId].World, null);
             _worldIdGen.ReleaseId(worldId);
-        }
-        finally
-        {
-            _worldsLock.ExitWriteLock();
         }
     }
 
@@ -413,7 +381,7 @@ public sealed class World : IEnumerable<Entity>, IDisposable
             }
             state.ComponentTypes.AddType(ComponentIdProxy<T>.TypeId);
             ECSEventBus.Send(
-                Id,
+                this,
                 new ComponentChangedEvent<T>(
                     entity,
                     added ? ComponentOperations.Added : ComponentOperations.Changed,
@@ -564,7 +532,7 @@ public sealed class World : IEnumerable<Entity>, IDisposable
         if (ret == ResultCode.Ok)
         {
             ECSEventBus.Send(
-                Id,
+                this,
                 new ComponentChangedEvent<T>(
                     entity,
                     ComponentOperations.Removed,
@@ -664,7 +632,7 @@ public sealed class World : IEnumerable<Entity>, IDisposable
     T
     >(Entity entity)
     {
-        if (!entity.Has<T>())
+        if (!HasComponent<T>(entity))
         {
             return;
         }
@@ -872,7 +840,7 @@ public sealed class World : IEnumerable<Entity>, IDisposable
     /// <param name="message"></param>
     public void Send<TMessage>(in TMessage message)
     {
-        ECSEventBus.Send(Id, message);
+        ECSEventBus.Send(this, message);
     }
 
     /// <summary>
@@ -913,15 +881,15 @@ public sealed class World : IEnumerable<Entity>, IDisposable
             return;
         }
         Disposing?.Invoke(this, EventArgs.Empty);
-        ECSEventBus.Send(Id, new WorldDisposingEvent());
+        ECSEventBus.Send(this, new WorldDisposingEvent());
         _entityState.Clear();
         var oldId = Id;
         Id = 0;
         Generation = 0;
         _entityDisposingSub.Dispose();
+        ECSEventBus.ClearWorld(oldId);
         RemoveWorld(oldId);
         _disposed = true;
-        ECSEventBus.Send(oldId, new WorldDisposedEvent());
     }
     #endregion
 

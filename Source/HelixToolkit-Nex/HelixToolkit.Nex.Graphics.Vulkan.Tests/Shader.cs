@@ -34,7 +34,7 @@ public class Shader
         return reader.ReadToEnd();
     }
 
-    [DataTestMethod]
+    [TestMethod]
     [DataRow("simple_vs", ShaderStage.Vertex, "simple.glsl", "VERTEX_SHADER")]
     [DataRow("simple_fs", ShaderStage.Fragment, "simple.glsl", "FRAGMENT_SHADER")]
     [DataRow("complex_vs", ShaderStage.Vertex, "complex.glsl", "VERTEX_SHADER")]

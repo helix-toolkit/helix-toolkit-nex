@@ -17,7 +17,6 @@ public sealed class SceneTests
         Assert.IsFalse(root.HasParent);
         Assert.IsNull(root.Parent);
         Assert.IsNotNull(root.World);
-        Assert.IsNotNull(root.Entity);
         Assert.IsTrue(root.Entity.Has<NodeInfo>());
         Assert.IsTrue(root.Entity.Has<Transform>());
         Assert.AreEqual(0, root.Info.Level);

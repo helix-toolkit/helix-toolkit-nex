@@ -9,6 +9,7 @@ namespace HelixToolkit.Nex.Tests.Interop;
 /// </summary>
 [TestClass]
 [TestCategory("GPURequired")]
+[TestCategory("HardwareGPURequired")]
 public class ZeroSizeGuardTests
 {
     private D3D11DeviceManager _d3d11 = null!;
@@ -31,7 +32,7 @@ public class ZeroSizeGuardTests
     [TestMethod]
     public void CreateForWinUI_ZeroWidth_ThrowsArgumentOutOfRange()
     {
-        Assert.ThrowsException<ArgumentOutOfRangeException>(() =>
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
             SharedTextureFactory.CreateForWinUI(_d3d11, width: 0, height: 600)
         );
     }
@@ -42,7 +43,7 @@ public class ZeroSizeGuardTests
     [TestMethod]
     public void CreateForWinUI_ZeroHeight_ThrowsArgumentOutOfRange()
     {
-        Assert.ThrowsException<ArgumentOutOfRangeException>(() =>
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
             SharedTextureFactory.CreateForWinUI(_d3d11, width: 800, height: 0)
         );
     }
@@ -54,7 +55,7 @@ public class ZeroSizeGuardTests
     [TestMethod]
     public void CreateForWinUI_BothZero_ThrowsArgumentOutOfRange()
     {
-        Assert.ThrowsException<ArgumentOutOfRangeException>(() =>
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
             SharedTextureFactory.CreateForWinUI(_d3d11, width: 0, height: 0)
         );
     }

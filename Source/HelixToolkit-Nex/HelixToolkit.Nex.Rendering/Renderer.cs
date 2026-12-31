@@ -28,6 +28,11 @@ public class Renderer(IServiceProvider serviceProvider) : Initializable
     public IContext Context => ResourceManager.Context;
     public IShaderRepository ShaderRepository => ResourceManager.ShaderRepository;
 
+    /// <summary>
+    /// Gets the formats of the render targets shared by the render nodes and materials.
+    /// </summary>
+    public RenderTargetFormats RenderTargetFormats => ResourceManager.RenderTargetFormats;
+
     public override string Name => nameof(Renderer);
 
     public IEnumerable<RenderNode> RenderNodes => _renderers.Values;
@@ -52,6 +57,7 @@ public class Renderer(IServiceProvider serviceProvider) : Initializable
             );
             return false;
         }
+        ValidateStencil(renderer.Name, renderer.RequiresStencil);
         _renderers[renderer.Name] = renderer;
         if (!IsInitialized)
         {
@@ -66,6 +72,21 @@ public class Renderer(IServiceProvider serviceProvider) : Initializable
             renderer.Name
         );
         return false;
+    }
+
+    /// <summary>
+    /// Throws if a node or post effect needs stencil but the depth buffer was created without it.
+    /// </summary>
+    internal void ValidateStencil(string name, bool requiresStencil)
+    {
+        if (requiresStencil && !RenderTargetFormats.HasStencil)
+        {
+            throw new InvalidOperationException(
+                $"'{name}' requires a stencil buffer, but the depth buffer format is "
+                    + $"{RenderTargetFormats.DepthFormat}. Add it before the engine is built or call "
+                    + "EngineBuilder.WithStencilBuffer()."
+            );
+        }
     }
 
     public void RemoveNode(RenderNode renderer)
@@ -99,6 +120,10 @@ public class Renderer(IServiceProvider serviceProvider) : Initializable
         _renderers.Clear();
     }
 
+    /// <summary>
+    /// Records a frame and returns the command buffer to submit. If this throws, the command buffer has
+    /// been discarded, including one passed in by the caller.
+    /// </summary>
     public ICommandBuffer Render(RenderContext context, RenderGraph graph, ICommandBuffer? commandBuffer = null)
     {
         var cmdBuf = commandBuffer ?? context.Context.AcquireCommandBuffer();
@@ -111,24 +136,33 @@ public class Renderer(IServiceProvider serviceProvider) : Initializable
             );
             return cmdBuf;
         }
-        context.BeginFrame();
-        foreach (var stage in _renderSequence)
+        try
         {
-            var stageInfo = RenderStageNames.Names[(int)stage];
+            context.BeginFrame();
+            foreach (var stage in _renderSequence)
+            {
+                var stageInfo = RenderStageNames.Names[(int)stage];
 
-            if (stage != RenderStage.SubmitFlag)
-            {
-                cmdBuf.PushDebugGroupLabel(stageInfo.Name, stageInfo.Color);
-                graph.Execute(context, cmdBuf, _renderers, stage);
-                cmdBuf.PopDebugGroupLabel();
+                if (stage != RenderStage.SubmitFlag)
+                {
+                    cmdBuf.PushDebugGroupLabel(stageInfo.Name, stageInfo.Color);
+                    graph.Execute(context, cmdBuf, _renderers, stage);
+                    cmdBuf.PopDebugGroupLabel();
+                }
+                else if (cmdBuf.DrawCallCount > 0 || cmdBuf.DispatchCallCount > 0)
+                {
+                    context.Context.Submit(cmdBuf);
+                    cmdBuf = context.Context.AcquireCommandBuffer();
+                }
             }
-            else if (cmdBuf.DrawCallCount > 0 || cmdBuf.DispatchCallCount > 0)
-            {
-                context.Context.Submit(cmdBuf);
-                cmdBuf = context.Context.AcquireCommandBuffer();
-            }
+            context.EndFrame();
         }
-        context.EndFrame();
+        catch
+        {
+            // Nobody else can submit it, and an open command buffer blocks all other threads
+            context.Context.Discard(cmdBuf);
+            throw;
+        }
         return cmdBuf;
     }
 

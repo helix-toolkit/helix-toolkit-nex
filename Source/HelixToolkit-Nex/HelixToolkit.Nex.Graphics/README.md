@@ -25,13 +25,16 @@ HelixToolkit.Nex.Graphics is a core component of the HelixToolkit.Nex engine, re
 | `BufferUsageBits`      | Enum describing buffer usage flags.                                        |
 | `TextureDesc`          | Describes the properties required to create a GPU texture.                 |
 | `RenderPipelineDesc`   | Represents the configuration for a render pipeline.                        |
+| `RenderTargetFormats`  | Formats of the shared scene targets of one engine, including the scene depth format and optional stencil aspect. |
 | `ShaderModuleDesc`     | Describes the properties required to create a shader module.               |
 | `VertexInput`          | Describes the complete vertex input configuration for a graphics pipeline. |
 | `TextureResource`      | Represents a GPU texture resource.                                         |
 | `Dependencies`         | Manages dependencies for command buffer submissions.                       |
 | `DependencyScope`      | Provides a scoped management for dependencies.                             |
 | `ElementBuffer<T>`     | Represents a buffer for storing elements of type `T`.                      |
-| `RingElementBuffer<T>` | Manages a ring buffer for dynamic element storage.                         |
+| `RingElementBuffer<T>` | Ring of `ElementBuffer<T>` slots for per-frame data; reuses a slot only after the submits reading it complete, grows otherwise. |
+| `RingFixSizeBuffer<T>` | Ring of single-struct buffers for per-frame or per-view constants; same slot retirement as `RingElementBuffer<T>`. |
+| `SubmitTimeline`       | Numbers a context's submits (`IContext.SubmitTimeline`) and reports which have completed on the GPU. |
 | `SamplerStateDesc`     | Describes the configuration for a texture sampler.                         |
 | `DepthState`           | Describes depth test configuration, including new `ReadOnlyInvZBias`.      |
 | `Format`               | Enum describing texture and buffer formats, including new `A_UN8`.         |
@@ -43,6 +46,7 @@ HelixToolkit.Nex.Graphics is a core component of the HelixToolkit.Nex engine, re
 | `ImageTransition`      | Enum for named image/texture layout transitions.                           |
 | `KeyedMutexSyncInfo`   | Struct for keyed mutex synchronization, including new semaphore handles.   |
 | `ColorWriteMask`       | Flags enum of color channels a pipeline may write, used by `ColorAttachment.WriteMask`. |
+| `GpuWaitTimeoutException` | Thrown by `IContext.Wait` and `IContext.WaitAll` when the GPU does not finish within `GraphicsSettings.GpuWaitTimeout`. |
 
 ## Usage Examples
 
@@ -82,6 +86,27 @@ commandBuffer.BeginRendering(renderPass, framebuffer, dependencies);
 commandBuffer.BindRenderPipeline(renderPipeline.Handle);
 commandBuffer.Draw(3);
 commandBuffer.EndRendering();
+context.Submit(commandBuffer);
+```
+
+### Discarding a Command Buffer When Recording Fails
+
+`IContext.Discard` abandons a command buffer returned by `AcquireCommandBuffer` without executing it. Use it instead of `Submit` when recording fails. Other threads cannot acquire a command buffer until the acquiring thread submits or discards it.
+
+```csharp
+var commandBuffer = context.AcquireCommandBuffer();
+try
+{
+    commandBuffer.BeginRendering(renderPass, framebuffer, dependencies);
+    commandBuffer.BindRenderPipeline(renderPipeline.Handle);
+    commandBuffer.Draw(3);
+    commandBuffer.EndRendering();
+}
+catch
+{
+    context.Discard(commandBuffer);
+    throw;
+}
 context.Submit(commandBuffer);
 ```
 
@@ -132,6 +157,47 @@ if (!barrierCreated)
 }
 ```
 
+### Per-Frame Ring Buffers
+
+`RingFixSizeBuffer<T>` and `RingElementBuffer<T>` never overwrite data a submit still in flight may
+read. Advance before each write; any number of advances per submit is safe (several viewports
+recorded into one command buffer, several views per render). Each advance between two submits keeps
+its own slot until the submit it was recorded for completes, so memory grows with the number of
+advances per submit. Past 256 slots the ring waits for its oldest slot instead of growing, but only
+when that slot belongs to a submit already sent; slots for the submit still being recorded can't be
+waited for, so the ring keeps growing. The ring size passed to the constructor
+is only the initial size: when the oldest slot is still in flight the ring grows by one slot instead
+of overwriting it, so after warm-up advancing allocates nothing.
+
+```csharp
+// One slot per view; sized for the common case, grows if more views are culled per submit.
+var constants = new RingFixSizeBuffer<CullingConstants>(
+    context, (int)GraphicsSettings.MaxFrameInFlight * viewsPerRender, debugName: "CullConst");
+
+foreach (var view in views)
+{
+    var data = BuildConstants(view);
+    constants.AdvanceAndUpdate(ref data);              // never a slot in-flight work reads
+    cmd.PushConstants(new MyPC { Constants = constants.GpuAddress }); // read the address after the advance
+    // ... dispatch / draw for this view
+}
+```
+
+Rules:
+- Write only the current slot, and only after `Advance` in the same submit. Fetch `Buffer` /
+  `GpuAddress` after the last advance that the GPU work should see.
+- A slot is tagged with `SubmitTimeline.NextSerial` when the ring leaves it and is reused once that
+  submit has completed. Every `IContext.Submit` must call `SubmitTimeline.OnSubmitted` (the Vulkan
+  and mock contexts do).
+- A reused `RingElementBuffer<T>` slot still holds its last write; a slot added by growth is empty.
+  Writers that patch only changed elements track what each slot holds with `CurrentVersion` and
+  upload everything when the slot predates their last full upload.
+- Expect one slot more than the frames in flight in steady state: a ring cannot tell whether the
+  submit being recorded reads the slot it leaves, so it assumes it does. A ring advanced once per
+  frame with `MaxFrameInFlight = 2` settles at 3 slots.
+- `AdvanceWithCopy` copies on the GPU timeline: patch the new slot with recorded commands
+  (`ICommandBuffer.UpdateBuffer`), not host writes, which the copy would overwrite.
+
 ### Using RingElementBuffer with State-Based Write
 
 ```csharp
@@ -155,11 +221,37 @@ context.MarkDirty(buffer.Handle);
 context.MarkHostWrite(buffer.Handle, offset: 0, size: 256);
 ```
 
+### Querying Device Limits
+
+```csharp
+var maxTexture2D = context.GetMaxImageDimension2D();    // max 2D texture width/height in texels
+var maxStorageRange = context.GetMaxStorageBufferRange(); // max storage buffer range in bytes
+```
+
 ### Waiting for Command Buffer Completion
 
 ```csharp
 var submitHandle = context.Submit(commandBuffer);
 context.Wait(submitHandle, reset: true);
+```
+
+### Handling GPU Wait Timeouts
+
+`IContext.Wait` and `IContext.WaitAll` throw `GpuWaitTimeoutException` when the GPU does not finish within `GraphicsSettings.GpuWaitTimeout` (default 10 seconds). Raise the timeout for longer submits, or set it to `Timeout.InfiniteTimeSpan` to wait without a limit. The timeout must be positive or `Timeout.InfiniteTimeSpan`; other values throw `ArgumentOutOfRangeException`.
+
+```csharp
+GraphicsSettings.GpuWaitTimeout = TimeSpan.FromSeconds(30);
+
+try
+{
+    context.WaitAll();
+}
+catch (GpuWaitTimeoutException ex)
+{
+    // The GPU may still be running, so its resources were not recycled.
+    // The context usually has to be replaced.
+    Console.Error.WriteLine(ex.Message);
+}
 ```
 
 ### Monitoring Draw and Dispatch Calls
@@ -236,6 +328,32 @@ commandBuffer.CopyTextureToBuffer(
     layers: new TextureLayers(0, 1)
 );
 ```
+
+## Recent Changes
+
+- **`StencilState.Reference`**: new. `ReadMask` is now the compare mask; it was used as the reference before.
+- **`RenderPass.Stencil`**: its load and store operations and clear value no longer follow those of the depth
+  attachment, so a pass can keep the depth and clear the stencil.
+- **`RenderTargetFormats`**, **`Format.WithStencil()`**, **`Format.IsStencilFormat()`**: new. The scene depth
+  format of one engine, with or without a stencil aspect.
+- **`RenderPipelineDesc.DepthClampEnabled`**: new. Clamps the depth instead of clipping at the near and far plane.
+- **`IContext.Discard`**: new. Abandons an acquired command buffer when recording fails; without it
+  the buffer blocks every other thread that acquires one. Context implementations must add it.
+- **Async uploads and dispose**: uploads still queued when the context is disposed complete with
+  `ResultCode.InvalidState` instead of never completing.
+- **Bounded GPU waits**: `IContext.Wait` and `WaitAll` throw `GpuWaitTimeoutException` when the GPU does
+  not finish within `GraphicsSettings.GpuWaitTimeout` (default 10 seconds) instead of blocking forever.
+  Raise it for longer submits, or set `Timeout.InfiniteTimeSpan` to restore the old behavior.
+  Disposing a context whose GPU hangs, or whose device is lost, throws too and leaks its native resources.
+- **Fence-retired ring buffers**: `RingFixSizeBuffer<T>` and `RingElementBuffer<T>` reuse a slot only
+  after every submit that may read it has completed, and grow by a slot otherwise. Several renders or
+  views per submit no longer overwrite constants the GPU is still reading. `RingSize` can now grow;
+  the constructor's ring size is the initial size.
+- **`SubmitTimeline`** / **`IContext.SubmitTimeline`**: new. Numbers submits and reports completion
+  (`NextSerial`, `CompletedSerial`, `IsCompleted`, `WaitFor`). Context implementations must call
+  `OnSubmitted` from `Submit`.
+- **`RingElementBuffer<T>.CurrentVersion`**: new, per-slot content version for writers that patch
+  only changed elements.
 
 ## Architecture Notes
 

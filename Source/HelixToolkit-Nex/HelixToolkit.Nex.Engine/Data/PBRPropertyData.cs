@@ -3,7 +3,6 @@ namespace HelixToolkit.Nex.Engine.Data;
 public sealed class PBRPropertyData : Initializable, IPBRPropertyData
 {
     public const int InitialBufferSize = 64;
-    private static readonly EventBus _eventBus = EventBus.Instance;
     private static readonly ILogger _logger = LogManager.Create<PBRPropertyData>();
     private static readonly ITracer _tracer = TracerFactory.GetTracer(nameof(PBRPropertyData));
     private readonly IContext _context;
@@ -14,7 +13,11 @@ public sealed class PBRPropertyData : Initializable, IPBRPropertyData
     private long _lastBufferUpdateTicks = 0;
     private long _lastDataUpdateTicks = Stopwatch.GetTimestamp();
     private IEventSubscription? _sub;
-    private readonly HashSet<uint> _updatedProps = [];
+
+    // Guards the pending changes: any thread may dispatch the events.
+    private readonly object _pendingLock = new();
+    private HashSet<uint> _updatedProps = [];
+    private HashSet<uint> _uploadingProps = [];
     private bool _needFullUpdate = true;
 
     public BufferHandle Buffer => _buffer is null ? BufferHandle.Null : _buffer.Buffer;
@@ -42,7 +45,7 @@ public sealed class PBRPropertyData : Initializable, IPBRPropertyData
             true,
             "PBRProperties"
         );
-        _sub = _eventBus.Subscribe<MaterialPropsUpdatedEvent>(
+        _sub = _resourceManager.PBRPropertyManager.Events.Subscribe<MaterialPropsUpdatedEvent>(
             (e) =>
             {
                 _logger.LogTrace(
@@ -50,19 +53,22 @@ public sealed class PBRPropertyData : Initializable, IPBRPropertyData
                     e.Index,
                     e.Operation
                 );
-                _lastDataUpdateTicks = Stopwatch.GetTimestamp();
-                if (e.Operation == MaterialPropertyOp.Create)
+                lock (_pendingLock)
                 {
-                    _needFullUpdate = true;
-                }
-                if (!_needFullUpdate)
-                {
-                    if (
-                        e.Operation == MaterialPropertyOp.Update
-                        || e.Operation == MaterialPropertyOp.TypeChange
-                    )
+                    _lastDataUpdateTicks = Stopwatch.GetTimestamp();
+                    if (e.Operation == MaterialPropertyOp.Create)
                     {
-                        _updatedProps.Add(e.Index);
+                        _needFullUpdate = true;
+                    }
+                    if (!_needFullUpdate)
+                    {
+                        if (
+                            e.Operation == MaterialPropertyOp.Update
+                            || e.Operation == MaterialPropertyOp.TypeChange
+                        )
+                        {
+                            _updatedProps.Add(e.Index);
+                        }
                     }
                 }
             }
@@ -92,23 +98,40 @@ public sealed class PBRPropertyData : Initializable, IPBRPropertyData
         // Must not reset the fence here, engine will handle it.
         _context.WaitAll(reset: false);
 
-        var mgr = _resourceManager.PBRPropertyManager;
-        if (_needFullUpdate)
+        // Take the pending changes; events arriving during the upload are kept for the next one.
+        bool fullUpdate;
+        long dataUpdateTicks;
+        lock (_pendingLock)
         {
-            mgr.UploadDynamic(_buffer).CheckResult();
+            fullUpdate = _needFullUpdate;
+            dataUpdateTicks = _lastDataUpdateTicks;
             _needFullUpdate = false;
+            (_updatedProps, _uploadingProps) = (_uploadingProps, _updatedProps);
         }
-        else
+
+        var uploaded = false;
+        try
         {
-            if (mgr.UploadDynamic(_buffer, _updatedProps) != ResultCode.Ok)
+            var mgr = _resourceManager.PBRPropertyManager;
+            uploaded = fullUpdate
+                ? mgr.UploadDynamic(_buffer).CheckResult() == ResultCode.Ok
+                : mgr.UploadDynamic(_buffer, _uploadingProps) == ResultCode.Ok;
+        }
+        finally
+        {
+            _uploadingProps.Clear();
+            if (uploaded)
             {
-                _needFullUpdate = true;
+                _lastBufferUpdateTicks = dataUpdateTicks;
             }
-        }
-        _updatedProps.Clear();
-        if (!_needFullUpdate)
-        {
-            _lastBufferUpdateTicks = _lastDataUpdateTicks;
+            else
+            {
+                // The buffer content is unknown: the next update uploads everything.
+                lock (_pendingLock)
+                {
+                    _needFullUpdate = true;
+                }
+            }
         }
         return true;
     }

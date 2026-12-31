@@ -452,4 +452,23 @@ public class ModelImportTests
     }
 
     #endregion
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Import_EmbeddedDamagedHelmet_LoadsAllTextures(bool useAsync)
+    {
+        var file = GetAssetPath("DamagedHelmet", "glTF-Embedded", "DamagedHelmet.gltf");
+        Assert.IsTrue(File.Exists(file), $"Model not found: {file}");
+        RegisterMaterialNamesFromFile(file);
+        using var worldData = CreateTestWorldDataProvider();
+
+        using var result = useAsync
+            ? await _importer.ImportAsync(file, worldData)
+            : _importer.Import(file, worldData);
+
+        AssertImportSuccessWithMeshes(result, "DamagedHelmet (embedded)");
+        Assert.IsEmpty(result.Diagnostics, FormatDiagnostics(result));
+        Assert.AreEqual(5, worldData.ResourceManager.TextureRepository.Count);
+    }
 }

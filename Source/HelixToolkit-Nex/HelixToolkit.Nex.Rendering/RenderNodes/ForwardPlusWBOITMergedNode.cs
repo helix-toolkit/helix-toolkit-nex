@@ -146,10 +146,10 @@ public sealed class ForwardPlusWBOITMergedNode : RenderNode
                 Format = Format.R_F16,
                 BlendEnabled = false,
             };
-            pipelineDesc.DepthFormat = GraphicsSettings.DepthBufferFormat;
+            pipelineDesc.DepthFormat = Renderer!.RenderTargetFormats.DepthFormat;
         }
 
-        _compositePipeline = Context.CreateRenderPipeline(pipelineDesc);
+        Disposer.Replace(ref _compositePipeline, Context.CreateRenderPipeline(pipelineDesc));
         if (!_compositePipeline.Valid)
         {
             _logger.LogError("Failed to create WBOIT subpass composite pipeline.");
@@ -160,6 +160,12 @@ public sealed class ForwardPlusWBOITMergedNode : RenderNode
             SamplerStateDesc.PointClamp
         );
         return true;
+    }
+
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        return OnSetup();
     }
 
     protected override void OnTeardown()
@@ -241,6 +247,7 @@ public sealed class ForwardPlusWBOITMergedNode : RenderNode
 
         // Resource dependencies for the accumulation subpass.
         res.Deps.PushTexture(res.Textures[SystemBufferNames.TextureDepthF32]);
+        ShadowMapNode.PushShadowMapDependency(in res);
         res.Deps.PushBuffer(res.Buffers[SystemBufferNames.BufferLightGrid]);
         res.Deps.PushBuffer(res.Buffers[SystemBufferNames.BufferLightIndex]);
         res.Deps.PushBuffer(res.Buffers[SystemBufferNames.BufferPBRProperties]);

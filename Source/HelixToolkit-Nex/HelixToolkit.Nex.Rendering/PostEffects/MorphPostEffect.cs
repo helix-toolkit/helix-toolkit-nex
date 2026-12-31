@@ -125,6 +125,12 @@ public sealed class MorphPostEffect : PostEffect
         return ResultCode.Ok;
     }
 
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        return CreatePipeline() == ResultCode.Ok;
+    }
+
     protected override ResultCode OnTearingDown()
     {
         _pipeline.Dispose();
@@ -332,9 +338,9 @@ public sealed class MorphPostEffect : PostEffect
             Topology = Topology.Line,
         };
         desc.Colors[0] = ColorAttachment.CreateOpaque(GraphicsSettings.IntermediateTargetFormat);
-        desc.DepthFormat = GraphicsSettings.DepthBufferFormat;
+        desc.DepthFormat = Renderer!.RenderTargetFormats.DepthFormat;
 
-        _pipeline = Context.CreateRenderPipeline(desc);
+        Disposer.Replace(ref _pipeline, Context.CreateRenderPipeline(desc));
         if (!_pipeline.Valid)
         {
             _logger.LogError("Morph pipeline failed to create.");

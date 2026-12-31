@@ -373,12 +373,12 @@ public class SkinningShaderCompileTests
         ctx.Wait(ctx.Submit(cmd, TextureHandle.Null));
 
         var outProps = Read<GpuVertexProps>(ctx, dstPropsBuffer, positions.Length);
-        // Flat: face tangent of the lifted triangle. Smooth: X re-orthogonalized against
+        // Flat: face tangent of the lifted triangle, mirrored since V grows along +Y. Smooth: X re-orthogonalized against
         // normalize(1, 0, 1). Authored: unchanged.
         var expected = !generated
             ? new Vector4(1, 0, 0, 1)
             : flatNormals
-                ? new Vector4(Vector3.Normalize(new Vector3(1, 0, 1)), 1)
+                ? new Vector4(Vector3.Normalize(new Vector3(1, 0, 1)), -1)
                 : new Vector4(Vector3.Normalize(new Vector3(1, 0, -1)), 1);
         for (int v = 0; v < positions.Length; v++)
         {

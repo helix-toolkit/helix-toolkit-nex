@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using HelixToolkit.Nex.Graphics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -5,20 +6,13 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace HelixToolkit.Nex.Textures.Tests;
 
 /// <summary>
-/// Unit tests for Image.Load source variants and Image.Register.
-/// Requirements: 8.1-8.7, 9.4
+/// Unit tests for Image.Load source variants.
+/// Requirements: 8.1-8.7
 /// </summary>
 [TestClass]
 [DoNotParallelize]
 public class ImageLoadTests
 {
-    [TestInitialize]
-    public void Setup()
-    {
-        // Ensure the Tga slot always has a null-returning loader so it doesn't interfere
-        Image.Register(ImageFileType.Tga, (_, _, _, _) => null, (_, _, _, _) => { });
-    }
-
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
@@ -149,6 +143,177 @@ public class ImageLoadTests
     }
 
     // -------------------------------------------------------------------------
+    // Large arrays are pinned only as long as an image uses them
+    // -------------------------------------------------------------------------
+
+    private static byte[] BuildXbgrDds()
+    {
+        // X8B8G8R8 has no alpha, so its pixels are converted into a new image
+        var data = BuildMinimalDds2D(160, 160);
+        BitConverter.GetBytes(0x40u).CopyTo(data, 80); // DDPF_RGB
+        BitConverter.GetBytes(0u).CopyTo(data, 104); // alpha mask
+        data[128] = 7; // first pixel
+        return data;
+    }
+
+    private static byte[] BuildPng()
+    {
+        using var image = Image.New2D(256, 256, 1, Format.RGBA_UN8);
+        unsafe
+        {
+            // Noise does not compress below the pinning threshold. Opaque, so that it is lossless.
+            var pixels = new Span<byte>((void*)image.DataPointer, image.TotalSizeInBytes);
+            new Random(1).NextBytes(pixels);
+            for (var i = 3; i < pixels.Length; i += 4)
+                pixels[i] = 255;
+        }
+        using var stream = new MemoryStream();
+        image.Save(stream, ImageFileType.Png);
+        return stream.ToArray();
+    }
+
+    // Not inlined, so that no reference to the array stays on the stack of the test
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference LoadLarge(Func<byte[]> create, out Image? image, bool throws = false)
+    {
+        var data = create();
+        Assert.IsGreaterThan(85 * 1024, data.Length);
+        image = null;
+        if (throws)
+            Assert.ThrowsExactly<InvalidOperationException>(() => Image.Load(data));
+        else
+            image = Image.Load(data);
+        return new WeakReference(data);
+    }
+
+    private static bool IsCollected(WeakReference reference)
+    {
+        for (var i = 0; i < 3 && reference.IsAlive; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+        return !reference.IsAlive;
+    }
+
+    [TestMethod]
+    public void Load_LargeArray_DecoderCopies_ReleasesArray()
+    {
+        var png = LoadLarge(BuildPng, out var image);
+        using (image)
+        {
+            Assert.IsNotNull(image);
+            Assert.IsTrue(IsCollected(png));
+        }
+
+        var dds = LoadLarge(BuildXbgrDds, out image);
+        using (image)
+        {
+            Assert.IsNotNull(image);
+            Assert.IsTrue(IsCollected(dds));
+            unsafe
+            {
+                Assert.AreEqual(7, *(byte*)image.DataPointer);
+            }
+        }
+    }
+
+    [TestMethod]
+    public void Load_LargeArray_Failure_ReleasesArray()
+    {
+        var unknown = LoadLarge(() => [.. Enumerable.Repeat((byte)1, 100 * 1024)], out var image);
+        Assert.IsNull(image);
+        Assert.IsTrue(IsCollected(unknown));
+
+        var truncated = LoadLarge(() => BuildMinimalDds2D(160, 160)[..^1], out _, throws: true);
+        Assert.IsTrue(IsCollected(truncated));
+    }
+
+    [TestMethod]
+    [DataRow(4, DisplayName = "Copied array")]
+    [DataRow(160, DisplayName = "Pinned array")]
+    public unsafe void Load_DataPointer_IsTheFirstPixel(int size)
+    {
+        var data = BuildMinimalDds2D(size, size);
+        data[^(size * size * 4)] = 7;
+        using var image = Image.Load(data);
+        Assert.IsNotNull(image);
+        Assert.AreEqual(image.GetPixelBuffer(0, 0).DataPointer, image.DataPointer);
+        Assert.AreEqual(7, *(byte*)image.DataPointer);
+    }
+
+    [TestMethod]
+    [DataRow(4, DisplayName = "Copied array")]
+    [DataRow(160, DisplayName = "Pinned array")]
+    public void Dispose_ClearsDataPointer(int size)
+    {
+        var image = Image.Load(BuildMinimalDds2D(size, size));
+        Assert.IsNotNull(image);
+        image.Dispose();
+        Assert.AreEqual(IntPtr.Zero, image.DataPointer);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Load_LargeArray_ImageUsesIt_StaysPinnedUntilDisposed(bool customLoader)
+    {
+        var decoder = new TestDecoder(
+            (p, _, _) => Image.New2D(160, 160, 1, Format.RGBA_UN8, 1, p)
+        );
+        if (customLoader)
+        {
+            Image.RegisterDecoder(decoder);
+        }
+        try
+        {
+            var data = LoadLarge(
+                customLoader ? () => new byte[160 * 160 * 4] : () => BuildMinimalDds2D(160, 160),
+                out var image
+            );
+            Assert.IsNotNull(image);
+            Assert.IsFalse(IsCollected(data));
+            image.Dispose();
+            Assert.IsTrue(IsCollected(data));
+        }
+        finally
+        {
+            Image.UnregisterDecoder(decoder);
+        }
+    }
+
+    [TestMethod]
+    public unsafe void Load_LargeArray_DecoderUnpacksOtherArray_ReleasesBoth()
+    {
+        // The data is a DDS file after a prefix, and the image uses the unpacked array directly
+        WeakReference? unpacked = null;
+        var decoder = new TestDecoder(
+            (p, size, _) =>
+            {
+                if (*(byte*)p != 0xAB)
+                    return null;
+                var data = new ReadOnlySpan<byte>((byte*)p + 4, size - 4).ToArray();
+                unpacked = new WeakReference(data);
+                return Image.Load(data);
+            }
+        );
+        Image.RegisterDecoder(decoder);
+        try
+        {
+            var packed = LoadLarge(() => [0xAB, 0, 0, 0, .. BuildMinimalDds2D(160, 160)], out var image);
+            Assert.IsNotNull(image);
+            Assert.IsTrue(IsCollected(packed));
+            Assert.IsFalse(IsCollected(unpacked!));
+            image.Dispose();
+            Assert.IsTrue(IsCollected(unpacked!));
+        }
+        finally
+        {
+            Image.UnregisterDecoder(decoder);
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // Req 8.4, 8.5: Load from IntPtr - makeACopy = true
     // -------------------------------------------------------------------------
 
@@ -168,22 +333,32 @@ public class ImageLoadTests
     }
 
     // -------------------------------------------------------------------------
-    // Req 8.4, 8.6: Load from IntPtr - makeACopy = false (ownership transfer)
+    // Req 8.4, 8.6: Load from IntPtr - makeACopy = false (the caller keeps ownership)
     // -------------------------------------------------------------------------
 
     [TestMethod]
-    public void Load_FromIntPtr_MakeACopyFalse_ReturnsValidImage()
+    [DataRow(false, DisplayName = "Image uses the buffer")]
+    [DataRow(true, DisplayName = "Pixels are converted")]
+    public unsafe void Load_FromIntPtr_MakeACopyFalse_CallerKeepsOwnership(bool converted)
     {
-        var data = BuildMinimalDds2D();
-        // Allocate unmanaged copy so the image can own it
-        IntPtr ptr = Marshal.AllocHGlobal(data.Length);
+        var data = converted ? BuildXbgrDds() : BuildMinimalDds2D(160, 160);
+        data[128] = 7; // first pixel
+        var ptr = Marshal.AllocHGlobal(data.Length);
         Marshal.Copy(data, 0, ptr, data.Length);
-        // makeACopy = false: image takes ownership of the buffer
-        // The DDS codec may copy internally for conversion, so we just verify no crash
-        using var image = Image.Load(ptr, data.Length, makeACopy: false);
+
+        var image = Image.Load(ptr, data.Length, makeACopy: false);
         Assert.IsNotNull(image);
-        Assert.AreEqual(4, image!.Description.Width);
-        // Note: ptr ownership is transferred to the image; do not free it here
+        Assert.AreEqual(7, *(byte*)image.DataPointer);
+        Assert.AreEqual(!converted, image.DataPointer == ptr + 128);
+        image.Dispose();
+
+        // The heap usually overwrites the start of a freed buffer. If the image freed it, this check
+        // normally fails, but the test process can also crash.
+        Assert.IsTrue(
+            data.AsSpan().SequenceEqual(new ReadOnlySpan<byte>((void*)ptr, data.Length)),
+            "The image freed or changed the buffer"
+        );
+        Marshal.FreeHGlobal(ptr);
     }
 
     // -------------------------------------------------------------------------
@@ -200,74 +375,6 @@ public class ImageLoadTests
 
         using var image = Image.Load(garbage);
         Assert.IsNull(image);
-    }
-
-    // -------------------------------------------------------------------------
-    // Req 9.4: Register with both null delegates throws ArgumentNullException
-    // -------------------------------------------------------------------------
-
-    [TestMethod]
-    public void Register_BothDelegatesNull_ThrowsArgumentNullException()
-    {
-        Assert.ThrowsException<ArgumentNullException>(() =>
-            Image.Register(ImageFileType.Tga, null, null)
-        );
-    }
-
-    // -------------------------------------------------------------------------
-    // Req 9.1, 9.2: Register replaces existing loader
-    // -------------------------------------------------------------------------
-
-    [TestMethod]
-    public void Register_ReplacesExistingLoader_NewLoaderIsUsed()
-    {
-        // Use garbage data that DDS loader will reject (invalid magic), so only
-        // our registered Tga loader will succeed.
-        var garbage = new byte[128];
-        garbage[0] = 0xAB; // not DDS magic
-
-        Image? FirstLoader(IntPtr p, int size, bool copy, GCHandle? handle)
-        {
-            return Image.New2D(1, 1, 1, Format.RGBA_UN8);
-        }
-
-        Image? SecondLoader(IntPtr p, int size, bool copy, GCHandle? handle)
-        {
-            return Image.New2D(2, 2, 1, Format.RGBA_UN8);
-        }
-
-        // Register first loader
-        Image.Register(ImageFileType.Tga, FirstLoader, null);
-
-        Image? result1;
-        unsafe
-        {
-            fixed (byte* ptr = garbage)
-                result1 = Image.Load((IntPtr)ptr, garbage.Length, true);
-        }
-        Assert.IsNotNull(result1, "First loader should have returned a non-null image");
-        Assert.AreEqual(1, result1!.Description.Width, "First loader should return 1x1 image");
-        result1.Dispose();
-
-        // Replace with second loader
-        Image.Register(ImageFileType.Tga, SecondLoader, null);
-
-        Image? result2;
-        unsafe
-        {
-            fixed (byte* ptr = garbage)
-                result2 = Image.Load((IntPtr)ptr, garbage.Length, true);
-        }
-        Assert.IsNotNull(result2, "Replacement loader should have returned a non-null image");
-        Assert.AreEqual(
-            2,
-            result2!.Description.Width,
-            "Replacement loader should return 2x2 image"
-        );
-        result2.Dispose();
-
-        // Clean up: replace with a loader that always returns null (no-op saver to avoid ArgumentNullException)
-        Image.Register(ImageFileType.Tga, (_, _, _, _) => null, (_, _, _, _) => { });
     }
 
     // -------------------------------------------------------------------------

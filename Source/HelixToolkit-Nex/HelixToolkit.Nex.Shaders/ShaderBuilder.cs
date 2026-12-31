@@ -311,35 +311,11 @@ internal sealed class ShaderBuilder
 
         try
         {
-            // Try to load from embedded resources
-            var assembly = typeof(GlslHeaders).Assembly;
-            var assemblyName =
-                assembly.GetName().Name
-                ?? throw new InvalidOperationException("Assembly name cannot be null.");
-
             // Normalize path separators to dots for resource lookup
             // e.g. "Headers/HeaderFrag.glsl" -> "Headers.HeaderFrag.glsl"
-            // Also handle relative paths like "../Headers/HeaderFrag.glsl" by cleaning them up
-
-            // Simple path cleaning: remove "../" and "./"
+            // Also handle relative paths like "../Headers/HeaderFrag.glsl" by removing "../" and "./"
             string cleanPath = includePath.Replace("../", "").Replace("./", "").Replace("/", ".");
-
-            // Try to load from Headers directory
-            string includeNamespace = "HelixToolkit.Nex.Shaders";
-            string resourceName = $"{includeNamespace}.{cleanPath}";
-
-            using var stream = assembly.GetManifestResourceStream(resourceName);
-            if (stream != null)
-            {
-                using var reader = new StreamReader(stream);
-                return reader.ReadToEnd();
-            }
-
-            // If not found, try varying known namespaces or locations if needed
-            // E.g. try adding .glsl if missing or check root namespace
-
-            // If not found in embedded resources, return null
-            return null;
+            return ShaderSources.TryLoad(cleanPath);
         }
         catch (Exception ex)
         {

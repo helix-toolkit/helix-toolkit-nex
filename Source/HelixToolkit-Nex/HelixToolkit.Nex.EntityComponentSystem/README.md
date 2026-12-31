@@ -32,6 +32,7 @@ HelixToolkit.Nex.ECS supports:
 | `FlushResult`      | Result of `CommandBuffer.Flush`, reporting success or the index and description of the failing command.                          |
 | `ResultCode`       | Shared `HelixToolkit.Nex` result enum returned by component operations (`Ok`, `InvalidState`, `NotFound`, `WorldNotValid`, ...). |
 | `RefAction<T>`     | Delegate for mutating a component in place without copying it in or out.                                                         |
+| `RefAction<T, TState>` | Same, with a value from the caller, so that the lambda does not need to capture it.                                              |
 
 > Note: `ComponentManager<T>` and `TagManager<T>` are internal storage managers. Consumers interact with components only through `World` and `Entity`.
 
@@ -64,12 +65,19 @@ if (entity.Has<Position>())
 ### Updating Components In-Place
 
 ```csharp
-entity.Update<Position>(ref pos => 
+entity.Update<Position>((ref Position pos) =>
 {
     pos.X += 1.0f;
     pos.Y += 1.0f;
     pos.Z += 1.0f;
 });
+```
+
+Pass outside values as an argument instead of capturing them. With a `static` lambda the call then
+allocates nothing:
+
+```csharp
+entity.Update(offset, static (ref Position pos, float v) => pos.X += v);
 ```
 
 ### Tag (Marker) Components
@@ -97,6 +105,19 @@ foreach (var e in collection)
 }
 ```
 
+### Reading Large Components
+
+`TryGet` copies the component. Use `TryGetRef` to avoid the copy or to change the component in place:
+
+```csharp
+ref var position = ref entity.TryGetRef<Position>(out var exists);
+if (exists)
+{
+    position.X += 1;
+    entity.NotifyComponentChanged<Position>();
+}
+```
+
 ### Handling Events
 
 The per-world event bus raises a public `ComponentChangedEvent<T>` whenever a component of type `T`
@@ -115,7 +136,7 @@ var subscription = world.Register<ComponentChangedEvent<Position>>((w, evt) =>
 readonly record struct ScoreChanged(int EntityId, int Score);
 world.Send(new ScoreChanged(entity.Id, 42));
 
-// Unsubscribe when done.
+// Unsubscribe when done. Disposing the world removes its remaining subscriptions.
 subscription.Dispose();
 ```
 

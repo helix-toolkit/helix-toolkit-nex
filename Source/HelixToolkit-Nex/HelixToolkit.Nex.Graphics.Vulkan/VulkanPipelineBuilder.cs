@@ -176,6 +176,12 @@ internal sealed class VulkanPipelineBuilder
         return this;
     }
 
+    public VulkanPipelineBuilder DepthClamp(bool enable)
+    {
+        _rasterizationState.depthClampEnable = enable ? VK_BOOL.True : VK_BOOL.False;
+        return this;
+    }
+
     public VulkanPipelineBuilder VertexInputState(in VkPipelineVertexInputStateCreateInfo state)
     {
         _vertexInputState = state;
@@ -232,7 +238,7 @@ internal sealed class VulkanPipelineBuilder
     }
 
     public VkResult Build(
-        in VkDevice device,
+        VulkanContext ctx,
         in VkPipelineCache pipelineCache,
         in VkPipelineLayout pipelineLayout,
         out VkPipeline outPipeline,
@@ -241,18 +247,10 @@ internal sealed class VulkanPipelineBuilder
     {
         unsafe
         {
-            using var pDynamicStates = MemoryMarshal
-                .CreateFromPinnedArray(_dynamicStates, 0, (int)_numDynamicStates)
-                .Pin();
-            using var pBlendAttachmentStates = MemoryMarshal
-                .CreateFromPinnedArray(_colorBlendAttachmentStates, 0, (int)_numColorAttachments)
-                .Pin();
-            using var pColorAttachmentFormats = MemoryMarshal
-                .CreateFromPinnedArray(_colorAttachmentFormats, 0, (int)_numColorAttachments)
-                .Pin();
-            using var pShaderStages = MemoryMarshal
-                .CreateFromPinnedArray(_shaderStages, 0, (int)_numShaderStages)
-                .Pin();
+            using var pDynamicStates = _dynamicStates.Pin(0, (int)_numDynamicStates);
+            using var pBlendAttachmentStates = _colorBlendAttachmentStates.Pin(0, (int)_numColorAttachments);
+            using var pColorAttachmentFormats = _colorAttachmentFormats.Pin(0, (int)_numColorAttachments);
+            using var pShaderStages = _shaderStages.Pin(0, (int)_numShaderStages);
 
             VkPipelineDynamicStateCreateInfo dynamicState = new()
             {
@@ -315,7 +313,7 @@ internal sealed class VulkanPipelineBuilder
             };
 
             VkPipeline pipeline = VkPipeline.Null;
-            VK.vkCreateGraphicsPipelines(device, pipelineCache, 1, &ci, null, &pipeline)
+            ctx.DeviceApi.vkCreateGraphicsPipelines(pipelineCache, 1, &ci, null, &pipeline)
                 .CheckResult();
             outPipeline = pipeline;
             Interlocked.Increment(ref _numPipelinesCreated);
@@ -323,7 +321,7 @@ internal sealed class VulkanPipelineBuilder
             // set debug name
             if (GraphicsSettings.EnableDebug && !string.IsNullOrEmpty(debugName))
             {
-                device.SetDebugObjectName(
+                ctx.SetDebugObjectName(
                     VK.VK_OBJECT_TYPE_PIPELINE,
                     (nuint)outPipeline,
                     $"[Vk.Pipeline]: {debugName}"

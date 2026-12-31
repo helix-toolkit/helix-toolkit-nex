@@ -7,6 +7,11 @@ public enum PickedGeometryType
     Point,
     Line,
     Billboard,
+
+    /// <summary>
+    /// The filled cut surface of a mesh, see <see cref="CrossSectionConfig"/>.
+    /// </summary>
+    CrossSectionCap,
 }
 
 public readonly struct PickingResponse
@@ -247,12 +252,13 @@ public static class GpuPicking
         }
 
         if (
-            !entity.TryGetPickPosition(
+            !TryGetCapPosition(context, primitiveId, ray, out var worldPosition, out var pickedType)
+            && !entity.TryGetPickPosition(
                 instanceId,
                 primitiveId,
                 ray,
-                out var worldPosition,
-                out var pickedType
+                out worldPosition,
+                out pickedType
             )
         )
         {
@@ -355,12 +361,13 @@ public static class GpuPicking
         }
 
         if (
-            !entity.TryGetPickPosition(
+            !TryGetCapPosition(context, primitiveId, ray, out var worldPosition, out var pickedType)
+            && !entity.TryGetPickPosition(
                 instanceId,
                 primitiveId,
                 ray,
-                out var worldPosition,
-                out var pickedType
+                out worldPosition,
+                out pickedType
             )
         )
         {
@@ -381,6 +388,30 @@ public static class GpuPicking
             PickGeometryType = pickedType,
             Ray = ray,
         };
+        return true;
+    }
+
+    private static bool TryGetCapPosition(
+        RenderContext context,
+        uint primitiveId,
+        Ray ray,
+        out Vector3 position,
+        out PickedGeometryType geometryType
+    )
+    {
+        position = default;
+        geometryType = PickedGeometryType.None;
+        if (!context.CrossSection.TryGetCapPlane(primitiveId, out var plane))
+        {
+            return false;
+        }
+        var distance = -Plane.DotCoordinate(plane, ray.Position) / Vector3.Dot(plane.Normal, ray.Direction);
+        if (!float.IsFinite(distance))
+        {
+            return false;
+        }
+        position = ray.Position + ray.Direction * distance;
+        geometryType = PickedGeometryType.CrossSectionCap;
         return true;
     }
 
@@ -426,6 +457,11 @@ public static class GpuPicking
         }
         var indices = mesh.Indices;
         var vertices = mesh.Vertices;
+        // The geometry may have changed since the frame that was picked
+        if (((long)primitiveId + 1) * 3 > indices.Count)
+        {
+            return false;
+        }
         var idx = (int)primitiveId * 3;
         var i0 = (int)indices[idx];
         var i1 = (int)indices[idx + 1];
@@ -600,11 +636,34 @@ public static class PickingRegistry
                 p1 = Vector3.Transform(p1, instanceTransform);
                 p2 = Vector3.Transform(p2, instanceTransform);
             }
-            ray.Intersects(ref p0, ref p1, ref p2, out position);
+            if (!ray.Intersects(ref p0, ref p1, ref p2, out position))
+            {
+                position = GetNearestHit(ray, p0, p1, p2);
+            }
             geometryType = PickedGeometryType.Mesh;
             return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// Gets the hit on a triangle which the GPU rendered at the picked pixel, but which the ray misses. This
+    /// happens at its edges, because the ray does not go through the exact sample position, and for triangles
+    /// that are too small or too edge-on for the ray test.
+    /// </summary>
+    private static Vector3 GetNearestHit(Ray ray, Vector3 p0, Vector3 p1, Vector3 p2)
+    {
+        var center = (p0 + p1 + p2) / 3;
+        var normal = Vector3.Cross(p1 - p0, p2 - p0);
+        var distance = Vector3.Dot(normal, p0 - ray.Position) / Vector3.Dot(normal, ray.Direction);
+        if (!float.IsFinite(distance) || distance < 0)
+        {
+            // Parallel to the triangle: use the point of the ray that is nearest to it
+            distance = Vector3.Dot(center - ray.Position, ray.Direction) / ray.Direction.LengthSquared();
+        }
+        var point = ray.Position + ray.Direction * distance;
+        Collision.ClosestPointPointTriangle(ref point, ref p0, ref p1, ref p2, out var nearest);
+        return nearest;
     }
 
     private static bool TryGetFromPointDrawInfo(

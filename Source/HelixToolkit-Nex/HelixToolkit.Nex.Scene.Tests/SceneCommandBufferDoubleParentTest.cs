@@ -229,7 +229,7 @@ public class SceneCommandBufferDoubleParentTest
             // precise InvalidOperationException that SceneCommandBuffer.Flush catches and converts
             // into a failing result that identifies the add-child command.
             var parent2Node = new Node(world);
-            Assert.ThrowsException<InvalidOperationException>(() => parent2Node.AddChild(childNode));
+            Assert.ThrowsExactly<InvalidOperationException>(() => parent2Node.AddChild(childNode));
         }
         finally
         {

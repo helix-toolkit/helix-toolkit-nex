@@ -31,6 +31,8 @@ The repository package is a critical component of the HelixToolkit.Nex engine, r
 
 ## Usage Examples
 
+DDS and TGA files load without further setup. PNG, JPG, WebP, BMP and GIF files need the `HelixToolkit.Nex.Textures.SkiaSharp` package and a call to `SkiaSharpCodec.Register()` at startup, TIFF files `HelixToolkit.Nex.Textures.Tiff` and `TiffCodec.Register()`.
+
 ### Caching a Texture from a Stream
 
 ```csharp
@@ -116,6 +118,8 @@ var textureRepo = new TextureRepository(context);
 var textureRef = await textureRepo.GetOrCreateFromFileAsync("path/to/texture.png", generateMipmaps: true);
 ```
 
+The asynchronous methods throw an `InvalidOperationException` when the texture cannot be created or uploaded, and do not keep it in the cache. Concurrent asynchronous requests for the same texture share one upload and its result. `TryGet` and the synchronous methods can return a texture whose upload has not finished yet.
+
 ## Architecture Notes
 
 - **Design Patterns**: The repository pattern is used extensively to manage resource caching. Each repository type (e.g., `SamplerRepository`, `ShaderRepository`, `TextureRepository`) implements a specific interface, providing a consistent API for resource management.
@@ -134,5 +138,5 @@ These configurations allow for building and testing the repository package on Li
 
 ## Target Framework
 
-The repository now targets .NET 9.0, ensuring compatibility with the latest features and improvements in the .NET ecosystem.
+The repository now targets .NET 10.0, ensuring compatibility with the latest features and improvements in the .NET ecosystem.
 ```

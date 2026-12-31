@@ -14,7 +14,7 @@ Currently in development.
 - Windows 10 or later
 - Linux (Tested on Ubuntu 26.04)
 - Vulkan 1.3 compatible GPU and drivers
-- .NET 9.0 or later
+- .NET 10.0 or later
 
 ## Features (Done or In progress)
 
@@ -23,6 +23,8 @@ Currently in development.
 - :white_check_mark: Support AOT compilation.
 - :white_check_mark: Linux support.
 - :white_check_mark: [ImGui integration](Source/HelixToolkit-Nex/Samples/GraphicsAPI/ImGuiTest/README.md)
+- :white_check_mark: [Shader cache](Source/HelixToolkit-Nex/HelixToolkit.Nex.Graphics.Vulkan/README.md#caching-compiled-shaders) for faster startup.
+- :white_check_mark: Shader hot reload. [Demo](Source/HelixToolkit-Nex/Samples/Integration/ShaderEditor/README.md)
 - :white_check_mark: [Forward+(Tiled based GPU light culling)](Source/HelixToolkit-Nex/Samples/GraphicsAPI/ForwardPlusSimple/README.md) rendering pipeline.
 - Material systems.
   - :white_check_mark: Physically Based Rendering
@@ -49,6 +51,8 @@ Currently in development.
     - :white_check_mark: Object border highlighting effect.
     - :white_check_mark: Wireframe rendering.
     - :white_check_mark: Tone mapping post-processing effect.
+    - :white_check_mark: Cascade shadow map.
+    - :white_check_mark: Cross sections with filled cuts. [Demo](Source/HelixToolkit-Nex/Samples/Integration/CrossSection/README.md)
   - :white_check_mark: GPU picking.
   - :white_check_mark: Async Buffer/Texture upload with transfer queue.
   - :white_check_mark: Texture loading and caching system.
@@ -70,9 +74,11 @@ Currently in development.
 
 <img src="Source/HelixToolkit-Nex/Samples/Integration/gltfImporter/Screenshots/SkyAtmosphere.gif" width=400>
 
-<img src="Source/HelixToolkit-Nex/Samples/Integration/gltfImporter/Screenshots/Fox.gif" width=400>
+<img src="Source/HelixToolkit-Nex/Samples/Integration/gltfImporter/Screenshots/BrainStem.gif" width=400>
 
 <img src="Source/HelixToolkit-Nex/Samples/Integration/gltfImporter/Screenshots/Morph.gif" width=400>
+
+<img src="Source/HelixToolkit-Nex/Samples/Integration/CrossSection/Screenshots/TwoPlanes.jpg" width=400>
 
 ## Linux Support
 
@@ -119,6 +125,8 @@ Currently in development.
 | HelixToolkit.Nex.Scene                 | [![GitHub](https://img.shields.io/badge/GitHub-package-blue)](https://github.com/helix-toolkit/helix-toolkit-nex/pkgs/nuget/HelixToolkit.Nex.Scene)                 | [![NuGet](https://img.shields.io/badge/Nuget-package-green)](https://www.nuget.org/packages/HelixToolkit.Nex.Scene)                 |
 | HelixToolkit.Nex.Shaders               | [![GitHub](https://img.shields.io/badge/GitHub-package-blue)](https://github.com/helix-toolkit/helix-toolkit-nex/pkgs/nuget/HelixToolkit.Nex.Shaders)               | [![NuGet](https://img.shields.io/badge/Nuget-package-green)](https://www.nuget.org/packages/HelixToolkit.Nex.Shaders)               |
 | HelixToolkit.Nex.Textures              | [![GitHub](https://img.shields.io/badge/GitHub-package-blue)](https://github.com/helix-toolkit/helix-toolkit-nex/pkgs/nuget/HelixToolkit.Nex.Textures)              | [![NuGet](https://img.shields.io/badge/Nuget-package-green)](https://www.nuget.org/packages/HelixToolkit.Nex.Textures)              |
+| HelixToolkit.Nex.Textures.SkiaSharp    | [![GitHub](https://img.shields.io/badge/GitHub-package-blue)](https://github.com/helix-toolkit/helix-toolkit-nex/pkgs/nuget/HelixToolkit.Nex.Textures.SkiaSharp)              | [![NuGet](https://img.shields.io/badge/Nuget-package-green)](https://www.nuget.org/packages/HelixToolkit.Nex.Textures.SkiaSharp)              |
+| HelixToolkit.Nex.Textures.Tiff         | [![GitHub](https://img.shields.io/badge/GitHub-package-blue)](https://github.com/helix-toolkit/helix-toolkit-nex/pkgs/nuget/HelixToolkit.Nex.Textures.Tiff)              | [![NuGet](https://img.shields.io/badge/Nuget-package-green)](https://www.nuget.org/packages/HelixToolkit.Nex.Textures.Tiff)              |
 | HelixToolkit.Nex.WinUI                 | [![GitHub](https://img.shields.io/badge/GitHub-package-blue)](https://github.com/helix-toolkit/helix-toolkit-nex/pkgs/nuget/HelixToolkit.Nex.WinUI)                 | [![NuGet](https://img.shields.io/badge/Nuget-package-green)](https://www.nuget.org/packages/HelixToolkit.Nex.WinUI)                 |
 | HelixToolkit.Nex.Wpf                   | [![GitHub](https://img.shields.io/badge/GitHub-package-blue)](https://github.com/helix-toolkit/helix-toolkit-nex/pkgs/nuget/HelixToolkit.Nex.Wpf)                   | [![NuGet](https://img.shields.io/badge/Nuget-package-green)](https://www.nuget.org/packages/HelixToolkit.Nex.Wpf)                   |
 | HelixToolkit.Nex.Avalonia              | [![GitHub](https://img.shields.io/badge/GitHub-package-blue)](https://github.com/helix-toolkit/helix-toolkit-nex/pkgs/nuget/HelixToolkit.Nex.Avalonia)              | [![NuGet](https://img.shields.io/badge/Nuget-package-green)](https://www.nuget.org/packages/HelixToolkit.Nex.Avalonia)              |

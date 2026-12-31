@@ -1,4 +1,3 @@
-```markdown
 # HelixToolkit.Nex
 
 HelixToolkit.Nex is a powerful 3D graphics engine implemented in C# that leverages the Vulkan API. It is designed to provide high-performance rendering capabilities, supporting advanced features such as Reverse-Z projection matrices, Forward Plus light culling, and GPU-based frustum and instance culling. The engine is built on its own custom Entity Component System (ECS) architecture (`HelixToolkit.Nex.ECS`), and it manages rendering through a Render Graph for optimal execution order.
@@ -26,6 +25,8 @@ HelixToolkit.Nex is part of the HelixToolkit suite, focusing on providing a robu
 | `Disposer`             | Utility for disposing `IDisposable` objects and setting references to null.         |
 | `DoubleKeyDictionary`  | Dictionary supporting two keys for each value.                                      |
 | `EventBus`             | Thread-safe event bus for publishing and subscribing to events.                     |
+| `EventChannel`         | Isolated, thread-safe stream of events, for example of one engine.                  |
+| `EventDelivery`        | Enum defining the thread on which an event handler runs.                            |
 | `FastList`             | List implementation with direct access to the underlying array.                     |
 | `Handle`               | Type-safe handle with generational versioning to prevent the ABA problem.           |
 | `HxDebug`              | Provides debugging and assertion utilities.                                         |
@@ -36,7 +37,7 @@ HelixToolkit.Nex is part of the HelixToolkit suite, focusing on providing a robu
 | `NativeHelper`         | Helper methods for working with native memory and types.                            |
 | `NumericHelpers`       | Provides parsing methods for numeric types from character spans.                    |
 | `ObjectPool`           | Manages reusable objects with a maximum capacity.                                   |
-| `Pool`                 | Generic object pool with generational handles.                                      |
+| `Pool`                 | Generic object pool with generational handles and thread-safe create, get and destroy. |
 | `ResultCode`           | Enum for result codes in graphics operations.                                       |
 | `RingBuffer`           | Lock-free single-producer/single-consumer ring buffer.                              |
 | `Scope`                | Disposable scope that executes an action on disposal.                               |
@@ -102,6 +103,24 @@ eventBus.PublishAsync(new MyEvent());
 eventBus.ProcessEvents();
 ```
 
+`EventBus.Instance` is shared by the whole process. For independent streams of events, create channels. An event never leaves its channel, and one thread at a time dispatches a channel:
+
+```csharp
+using var channel = EventBus.CreateChannel("My channel");
+using var subscription = channel.Subscribe<MyEvent>(e => Console.WriteLine("Event received!"));
+channel.PublishAsync(new MyEvent());
+channel.ProcessEvents();
+```
+
+By default a handler runs on the thread that publishes or processes the event. With `EventDelivery.SubscriberThread` it runs only on the thread that subscribed: directly if the event comes from that thread, otherwise the event is handed over. A UI thread handles it automatically, any other thread during its next `ProcessEvents`:
+
+```csharp
+// On the UI thread, while the engine renders on its own thread
+engine.Events.Subscribe<GeometryUpdatedEvent>(OnGeometryUpdated, EventDelivery.SubscriberThread);
+```
+
+Every engine has its own channel, `engine.Events`, which carries the changes of its geometries, materials and instancings (`GeometryUpdatedEvent`, `MaterialPropsUpdatedEvent`, `InstancingUpdatedEvent`). They are no longer published to `EventBus.Instance`. `PublishAsync` drops events whose type has no subscriber yet.
+
 ### Tracing
 
 ```csharp
@@ -128,11 +147,45 @@ tracer.EndScope("MyOperation", "Category", startTicks, endTicks, Environment.Cur
 
 ### Temporarily Disabling Assertions
 
+While a scope is active, failed assertions are only logged. The scope applies to the whole process, and scopes may overlap, also on different threads. Debug assertion failures resume once all scopes are disposed.
+
 ```csharp
 using (HxDebug.TemporarilyDisableAsserts())
 {
     // Code that should not trigger assertions
 }
+```
+
+### Replacing a Disposable
+
+`Disposer.Replace` assigns a new object to a reference and disposes the previous one. The replacement is created before the call, so the previous object stays in use if creating the new one throws.
+
+```csharp
+MyResource resource = new MyResource();
+
+// The previous resource is disposed after the assignment
+Disposer.Replace(ref resource, new MyResource());
+```
+
+### Taking a Snapshot of a Pool
+
+`Pool<ObjectType, ImplObjectType>` is thread-safe for creating, getting and destroying objects by handle. Enumerating the pool, using `GetRef` references and `Clear` are not thread-safe. To read all objects while other threads use the pool, take a snapshot with `GetSnapshot`. The snapshot is a copy indexed like the handles, and free slots are `null`:
+
+```csharp
+var pool = new Pool<MyMarker, MyObject>();
+var handle = pool.Create(new MyObject());
+
+// Safe while other threads create, get and destroy objects
+ImplObjectType?[] snapshot = pool.GetSnapshot();
+foreach (var obj in snapshot)
+{
+    if (obj is not null)
+    {
+        // Use obj
+    }
+}
+
+pool.Destroy(handle);
 ```
 
 ## Architecture Notes
@@ -146,5 +199,4 @@ HelixToolkit.Nex is designed to be modular and extensible, making it suitable fo
 
 ## Target Framework Update
 
-HelixToolkit.Nex now targets .NET 9.0, taking advantage of the latest features and performance improvements available in this version.
-```
+HelixToolkit.Nex now targets .NET 10.0, taking advantage of the latest features and performance improvements available in this version.

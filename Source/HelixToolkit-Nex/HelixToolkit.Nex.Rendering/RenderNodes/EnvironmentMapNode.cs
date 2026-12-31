@@ -75,6 +75,11 @@ public sealed class EnvironmentMapNode : RenderNode
             "EnvironmentMapNode_FS"
         );
 
+        if (!vs.Valid || !fs.Valid)
+        {
+            return false;
+        }
+
         var pipelineDesc = new RenderPipelineDesc
         {
             DebugName = nameof(EnvironmentMapNode),
@@ -82,14 +87,20 @@ public sealed class EnvironmentMapNode : RenderNode
             CullMode = CullMode.None,
             VertexShader = vs,
             FragmentShader = fs,
-            DepthFormat = GraphicsSettings.DepthBufferFormat,
+            DepthFormat = Renderer!.RenderTargetFormats.DepthFormat,
         };
         pipelineDesc.Colors[0] = ColorAttachment.CreateOpaque(
             GraphicsSettings.IntermediateTargetFormat
         );
 
-        _pipeline = Context.CreateRenderPipeline(pipelineDesc);
+        Disposer.Replace(ref _pipeline, Context.CreateRenderPipeline(pipelineDesc));
         return _pipeline.Valid;
+    }
+
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        return OnSetup();
     }
 
     protected override void OnTeardown()

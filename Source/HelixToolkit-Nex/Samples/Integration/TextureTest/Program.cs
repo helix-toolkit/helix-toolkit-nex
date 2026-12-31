@@ -2,10 +2,15 @@ using System.Numerics;
 using HelixToolkit.Nex;
 using HelixToolkit.Nex.Graphics.Vulkan;
 using HelixToolkit.Nex.Sample.Application;
+using HelixToolkit.Nex.Textures;
 using ImGuiNET;
 using Microsoft.Extensions.Logging;
 using SDL3;
 using TextureTest;
+
+// The sample loads JPG and TIFF textures
+SkiaSharpCodec.Register();
+TiffCodec.Register();
 
 using var app = new App();
 app.Run();
@@ -38,6 +43,7 @@ internal sealed class App : Application
             {
                 TerminateOnValidationError = true,
                 OnCreateSurface = CreateSurface,
+                ShaderCacheDirectory = Paths.ShaderCacheDir,
             },
             MainWindow.Instance,
             0

@@ -5,6 +5,10 @@ public static class SystemBufferNames
     public const string FinalOutputTexture = "FinalOutputTex";
     public const string BufferForwardPlusConstants = "BufFPConst";
 
+    /// <summary>
+    /// Scene depth buffer. It also has a stencil aspect if a node needs it, see
+    /// <see cref="RenderNode.RequiresStencil"/>.
+    /// </summary>
     public const string TextureDepthF32 = "TexDepthF32";
     public const string TextureEntityId = "TexEntityId";
     public const string TextureColorF16A = "TexColorF16A";
@@ -28,6 +32,21 @@ public static class SystemBufferNames
     /// <see cref="Skinning"/> and referenced by address from the mesh draw commands.
     /// </summary>
     public const string BufferSkinnedVertices = "BufSkinnedVertices";
+
+    /// <summary>
+    /// Depth atlas (<see cref="Format.Z_F32"/>) written by <see cref="RenderNodes.ShadowMapNode"/>:
+    /// the directional shadow cascades side by side horizontally, each
+    /// <see cref="ShadowMapConfig.TileResolution"/> texels square (at most
+    /// <see cref="ShadowMapConfig.MaxAtlasWidth"/> wide in total).
+    /// </summary>
+    public const string TextureShadowMap = "TexShadowMap";
+
+    /// <summary>
+    /// Logical placeholder that orders <see cref="ComputeNodes.FrustumCullNode"/> after
+    /// <see cref="RenderNodes.ShadowMapNode"/>. Both write visibility into the mesh draw buffers,
+    /// and the camera cull must be the last writer.
+    /// </summary>
+    public const string BufferShadowCullPlaceholder = "BufShadowCull";
 
     /// <summary>
     /// R16F revealage texture for Weighted Blended Order-Independent Transparency (WBOIT).

@@ -42,4 +42,15 @@ public class VulkanContextConfigDefaultsTests
         var config = new VulkanContextConfig();
         Assert.IsNull(config.RequiredDeviceLuid);
     }
+
+    /// <summary>
+    /// ShaderCacheDirectory defaults to null, so that nothing is written to disk unless
+    /// explicitly opted in.
+    /// </summary>
+    [TestMethod]
+    public void ShaderCacheDirectory_DefaultsToNull()
+    {
+        var config = new VulkanContextConfig();
+        Assert.IsNull(config.ShaderCacheDirectory);
+    }
 }

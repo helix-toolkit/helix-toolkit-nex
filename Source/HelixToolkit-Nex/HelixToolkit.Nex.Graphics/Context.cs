@@ -27,7 +27,22 @@ public interface IContext : IInitializable
     /// Acquires a command buffer for recording GPU commands.
     /// </summary>
     /// <returns>A command buffer ready for recording.</returns>
+    /// <remarks>
+    /// Pass the command buffer to <c>Submit</c> or, when recording fails, to <see cref="Discard"/>, on the
+    /// same thread. Other threads cannot acquire a command buffer until then.
+    /// </remarks>
     ICommandBuffer AcquireCommandBuffer();
+
+    /// <summary>
+    /// Abandons a command buffer returned by <see cref="AcquireCommandBuffer"/> without executing it.
+    /// Call this instead of <c>Submit</c> when recording failed, for example because of an exception.
+    /// </summary>
+    /// <remarks>
+    /// Does nothing if the command buffer was already submitted or discarded. Do not use the command
+    /// buffer afterwards.
+    /// </remarks>
+    /// <param name="commandBuffer">The primary command buffer to discard.</param>
+    void Discard(ICommandBuffer commandBuffer);
 
     /// <summary>
     /// Creates a secondary command buffer for parallel recording.
@@ -74,12 +89,14 @@ public interface IContext : IInitializable
     /// </summary>
     /// <param name="handle">The submit handle to wait on. Passing an empty handle waits for all GPU operations to complete (device idle).</param>
     /// <param name="reset">Indicates whether to reset the submit handle after waiting. Defaults to true.</param>
+    /// <exception cref="GpuWaitTimeoutException">The GPU did not finish within <see cref="GraphicsSettings.GpuWaitTimeout"/>.</exception>
     void Wait(in SubmitHandle handle, bool reset = true);
 
     /// <summary>
     /// Waits for all submitted command buffers to complete execution, effectively idling the GPU.
     /// </summary>
     /// <param name="reset">Indicates whether to reset the submit handles after waiting.</param>
+    /// <exception cref="GpuWaitTimeoutException">The GPU did not finish within <see cref="GraphicsSettings.GpuWaitTimeout"/>.</exception>
     void WaitAll(bool reset = true);
 
     /// <summary>
@@ -88,6 +105,14 @@ public interface IContext : IInitializable
     /// <param name="handle">The submit handle to check for readiness. Represents the operation or resource has been processed.</param>
     /// <returns>true if the handle has been processed; otherwise, false.</returns>
     bool IsReady(in SubmitHandle handle);
+
+    /// <summary>
+    /// Gets the timeline that numbers this context's submits and tracks their completion. Every
+    /// <see cref="Submit(ICommandBuffer, in TextureHandle, KeyedMutexSyncInfo)"/> must record its
+    /// handle with <see cref="SubmitTimeline.OnSubmitted"/>. Ring buffers use it to reuse a slot only
+    /// after the GPU has finished reading it.
+    /// </summary>
+    SubmitTimeline SubmitTimeline { get; }
 
     /// <summary>
     /// Creates a GPU buffer resource.
@@ -444,6 +469,12 @@ public interface IContext : IInitializable
     /// <returns>The maximum range in bytes.</returns>
     uint32_t GetMaxStorageBufferRange();
 
+    /// <summary>
+    /// Gets the maximum width and height of a 2D texture supported by the device.
+    /// </summary>
+    /// <returns>The maximum dimension in texels.</returns>
+    uint32_t GetMaxImageDimension2D();
+
     // `data` contains mip-levels and layers as in https://registry.khronos.org/KTX/specs/1.0/ktxspec.v1.html
     /// <summary>
     /// Uploads data to a texture.
@@ -495,9 +526,15 @@ public interface IContext : IInitializable
     Format GetFormat(in TextureHandle handle);
 
     /// <summary>
-    /// Gets the current swapchain texture for presentation.
+    /// Gets the current swapchain texture for presentation. A swapchain that the driver reports as out
+    /// of date is recreated first. The driver may also keep a swapchain whose size differs from the
+    /// window usable, so still call <see cref="RecreateSwapchain"/> when the window is resized.
     /// </summary>
-    /// <returns>A handle to the current swapchain texture.</returns>
+    /// <returns>
+    /// A handle to the current swapchain texture, or <see cref="TextureHandle.Null"/> if there is
+    /// nothing to present to, for example while the window is minimized. Skip the frame in this case, or
+    /// submit commands that were already recorded with <see cref="TextureHandle.Null"/>.
+    /// </returns>
     TextureHandle GetCurrentSwapchainTexture();
 
     /// <summary>
@@ -525,7 +562,8 @@ public interface IContext : IInitializable
     uint32_t GetNumSwapchainImages();
 
     /// <summary>
-    /// Recreates the swapchain with new dimensions.
+    /// Recreates the swapchain with new dimensions. While the window is minimized, this is postponed
+    /// until <see cref="GetCurrentSwapchainTexture"/> is called after the window was restored.
     /// </summary>
     /// <param name="newWidth">The new width in pixels.</param>
     /// <param name="newHeight">The new height in pixels.</param>

@@ -18,7 +18,10 @@ public abstract class RangeLightNode : Node
         get => Entity.Get<RangeLightInfo>().Position;
         set
         {
-            Entity.Update<RangeLightInfo>((ref RangeLightInfo comp) => comp.Position = value);
+            Entity.Update(
+                value,
+                static (ref RangeLightInfo comp, Vector3 v) => comp.Position = v
+            );
         }
     }
 
@@ -30,7 +33,10 @@ public abstract class RangeLightNode : Node
         get => Entity.Get<RangeLightInfo>().Color;
         set
         {
-            Entity.Update<RangeLightInfo>((ref RangeLightInfo comp) => comp.Color = value);
+            Entity.Update(
+                value,
+                static (ref RangeLightInfo comp, Color4 v) => comp.Color = v
+            );
         }
     }
 
@@ -42,7 +48,10 @@ public abstract class RangeLightNode : Node
         get => Entity.Get<RangeLightInfo>().Intensity;
         set
         {
-            Entity.Update<RangeLightInfo>((ref RangeLightInfo comp) => comp.Intensity = value);
+            Entity.Update(
+                value,
+                static (ref RangeLightInfo comp, float v) => comp.Intensity = v
+            );
         }
     }
 
@@ -54,7 +63,10 @@ public abstract class RangeLightNode : Node
         get => Entity.Get<RangeLightInfo>().Range;
         set
         {
-            Entity.Update<RangeLightInfo>((ref RangeLightInfo comp) => comp.Range = value);
+            Entity.Update(
+                value,
+                static (ref RangeLightInfo comp, float v) => comp.Range = v
+            );
         }
     }
 }
@@ -84,7 +96,10 @@ public class SpotLightNode : RangeLightNode
         get => Entity.Get<RangeLightInfo>().Direction;
         set
         {
-            Entity.Update<RangeLightInfo>((ref RangeLightInfo comp) => comp.Direction = value);
+            Entity.Update(
+                value,
+                static (ref RangeLightInfo comp, Vector3 v) => comp.Direction = v
+            );
         }
     }
 
@@ -96,7 +111,10 @@ public class SpotLightNode : RangeLightNode
         get => Entity.Get<RangeLightInfo>().SpotAngles;
         set
         {
-            Entity.Update<RangeLightInfo>((ref RangeLightInfo comp) => comp.SpotAngles = value);
+            Entity.Update(
+                value,
+                static (ref RangeLightInfo comp, Vector2 v) => comp.SpotAngles = v
+            );
         }
     }
 }

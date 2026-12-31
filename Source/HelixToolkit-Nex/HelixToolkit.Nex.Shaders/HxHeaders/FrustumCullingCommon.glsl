@@ -24,6 +24,11 @@ struct CullingConstants {
 
     uint64_t meshInfoBufferAddress;     // Input: MeshInfo[]
     uint64_t nodeInfoBufferAddress;
+
+    uint shadowCastersOnly; // 1 = Shadow view: draws flagged DRAW_TYPE_NO_SHADOW_CAST are culled, 0 = Camera view
+    uint _padding0;
+    uint _padding1;
+    uint _padding2;
 };
 
 // ------------------------------------------------------------------

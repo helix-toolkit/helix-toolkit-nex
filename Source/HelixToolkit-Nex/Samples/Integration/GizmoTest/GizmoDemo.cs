@@ -20,6 +20,7 @@ using HelixToolkit.Nex.Repository;
 using HelixToolkit.Nex.Sample.Application;
 using HelixToolkit.Nex.Scene;
 using Microsoft.Extensions.Logging;
+using TextureHandle = HelixToolkit.Nex.Handle<HelixToolkit.Nex.Graphics.Texture>;
 using Viewport = HelixToolkit.Nex.ImGui.Viewport;
 
 /// <summary>
@@ -201,13 +202,13 @@ internal sealed partial class GizmoDemo : IDisposable
         // transform so the bound manipulator reports the node's world position as the gizmo origin.
         var boxBuilder = new MeshBuilder(true, true, true);
         boxBuilder.AddBox(Vector3.Zero, 6f, 6f, 6f);
-        var boxGeom = boxBuilder.ToMesh().ToGeometry();
+        var boxGeom = boxBuilder.ToGeometry();
         bool succ = geometryManager.Add(boxGeom);
         System.Diagnostics.Debug.Assert(succ, "Failed to add box geometry");
 
         var sphereBuilder = new MeshBuilder(true, true, true);
         sphereBuilder.AddSphere(Vector3.Zero, 4f, 48, 48);
-        var sphereGeom = sphereBuilder.ToMesh().ToGeometry();
+        var sphereGeom = sphereBuilder.ToGeometry();
         succ = geometryManager.Add(sphereGeom);
         System.Diagnostics.Debug.Assert(succ, "Failed to add sphere geometry");
 
@@ -810,7 +811,11 @@ internal sealed partial class GizmoDemo : IDisposable
 
         // --- ImGui frame ---
         _imGuiRenderer.BeginFrame(new Vector2(width, height));
-        DrawGui(width, height, _renderContext.FinalOutputTexture);
+        DrawGui(
+            width / _imGuiRenderer.DisplayScale,
+            height / _imGuiRenderer.DisplayScale,
+            _renderContext.FinalOutputTexture
+        );
         _imGuiRenderer.EndFrame();
         _engine.BeginFrame();
         // --- 3D scene (offscreen) ---
@@ -821,6 +826,12 @@ internal sealed partial class GizmoDemo : IDisposable
         );
         // --- ImGui composite pass ---
         var swapchain = _context.GetCurrentSwapchainTexture();
+        if (swapchain.Empty)
+        {
+            // The window is minimized: finish the recorded work without presenting it
+            _engine.Submit(cmdBuf, TextureHandle.Null);
+            return;
+        }
         _imGuiFramebuffer.Colors[0].Texture = swapchain;
         _imGuiDeps.PushTexture(_renderContext.FinalOutputTexture);
         _imGuiRenderer.Render(cmdBuf, _imGuiPass, _imGuiFramebuffer, _imGuiDeps);

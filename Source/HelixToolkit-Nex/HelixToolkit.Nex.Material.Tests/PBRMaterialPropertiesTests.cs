@@ -67,7 +67,7 @@ public class PBRMaterialPropertiesTests
                 Arb.From(Gen.Choose(0, 5)),
                 (int slotIndex) =>
                 {
-                    var mat = _manager!.Create(PBRShadingMode.PBR);
+                    var mat = _manager!.Create(PBRShadingMode.PBR.ToString());
                     try
                     {
                         var textureRef = CreateValidTextureRef($"slot-{slotIndex}");
@@ -126,7 +126,7 @@ public class PBRMaterialPropertiesTests
     [TestMethod]
     public void Example_AssignRefAThenRefB_DisposingRefA_DoesNotZeroIndex()
     {
-        var mat = _manager!.Create(PBRShadingMode.PBR);
+        var mat = _manager!.Create(PBRShadingMode.PBR.ToString());
         try
         {
             var refA = CreateValidTextureRef("refA");
@@ -164,7 +164,7 @@ public class PBRMaterialPropertiesTests
     [TestMethod]
     public void Example_DisposeMaterial_ThenDisposeHeldRef_DoesNotFireCallbacks()
     {
-        var mat = _manager!.Create(PBRShadingMode.PBR);
+        var mat = _manager!.Create(PBRShadingMode.PBR.ToString());
         var textureRef = CreateValidTextureRef("held");
 
         mat.AlbedoMap = textureRef;
@@ -194,15 +194,15 @@ public class PBRMaterialPropertiesTests
     [TestMethod]
     public void Example_NotifyUpdated_IsCalledWhenOnDisposedFires()
     {
-        var mat = _manager!.Create(PBRShadingMode.PBR);
+        var mat = _manager!.Create(PBRShadingMode.PBR.ToString());
         try
         {
             var textureRef = CreateValidTextureRef("notify-test");
             mat.AlbedoMap = textureRef;
 
-            // Subscribe to the EventBus to detect MaterialPropsUpdatedEvent with Update operation
+            // Subscribe to the channel to detect MaterialPropsUpdatedEvent with Update operation
             int updateCount = 0;
-            using var subscription = EventBus.Instance.Subscribe<MaterialPropsUpdatedEvent>(e =>
+            using var subscription = _manager!.Events.Subscribe<MaterialPropsUpdatedEvent>(e =>
             {
                 if (e.Operation == MaterialPropertyOp.Update && e.Index == mat.Index)
                     updateCount++;
@@ -212,7 +212,7 @@ public class PBRMaterialPropertiesTests
             textureRef.DisposeResource();
 
             // NotifyUpdated uses PublishAsync — flush the queue before asserting
-            EventBus.Instance.ProcessEvents();
+            _manager!.Events.ProcessEvents();
 
             Assert.IsTrue(
                 updateCount > 0,
@@ -223,5 +223,41 @@ public class PBRMaterialPropertiesTests
         {
             mat.Dispose();
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // Defaults and change notification
+    // -------------------------------------------------------------------------
+
+    [TestMethod]
+    public void Create_UsesDefaultValues()
+    {
+        using var mat = _manager!.Create(PBRShadingMode.Unlit.ToString());
+
+        Assert.AreEqual(PBRShadingMode.Unlit.ToString(), mat.MaterialTypeName);
+        Assert.AreEqual(new Color4(1, 1, 1, 1), mat.Albedo);
+        Assert.AreEqual(1f, mat.Opacity);
+        Assert.AreEqual(0u, mat.Properties.AlbedoTexIndex);
+    }
+
+    [TestMethod]
+    public void SetProperty_PublishesUpdateOnlyIfChanged()
+    {
+        using var mat = _manager!.Create(PBRShadingMode.PBR.ToString());
+        _manager!.Events.ProcessEvents();
+        var updates = 0;
+        using var subscription = _manager!.Events.Subscribe<MaterialPropsUpdatedEvent>(e =>
+        {
+            if (e.Operation == MaterialPropertyOp.Update && e.Index == mat.Index)
+                updates++;
+        });
+
+        mat.Albedo = new Color4(1, 0, 0, 1);
+        _manager!.Events.ProcessEvents();
+        Assert.AreEqual(1, updates);
+
+        mat.Albedo = new Color4(1, 0, 0, 1);
+        _manager!.Events.ProcessEvents();
+        Assert.AreEqual(1, updates, "Setting the same value must not publish an event.");
     }
 }

@@ -10,6 +10,15 @@ namespace HelixToolkit.Nex.ECS;
 public delegate void RefAction<T>(ref T value);
 
 /// <summary>
+/// Mutates <paramref name="value"/> in place, using data from the caller.
+/// </summary>
+/// <typeparam name="T">The component type.</typeparam>
+/// <typeparam name="TState">The type of the data.</typeparam>
+/// <param name="value">The component, passed by reference.</param>
+/// <param name="state">The data given by the caller.</param>
+public delegate void RefAction<T, TState>(ref T value, TState state);
+
+/// <summary>
 /// Entity structure.
 /// </summary>
 /// <seealso cref="System.IDisposable" />
@@ -53,9 +62,10 @@ public struct Entity : IDisposable, IEquatable<Entity>
     {
         set
         {
-            if (World?.SetStateEnabled(Id, Generation, value) ?? false)
+            var world = World;
+            if (world?.SetStateEnabled(Id, Generation, value) ?? false)
             {
-                ECSEventBus.Send(WorldId, new EntityEnableEvent(this, value));
+                ECSEventBus.Send(world, new EntityEnableEvent(this, value));
             }
         }
         get { return World?.GetStateEnabled(Id, Generation) ?? false; }
@@ -202,7 +212,9 @@ public struct Entity : IDisposable, IEquatable<Entity>
     /// </summary>
     /// <remarks>This method applies the provided <paramref name="updateAction"/> directly to the stored
     /// component by reference, so no copy is made. If the entity does not have the specified component, the
-    /// method does nothing. A <see cref="ComponentChangedEvent{T}"/> is raised afterwards, same as <see cref="Set{T}(ref T)"/>.</remarks>
+    /// method does nothing. A <see cref="ComponentChangedEvent{T}"/> is raised afterwards, same as <see cref="Set{T}(ref T)"/>.
+    /// The action must not add, remove, sort or trim components of type <typeparamref name="T"/> or dispose
+    /// entities, since that can move the component and its later changes would be lost.</remarks>
     /// <typeparam name="T">The type of the component to update.</typeparam>
     /// <param name="updateAction">An action that mutates the current component of type <typeparamref name="T"/> in place.</param>
     public readonly void Update<
@@ -213,11 +225,41 @@ public struct Entity : IDisposable, IEquatable<Entity>
     T
     >(RefAction<T> updateAction)
     {
-        if (Has<T>() && updateAction != null)
+        var world = World;
+        if (world != null && updateAction != null && world.HasComponent<T>(this))
         {
-            ref var component = ref Get<T>();
-            updateAction(ref component);
-            NotifyComponentChanged<T>();
+            updateAction(ref world.GetComponent<T>(this));
+            world.NotifyComponentChanged<T>(this);
+        }
+    }
+
+    /// <summary>
+    /// Updates the component in place with data from the caller. Unlike <see cref="Update{T}"/> the action
+    /// does not need to capture the data, so with a <see langword="static"/> lambda nothing is allocated:
+    /// <code>entity.Update(speed, static (ref Motor motor, float value) => motor.Speed = value);</code>
+    /// </summary>
+    /// <remarks>If the entity does not have the component, the method does nothing. A
+    /// <see cref="ComponentChangedEvent{T}"/> is raised afterwards. The action must not add, remove, sort or
+    /// trim components of type <typeparamref name="T"/> or dispose entities, since that can move the
+    /// component and its later changes would be lost.</remarks>
+    /// <typeparam name="T">The type of the component to update.</typeparam>
+    /// <typeparam name="TState">The type of the data. Use a tuple for several values.</typeparam>
+    /// <param name="state">The data passed to <paramref name="updateAction"/>.</param>
+    /// <param name="updateAction">An action that mutates the component in place.</param>
+    public readonly void Update<
+        [DynamicallyAccessedMembers(
+            DynamicallyAccessedMemberTypes.PublicFields
+                | DynamicallyAccessedMemberTypes.NonPublicFields
+        )]
+    T,
+        TState
+    >(TState state, RefAction<T, TState> updateAction)
+    {
+        var world = World;
+        if (world != null && updateAction != null && world.HasComponent<T>(this))
+        {
+            updateAction(ref world.GetComponent<T>(this), state);
+            world.NotifyComponentChanged<T>(this);
         }
     }
 
@@ -239,13 +281,41 @@ public struct Entity : IDisposable, IEquatable<Entity>
     T
     >(out T? component)
     {
-        if (!Has<T>())
+        ref var value = ref TryGetRef<T>(out var exists);
+        component = exists ? value : default;
+        return exists;
+    }
+
+    /// <summary>
+    /// Gets a reference to the component if the entity has one. Unlike
+    /// <see cref="TryGet{T}(out T)"/> this does not copy the component, which matters for large structs.
+    /// </summary>
+    /// <remarks>
+    /// The reference points into the component storage. Do not use it after anything that can move the
+    /// components of type <typeparamref name="T"/>: adding or removing one on any entity, disposing an
+    /// entity that has one, sorting or trimming them, or disposing the world. The reference may then
+    /// silently point to the component of another entity. Call
+    /// <see cref="NotifyComponentChanged{T}()"/> after changing the component through it.
+    /// </remarks>
+    /// <typeparam name="T">The type of the component to retrieve.</typeparam>
+    /// <param name="exists">Whether the entity is valid and has the component.</param>
+    /// <returns>The component, or a null reference that must not be accessed when
+    /// <paramref name="exists"/> is <see langword="false"/>.</returns>
+    public readonly ref T TryGetRef<
+        [DynamicallyAccessedMembers(
+            DynamicallyAccessedMemberTypes.PublicFields
+                | DynamicallyAccessedMemberTypes.NonPublicFields
+        )]
+    T
+    >(out bool exists)
+    {
+        var world = World;
+        exists = world != null && world.HasComponent<T>(this);
+        if (!exists)
         {
-            component = default;
-            return false;
+            return ref Unsafe.NullRef<T>();
         }
-        component = World!.GetComponent<T>(this);
-        return true;
+        return ref world!.GetComponent<T>(this);
     }
 
     /// <summary>
@@ -261,7 +331,8 @@ public struct Entity : IDisposable, IEquatable<Entity>
     T
     >()
     {
-        return World!.HasAnyComponent<T>() ? World!.GetComponentManager<T>()!.GetIndex(this) : -1;
+        var world = World!;
+        return world.HasAnyComponent<T>() ? world.GetComponentManager<T>()!.GetIndex(this) : -1;
     }
 
     /// <summary>
@@ -367,10 +438,11 @@ public struct Entity : IDisposable, IEquatable<Entity>
     /// </summary>
     public void Dispose()
     {
-        if (Valid)
+        var world = World;
+        if (world?.HasEntity(Id, Generation) ?? false)
         {
-            ECSEventBus.Send(WorldId, new EntityBeforeDisposeEvent(this));
-            ECSEventBus.Send(WorldId, new EntityDisposingEvent(this));
+            ECSEventBus.Send(world, new EntityBeforeDisposeEvent(this));
+            ECSEventBus.Send(world, new EntityDisposingEvent(this));
             Generation = default;
             Id = 0;
         }

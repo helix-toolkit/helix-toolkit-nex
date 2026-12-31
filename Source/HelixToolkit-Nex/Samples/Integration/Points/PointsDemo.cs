@@ -512,6 +512,12 @@ internal sealed class PointsDemo : IDisposable
 
         // ImGui composite to swapchain
         var swapchainTex = _context.GetCurrentSwapchainTexture();
+        if (swapchainTex.Empty)
+        {
+            // The window is minimized: finish the recorded work without presenting it
+            _engine.Submit(cmdBuf, TextureHandle.Null);
+            return;
+        }
         _imGuiFramebuffer.Colors[0].Texture = swapchainTex;
         using var s1 = _imGuiDeps.PushTextureScoped(_renderContext.FinalOutputTexture);
 

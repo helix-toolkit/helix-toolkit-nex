@@ -259,8 +259,10 @@ internal partial class Editor
                 var color = light.Color.ToVector3();
                 if (Gui.ColorEdit3("Color", ref color))
                 {
-                    light.Color = color.ToColor4(1);
-                    _selectedEntity.Set(light);
+                    _selectedEntity.Update(
+                        color.ToColor4(1),
+                        static (ref RangeLightInfo comp, Color4 v) => comp.Color = v
+                    );
                 }
             }
         }
@@ -270,24 +272,23 @@ internal partial class Editor
         {
             if (Gui.CollapsingHeader("Directional Light"))
             {
-                if (
-                    Gui.SliderFloat(
-                        $"Intensity: {dirLight.Intensity:F2}",
-                        ref dirLight.Light.Intensity,
-                        0,
-                        1
-                    )
-                )
+                var intensity = dirLight.Intensity;
+                if (Gui.SliderFloat($"Intensity: {intensity:F2}", ref intensity, 0, 1))
                 {
-                    _selectedEntity.Set(dirLight);
+                    _selectedEntity.Update(
+                        intensity,
+                        static (ref DirectionalLightInfo comp, float v) => comp.Intensity = v
+                    );
                 }
                 var dir = dirLight.Direction;
                 Gui.InputFloat3("Direction", ref dir);
                 var color = dirLight.Color.ToVector3();
                 if (Gui.ColorEdit3("Color", ref color))
                 {
-                    dirLight.Color = color.ToColor4(1);
-                    _selectedEntity.Set(dirLight);
+                    _selectedEntity.Update(
+                        color.ToColor4(1),
+                        static (ref DirectionalLightInfo comp, Color4 v) => comp.Color = v
+                    );
                 }
             }
         }
@@ -533,7 +534,7 @@ internal partial class Editor
             _orbitController.RotationSensitivity = rotSens;
 
         float panSens = _orbitController.PanSensitivity;
-        if (Gui.SliderFloat("Pan Sens##Orbit", ref panSens, 0.001f, 0.05f))
+        if (Gui.SliderFloat("Pan Sens##Orbit", ref panSens, 0.1f, 5f))
             _orbitController.PanSensitivity = panSens;
 
         float zoomSens = _orbitController.ZoomSensitivity;
@@ -555,7 +556,7 @@ internal partial class Editor
             _turntableController.RotationSensitivity = rotSens;
 
         float panSens = _turntableController.PanSensitivity;
-        if (Gui.SliderFloat("Pan Sens##Turntable", ref panSens, 0.001f, 0.05f))
+        if (Gui.SliderFloat("Pan Sens##Turntable", ref panSens, 0.1f, 5f))
             _turntableController.PanSensitivity = panSens;
 
         float zoomSens = _turntableController.ZoomSensitivity;

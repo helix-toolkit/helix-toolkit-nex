@@ -13,6 +13,7 @@ namespace HelixToolkit.Nex.Graphics.Vulkan;
 /// Invariants:
 ///   - A buffer is only reset (vkResetCommandBuffer + vkResetFences) after its fence signals.
 ///   - Wait(handle) only resets the buffer if handle.SubmitId matches the buffer's current SubmitId.
+///   - The in-flight queue holds only submitted buffers that are not recycled yet.
 ///   - No external counter tracks availability — IsAvailable is the single source of truth.
 /// </summary>
 internal sealed class VulkanImmediateCommands : IDisposable
@@ -31,7 +32,7 @@ internal sealed class VulkanImmediateCommands : IDisposable
     private static readonly ILogger _logger = LogManager.Create<VulkanImmediateCommands>();
 
     private readonly VulkanContext _context;
-    private readonly VkDevice _device = VkDevice.Null;
+    private readonly VkDeviceApi _deviceApi;
     private readonly VkQueue _queue = VkQueue.Null;
     private readonly VkCommandPool _commandPool = VkCommandPool.Null;
     private readonly VkCommandPool _secondaryCommandPool = VkCommandPool.Null;
@@ -122,14 +123,14 @@ internal sealed class VulkanImmediateCommands : IDisposable
     )
     {
         _context = context;
-        _device = context.GetVkDevice();
+        _deviceApi = context.DeviceApi;
         _queueFamilyIndex = queueFamilyIndex;
         _hasExtDeviceFault = hasEXTDeviceFault;
         _queueSubmitLock = queueSubmitLock ?? new object();
         _maxCommandBuffers = Math.Max(1u, maxCommandBuffers);
         _buffers = new CommandBuffer[_maxCommandBuffers];
 
-        VK.vkGetDeviceQueue(_device, queueFamilyIndex, 0, out _queue);
+        _deviceApi.vkGetDeviceQueue(queueFamilyIndex, 0, out _queue);
 
         VkCommandPoolCreateInfo ci = new()
         {
@@ -140,23 +141,23 @@ internal sealed class VulkanImmediateCommands : IDisposable
         };
         unsafe
         {
-            VK.vkCreateCommandPool(_device, ci, null, out _commandPool).CheckResult();
+            _deviceApi.vkCreateCommandPool(ci, null, out _commandPool).CheckResult();
         }
 
         ci.flags = VK.VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         unsafe
         {
-            VK.vkCreateCommandPool(_device, ci, null, out _secondaryCommandPool).CheckResult();
+            _deviceApi.vkCreateCommandPool(ci, null, out _secondaryCommandPool).CheckResult();
         }
 
         if (GraphicsSettings.EnableDebug)
         {
-            _device.SetDebugObjectName(
+            _context.SetDebugObjectName(
                 VK.VK_OBJECT_TYPE_COMMAND_POOL,
                 (nuint)_commandPool.Handle,
                 "ImmediateCmdPool"
             );
-            _device.SetDebugObjectName(
+            _context.SetDebugObjectName(
                 VK.VK_OBJECT_TYPE_COMMAND_POOL,
                 (nuint)_secondaryCommandPool.Handle,
                 "SecondaryCmdPool"
@@ -248,18 +249,11 @@ internal sealed class VulkanImmediateCommands : IDisposable
                 var idx = _inFlightQueue.Peek();
                 var buf = _buffers[idx];
 
-                // Skip if already recycled (e.g., by Wait())
-                if (buf.IsAvailable)
-                {
-                    _inFlightQueue.Dequeue();
-                    continue;
-                }
-
                 var fence = buf.Fence;
-                if (VK.vkWaitForFences(_device, 1, &fence, VkBool32.True, 0) == VkResult.Success)
+                if (_deviceApi.vkWaitForFences(1, &fence, VkBool32.True, 0) == VkResult.Success)
                 {
-                    buf.Reset();
                     _inFlightQueue.Dequeue();
+                    buf.Reset();
                     _freeStack.Push(idx);
                 }
                 else
@@ -278,21 +272,16 @@ internal sealed class VulkanImmediateCommands : IDisposable
     {
         HxDebug.Assert(_inFlightQueue.Count > 0, "No in-flight buffers to wait on");
 
-        var idx = _inFlightQueue.Dequeue();
+        var idx = _inFlightQueue.Peek();
         var buf = _buffers[idx];
-
-        // May have been recycled by Wait() already
-        if (buf.IsAvailable)
-        {
-            _freeStack.Push(idx);
-            return;
-        }
 
         unsafe
         {
             var fence = buf.Fence;
-            VK.vkWaitForFences(_device, 1, &fence, VkBool32.True, ulong.MaxValue).CheckResult();
+            // Stays in flight when this throws
+            VulkanWait.ForFences(_deviceApi, 1, &fence);
         }
+        _inFlightQueue.Dequeue();
         buf.Reset();
         _freeStack.Push(idx);
     }
@@ -361,7 +350,7 @@ internal sealed class VulkanImmediateCommands : IDisposable
                 VkResult result;
                 lock (_queueSubmitLock)
                 {
-                    result = VK.vkQueueSubmit2(_queue, 1u, &si, cmdBuf.Fence);
+                    result = _deviceApi.vkQueueSubmit2(_queue, 1u, &si, cmdBuf.Fence);
                 }
 
                 // A successful submit has handed the command buffer to the queue. A device-loss
@@ -521,7 +510,7 @@ internal sealed class VulkanImmediateCommands : IDisposable
             VkResult result;
             lock (_queueSubmitLock)
             {
-                result = VK.vkQueueSubmit(_queue, 1u, &si, cmdBuf.Fence);
+                result = _deviceApi.vkQueueSubmit(_queue, 1u, &si, cmdBuf.Fence);
             }
 
             // A successful submit has handed the command buffer to the queue. A device-loss result
@@ -618,6 +607,56 @@ internal sealed class VulkanImmediateCommands : IDisposable
     }
 
     /// <summary>
+    /// Whether the calling thread acquired the command buffer and has not submitted it yet.
+    /// </summary>
+    public bool IsRecordedByCurrentThread(CommandBuffer cmdBuf)
+    {
+        // Command buffers are pooled, so another thread may be recording into a reused one. That thread
+        // holds the lock then.
+        return Monitor.IsEntered(SubmitLock) && cmdBuf.IsEncoding;
+    }
+
+    /// <summary>
+    /// Makes resources released while recording, or from now on, wait for the last submit instead of the
+    /// given one, which will not happen. Earlier submits may still use them.
+    /// </summary>
+    private void AbandonSubmit(SubmitHandle handle)
+    {
+        if (_nextSubmitHandle.Handle == handle.Handle)
+        {
+            _nextSubmitHandle = _lastSubmitHandle;
+        }
+        // The handles of the upload instance are numbered separately, and no task waits for one that is
+        // not submitted yet.
+        if (ReferenceEquals(this, _context.Immediate))
+        {
+            _context.RetargetDeferredTasks(handle, _lastSubmitHandle);
+        }
+    }
+
+    /// <summary>
+    /// Ends the Acquire→record→Submit span without submitting: drops the recorded commands, returns the
+    /// buffer to the pool and releases the lock entered by <see cref="Acquire"/>. Requires
+    /// <see cref="IsRecordedByCurrentThread"/>.
+    /// </summary>
+    /// <remarks>
+    /// The configured wait semaphore is kept. It belongs to a swapchain image that is already acquired
+    /// and is presented by a later submit.
+    /// </remarks>
+    public void Discard(CommandBuffer cmdBuf)
+    {
+        try
+        {
+            cmdBuf.AbortEncoding();
+            RecycleFailedSubmit(cmdBuf);
+        }
+        finally
+        {
+            Monitor.Exit(SubmitLock);
+        }
+    }
+
+    /// <summary>
     /// Returns a command buffer to the pool after a queue submit failed before it was enqueued,
     /// rolling back any CPU-tracked image layout transitions recorded into it.
     /// Without this the buffer stays neither free nor in flight, and subsequent frames emit
@@ -625,6 +664,8 @@ internal sealed class VulkanImmediateCommands : IDisposable
     /// </summary>
     private void RecycleFailedSubmit(CommandBuffer cmdBuf)
     {
+        // Must happen before the buffer becomes available, which counts as completed
+        AbandonSubmit(cmdBuf.Handle);
         cmdBuf.RollbackImageLayouts();
         try
         {
@@ -648,10 +689,13 @@ internal sealed class VulkanImmediateCommands : IDisposable
 
     #region Semaphore Configuration
 
-    public void WaitSemaphore(in VkSemaphore semaphore)
+    /// <param name="semaphore">The semaphore the next submit waits for.</param>
+    /// <param name="value">The value to wait for if it is a timeline semaphore.</param>
+    public void WaitSemaphore(in VkSemaphore semaphore, uint64_t value = 0)
     {
         HxDebug.Assert(_waitSemaphore.semaphore == VkSemaphore.Null);
         _waitSemaphore.semaphore = semaphore;
+        _waitSemaphore.value = value;
     }
 
     public void SignalSemaphore(in VkSemaphore semaphore, uint64_t signalValue)
@@ -666,6 +710,14 @@ internal sealed class VulkanImmediateCommands : IDisposable
         HxDebug.Assert(_presentSignalSemaphore.semaphore == VkSemaphore.Null);
         _presentSignalSemaphore.semaphore = semaphore;
         _presentSignalSemaphore.stageMask = VkPipelineStageFlags2.AllCommands;
+    }
+
+    /// <summary>
+    /// Forgets the semaphores configured for the next submit, because they are being destroyed.
+    /// </summary>
+    public void ClearSemaphores()
+    {
+        ClearOneShotSemaphores(ref _waitSemaphore, ref _signalSemaphore, ref _presentSignalSemaphore);
     }
 
     public VkSemaphore AcquireLastSubmitSemaphore()
@@ -728,8 +780,32 @@ internal sealed class VulkanImmediateCommands : IDisposable
             unsafe
             {
                 var fence = buf.Fence;
-                return VK.vkWaitForFences(_device, 1, &fence, VkBool32.True, 0) == VkResult.Success;
+                return _deviceApi.vkWaitForFences(1, &fence, VkBool32.True, 0) == VkResult.Success;
             }
+        }
+    }
+
+    /// <summary>
+    /// Checks whether the submission has completed, or returns <see langword="false"/> while another
+    /// thread is recording or submitting.
+    /// </summary>
+    public bool IsReadyWithoutBlocking(in SubmitHandle handle)
+    {
+        if (handle.Empty)
+        {
+            return true;
+        }
+        if (!Monitor.TryEnter(SubmitLock))
+        {
+            return false;
+        }
+        try
+        {
+            return IsReady(handle);
+        }
+        finally
+        {
+            Monitor.Exit(SubmitLock);
         }
     }
 
@@ -737,15 +813,14 @@ internal sealed class VulkanImmediateCommands : IDisposable
     /// Waits for a specific submission to complete. Only resets the buffer if it still
     /// belongs to the same submission (SubmitId matches). Safe to call with stale handles.
     /// </summary>
+    /// <exception cref="GpuWaitTimeoutException">
+    /// The GPU did not finish within <see cref="GraphicsSettings.GpuWaitTimeout"/>.
+    /// </exception>
     public void Wait(in SubmitHandle handle, bool reset = true)
     {
         if (handle.Empty)
         {
-            lock (SubmitLock)
-            {
-                VK.vkDeviceWaitIdle(_device);
-            }
-            return;
+            return; // Nothing was submitted. VulkanContext.WaitDeviceIdle waits for everything.
         }
 
         // Guards the shared free-stack/buffer state against Acquire/Submit on other threads.
@@ -776,13 +851,30 @@ internal sealed class VulkanImmediateCommands : IDisposable
             unsafe
             {
                 var fence = buf.Fence;
-                VK.vkWaitForFences(_device, 1, &fence, VkBool32.True, ulong.MaxValue).CheckResult();
+                VulkanWait.ForFences(_deviceApi, 1, &fence);
             }
 
             if (reset)
             {
+                RemoveFromInFlightQueue(handle.BufferIndex);
                 buf.Reset();
                 _freeStack.Push(handle.BufferIndex);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Removes a buffer that is recycled out of order. If it stayed in the queue, the entry would refer
+    /// to its next use, and <see cref="Acquire"/> could wait for a buffer that is still being recorded.
+    /// </summary>
+    private void RemoveFromInFlightQueue(uint32_t bufferIndex)
+    {
+        for (var remaining = _inFlightQueue.Count; remaining > 0; --remaining)
+        {
+            var index = _inFlightQueue.Dequeue();
+            if (index != bufferIndex)
+            {
+                _inFlightQueue.Enqueue(index);
             }
         }
     }
@@ -810,8 +902,7 @@ internal sealed class VulkanImmediateCommands : IDisposable
 
                 if (numFences > 0)
                 {
-                    VK.vkWaitForFences(_device, numFences, fences, VkBool32.True, ulong.MaxValue)
-                        .CheckResult();
+                    VulkanWait.ForFences(_deviceApi, numFences, fences);
                 }
             }
 
@@ -926,9 +1017,9 @@ internal sealed class VulkanImmediateCommands : IDisposable
     private unsafe void ReportDeviceFault()
     {
         VkDeviceFaultCountsEXT count = new();
-        VK.vkGetDeviceFaultInfoEXT(_device, &count, null);
-        FastList<VkDeviceFaultAddressInfoEXT> addressInfo = new((int)count.addressInfoCount);
-        FastList<VkDeviceFaultVendorInfoEXT> vendorInfo = new((int)count.vendorInfoCount);
+        _deviceApi.vkGetDeviceFaultInfoEXT(&count, null);
+        FastList<VkDeviceFaultAddressInfoKHR> addressInfo = new((int)count.addressInfoCount);
+        FastList<VkDeviceFaultVendorInfoKHR> vendorInfo = new((int)count.vendorInfoCount);
         FastList<uint8_t> binary = new((int)count.vendorBinarySize);
         VkDeviceFaultInfoEXT info = new();
 
@@ -936,10 +1027,10 @@ internal sealed class VulkanImmediateCommands : IDisposable
         using var pVenderInfo = vendorInfo.GetInternalArray().Pin();
         using var pBinary = binary.GetInternalArray().Pin();
 
-        info.pAddressInfos = (VkDeviceFaultAddressInfoEXT*)pAddressInfos.Pointer;
-        info.pVendorInfos = (VkDeviceFaultVendorInfoEXT*)pVenderInfo.Pointer;
+        info.pAddressInfos = (VkDeviceFaultAddressInfoKHR*)pAddressInfos.Pointer;
+        info.pVendorInfos = (VkDeviceFaultVendorInfoKHR*)pVenderInfo.Pointer;
         info.pVendorBinaryData = (uint8_t*)pBinary.Pointer;
-        VK.vkGetDeviceFaultInfoEXT(_device, &count, &info);
+        _deviceApi.vkGetDeviceFaultInfoEXT(&count, &info);
 
         _logger.LogWarning(
             "VK_ERROR_DEVICE_LOST: {DESCRIPTION}",
@@ -969,10 +1060,10 @@ internal sealed class VulkanImmediateCommands : IDisposable
 
         if (
             info.pVendorBinaryData != null
-            && binarySize >= (ulong)sizeof(VkDeviceFaultVendorBinaryHeaderVersionOneEXT)
+            && binarySize >= (ulong)sizeof(VkDeviceFaultVendorBinaryHeaderVersionOneKHR)
         )
         {
-            var header = (VkDeviceFaultVendorBinaryHeaderVersionOneEXT*)info.pVendorBinaryData;
+            var header = (VkDeviceFaultVendorBinaryHeaderVersionOneKHR*)info.pVendorBinaryData;
 
             var hexDigits =
                 stackalloc char[] {
@@ -1071,8 +1162,8 @@ internal sealed class VulkanImmediateCommands : IDisposable
                     }
                     _secondaryBuffers.Clear();
 
-                    VK.vkDestroyCommandPool(_device, _commandPool, null);
-                    VK.vkDestroyCommandPool(_device, _secondaryCommandPool, null);
+                    _deviceApi.vkDestroyCommandPool(_commandPool, null);
+                    _deviceApi.vkDestroyCommandPool(_secondaryCommandPool, null);
                 }
             }
             _disposedValue = true;

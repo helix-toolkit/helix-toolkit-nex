@@ -234,17 +234,17 @@ public class EngineGizmoServiceLifecycleTests
         );
 
         // The accessor rejects use after disposal (Requirement 4.3).
-        Assert.ThrowsException<ObjectDisposedException>(
+        Assert.ThrowsExactly<ObjectDisposedException>(
             () => _ = engine.Gizmos,
             "Accessing Engine.Gizmos after disposal should throw ObjectDisposedException (Requirement 4.3)."
         );
 
         // Retained service operations reject use after disposal (Requirement 4.3).
-        Assert.ThrowsException<ObjectDisposedException>(
+        Assert.ThrowsExactly<ObjectDisposedException>(
             () => service.TryCreateGizmo(SampleDefinition(), out _),
             "Using the service after engine disposal should throw ObjectDisposedException (Requirement 4.3)."
         );
-        Assert.ThrowsException<ObjectDisposedException>(
+        Assert.ThrowsExactly<ObjectDisposedException>(
             () => service.RemoveGizmo(handle),
             "Using the service after engine disposal should throw ObjectDisposedException (Requirement 4.3)."
         );

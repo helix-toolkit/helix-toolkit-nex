@@ -264,7 +264,7 @@ public class PitchCalculatorTests
     [TestMethod]
     public void CalculateMipLevels_3D_NonPow2_WithMultipleMips_Throws()
     {
-        Assert.ThrowsException<InvalidOperationException>(() =>
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
             PitchCalculator.CalculateMipLevels(3, 4, 4, new MipMapCount(2))
         );
     }
@@ -272,7 +272,7 @@ public class PitchCalculatorTests
     [TestMethod]
     public void CalculateMipLevels_3D_NonPow2_AutoMips_Throws()
     {
-        Assert.ThrowsException<InvalidOperationException>(() =>
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
             PitchCalculator.CalculateMipLevels(3, 4, 4, MipMapCount.Auto)
         );
     }
@@ -287,7 +287,7 @@ public class PitchCalculatorTests
     [TestMethod]
     public void CalculateMipLevels_2D_ExceedsMax_Throws()
     {
-        Assert.ThrowsException<InvalidOperationException>(() =>
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
             PitchCalculator.CalculateMipLevels(4, 4, new MipMapCount(10))
         );
     }
@@ -370,5 +370,17 @@ public class PitchCalculatorTests
     public void IsCompressed_RGBA_UN8_ReturnsFalse()
     {
         Assert.IsFalse(PitchCalculator.IsCompressed(Format.RGBA_UN8));
+    }
+
+    [TestMethod]
+    [DataRow(Format.RGBA_F32, int.MaxValue, 1)]
+    [DataRow(Format.RGBA_UN8, 32768, 32768)]
+    [DataRow(Format.BC7_RGBA, int.MaxValue, 4)]
+    [DataRow(Format.BC7_RGBA, 65536, 65536)]
+    public void ComputePitch_LargerThanInt_Throws(Format format, int width, int height)
+    {
+        Assert.ThrowsExactly<OverflowException>(() =>
+            PitchCalculator.ComputePitch(format, width, height, out _, out _, out _, out _)
+        );
     }
 }

@@ -9,7 +9,6 @@ internal abstract class DrawStreamBase<
         )] COMP_TYPE> : Initializable, IDrawStream<DRAW_TYPE>
     where DRAW_TYPE : unmanaged
 {
-    private static readonly EventBus _eventBus = EventBus.Instance;
     private readonly ILogger _logger;
     private readonly ITracer _tracer;
     public readonly IContext Context;
@@ -19,6 +18,7 @@ internal abstract class DrawStreamBase<
     private RingElementBuffer<DRAW_TYPE>? _buffer;
     private readonly HashSet<Entity> _entities = [];
     private readonly int _initialCapacity;
+    private readonly IResourceManager? _resourceManager;
 
     // CPU-side draw storage grouped by material type for sorted upload
     private readonly Dictionary<MaterialTypeId, FastList<DRAW_TYPE>> _drawsByMaterial = [];
@@ -37,8 +37,16 @@ internal abstract class DrawStreamBase<
     private readonly HashSet<Entity> _pendingUpdates = [];
     private long _lastDataChangeTicks = Stopwatch.GetTimestamp();
     private long _lastBufferUploadTicks = 0;
-    private bool _needsRebuild = true;
+    private volatile bool _needsRebuild = true;
     private IEventSubscription? _instChangeSub;
+
+    // Content versions of the GPU ring slots (see RingElementBuffer.CurrentVersion). Each rebuild and
+    // each batch of incremental updates gets a new version; _drawVersions[i] is the version that last
+    // changed draw i. A slot whose version predates the last rebuild needs a full upload; otherwise it
+    // only needs the draws changed after its version.
+    private ulong _version;
+    private ulong _rebuildVersion;
+    private readonly FastList<ulong> _drawVersions = [];
 
     #region IDrawStream Properties
 
@@ -67,9 +75,11 @@ internal abstract class DrawStreamBase<
         DrawStreamType type,
         DrawStreamName name,
         ILogger logger,
+        IResourceManager? resourceManager = null,
         int initialCapacity = 0
     )
     {
+        _resourceManager = resourceManager;
         _logger = logger;
         Context = context;
         World = world;
@@ -164,7 +174,7 @@ internal abstract class DrawStreamBase<
         );
         if (IsInstancing)
         {
-            _instChangeSub = _eventBus.Subscribe<InstancingUpdatedEvent>(OnInstancingUpdated);
+            _instChangeSub = _resourceManager?.InstancingManager.Events.Subscribe<InstancingUpdatedEvent>(OnInstancingUpdated);
         }
         _needsRebuild = true;
         return ResultCode.Ok;
@@ -179,6 +189,7 @@ internal abstract class DrawStreamBase<
         _materialRanges.Clear();
         _pendingUpdates.Clear();
         _materialTypes.Clear();
+        _drawVersions.Clear();
         Count = 0;
         return ResultCode.Ok;
     }
@@ -196,8 +207,24 @@ internal abstract class DrawStreamBase<
 
         if (_needsRebuild)
         {
+            // Taken before the data is read: any thread may dispatch the events during the rebuild, and a
+            // request made then needs another one.
+            _needsRebuild = false;
+            Interlocked.MemoryBarrier();
             _pendingUpdates.Clear();
-            return Rebuild();
+            var rebuilt = false;
+            try
+            {
+                rebuilt = Rebuild();
+            }
+            finally
+            {
+                if (!rebuilt)
+                {
+                    _needsRebuild = true;
+                }
+            }
+            return rebuilt;
         }
 
         return ApplyIncrementalUpdates();
@@ -218,10 +245,11 @@ internal abstract class DrawStreamBase<
         _materialTypes.Clear();
         Count = 0;
 
+        // Read before the data, like the rebuild flag
+        var dataChangeTicks = _lastDataChangeTicks;
         if (_entities is null || _entities.Count == 0)
         {
-            _needsRebuild = false;
-            _lastBufferUploadTicks = _lastDataChangeTicks;
+            _lastBufferUploadTicks = dataChangeTicks;
             return true;
         }
 
@@ -262,11 +290,17 @@ internal abstract class DrawStreamBase<
         // Compute material ranges and write DrawCmdIndex/DrawCategory back to entities
         ComputeRangesAndWriteBack();
 
+        _rebuildVersion = ++_version;
+        _drawVersions.Clear();
+        for (var i = 0; i < Count; ++i)
+        {
+            _drawVersions.Add(_rebuildVersion);
+        }
+
         // Upload to GPU
         UploadToGpu();
 
-        _needsRebuild = false;
-        _lastBufferUploadTicks = _lastDataChangeTicks;
+        _lastBufferUploadTicks = dataChangeTicks;
         return true;
     }
 
@@ -284,6 +318,10 @@ internal abstract class DrawStreamBase<
 
         using var t = _tracer.BeginScope("IncrementalUpdate");
 
+        // The draws are patched into a fresh ring slot, never the one submits in flight may still
+        // read (issue #176): record what changed, then upload it after advancing the ring.
+        var version = _version + 1;
+        var changed = false;
         foreach (var entity in _pendingUpdates.AsValueEnumerable())
         {
             ref var renderable = ref _renderables[entity];
@@ -307,9 +345,16 @@ internal abstract class DrawStreamBase<
                 if (localIndex >= 0 && localIndex < list.Count)
                 {
                     list[localIndex] = newDraw;
-                    _buffer!.WriteElement(newDraw, drawIndex);
+                    _drawVersions[drawIndex] = version;
+                    changed = true;
                 }
             }
+        }
+
+        if (changed)
+        {
+            _version = version;
+            UploadToGpu();
         }
 
         _pendingUpdates.Clear();
@@ -367,7 +412,9 @@ internal abstract class DrawStreamBase<
     }
 
     /// <summary>
-    /// Advances the ring buffer and uploads all draw commands contiguously, sorted by material.
+    /// Advances the ring buffer, then brings the new slot up to date: uploads all draw commands
+    /// contiguously, sorted by material, if the slot predates the last rebuild (or is fresh), or else
+    /// only the draws changed since the slot was last written.
     /// </summary>
     private void UploadToGpu()
     {
@@ -375,17 +422,36 @@ internal abstract class DrawStreamBase<
             return;
 
         _buffer.Advance();
-        _buffer.EnsureCapacity((int)Count);
-
-        var byteOffset = 0;
-        foreach (var (_, list) in _drawsByMaterial)
+        if (_buffer.CurrentVersion < _rebuildVersion)
         {
-            if (list.Count > 0)
+            _buffer.EnsureCapacity((int)Count);
+            var byteOffset = 0;
+            foreach (var (_, list) in _drawsByMaterial)
             {
-                _buffer.Upload(list, byteOffset);
-                byteOffset += list.Count * (int)GetDrawCommandSize();
+                if (list.Count > 0)
+                {
+                    _buffer.Upload(list, byteOffset);
+                    byteOffset += list.Count * (int)GetDrawCommandSize();
+                }
             }
         }
+        else
+        {
+            var slotVersion = _buffer.CurrentVersion;
+            foreach (var (matId, range) in _materialRanges.AsValueEnumerable())
+            {
+                var list = _drawsByMaterial[matId];
+                for (var i = 0; i < list.Count; ++i)
+                {
+                    var drawIndex = (int)range.Start + i;
+                    if (_drawVersions[drawIndex] > slotVersion)
+                    {
+                        _buffer.WriteElement(ref list.At(i), drawIndex);
+                    }
+                }
+            }
+        }
+        _buffer.CurrentVersion = _version;
     }
 
     #endregion

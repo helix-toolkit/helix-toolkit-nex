@@ -368,7 +368,7 @@ public class ImageTests
             Format = Format.RGBA_UN8,
             MipLevels = 1,
         };
-        Assert.ThrowsException<InvalidOperationException>(() => Image.New(desc));
+        Assert.ThrowsExactly<InvalidOperationException>(() => Image.New(desc));
     }
 
     [TestMethod]
@@ -404,7 +404,7 @@ public class ImageTests
             Format = Format.RGBA_UN8,
             MipLevels = 1,
         };
-        Assert.ThrowsException<InvalidOperationException>(() => Image.New(desc));
+        Assert.ThrowsExactly<InvalidOperationException>(() => Image.New(desc));
     }
 
     [TestMethod]
@@ -420,7 +420,7 @@ public class ImageTests
             Format = Format.RGBA_UN8,
             MipLevels = 1,
         };
-        Assert.ThrowsException<InvalidOperationException>(() => Image.New(desc));
+        Assert.ThrowsExactly<InvalidOperationException>(() => Image.New(desc));
     }
 
     // ---- IDisposable ----
@@ -492,21 +492,21 @@ public class ImageTests
     public void GetPixelBuffer_OutOfRangeMip_ThrowsArgumentException()
     {
         using var image = Image.New2D(4, 4, 1, Format.RGBA_UN8);
-        Assert.ThrowsException<ArgumentException>(() => image.GetPixelBuffer(0, 1));
+        Assert.ThrowsExactly<ArgumentException>(() => image.GetPixelBuffer(0, 1));
     }
 
     [TestMethod]
     public void GetPixelBuffer_OutOfRangeArraySlice_ThrowsArgumentException()
     {
         using var image = Image.New2D(4, 4, 1, Format.RGBA_UN8, arraySize: 2);
-        Assert.ThrowsException<ArgumentException>(() => image.GetPixelBuffer(2, 0));
+        Assert.ThrowsExactly<ArgumentException>(() => image.GetPixelBuffer(2, 0));
     }
 
     [TestMethod]
     public void GetPixelBuffer_Texture3D_OutOfRangeZSlice_ThrowsArgumentException()
     {
         using var image = Image.New3D(4, 4, 2, 1, Format.RGBA_UN8);
-        Assert.ThrowsException<ArgumentException>(() => image.GetPixelBuffer(2, 0));
+        Assert.ThrowsExactly<ArgumentException>(() => image.GetPixelBuffer(2, 0));
     }
 
     // ---- GetMipMapDescription ----
@@ -527,16 +527,6 @@ public class ImageTests
         var mmd = image.GetMipMapDescription(1);
         Assert.AreEqual(4, mmd.Width);
         Assert.AreEqual(2, mmd.Height);
-    }
-
-    // ---- Register with both null delegates ----
-
-    [TestMethod]
-    public void Register_BothDelegatesNull_ThrowsArgumentNullException()
-    {
-        Assert.ThrowsException<ArgumentNullException>(() =>
-            Image.Register(ImageFileType.Png, null, null)
-        );
     }
 
     // ---- Cube pixel buffer access ----
@@ -565,5 +555,19 @@ public class ImageTests
             var pb = image.GetPixelBuffer(z, 0);
             Assert.IsNotNull(pb);
         }
+    }
+
+    [TestMethod]
+    public void New2D_LargerThanInt_Throws()
+    {
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
+            Image.New2D(32768, 32768, 1, Format.RGBA_UN8)
+        );
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
+            Image.New2D(16384, 16384, 1, Format.RGBA_UN8, 5)
+        );
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
+            Image.New2D(4, 4, 1, Format.RGBA_UN8, int.MaxValue)
+        );
     }
 }

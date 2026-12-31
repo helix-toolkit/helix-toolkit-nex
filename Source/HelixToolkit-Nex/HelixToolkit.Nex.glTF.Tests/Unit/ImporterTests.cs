@@ -368,7 +368,7 @@ public class ImporterTests
         cts.Cancel();
 
         // Act & Assert
-        await Assert.ThrowsExceptionAsync<OperationCanceledException>(() =>
+        await Assert.ThrowsExactlyAsync<OperationCanceledException>(() =>
             _importer.ImportAsync("any_path.gltf", null!, cancellationToken: cts.Token)
         );
     }

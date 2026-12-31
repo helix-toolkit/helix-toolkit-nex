@@ -62,16 +62,23 @@ public interface ILineMaterialManager : IDisposable
 /// Only the fragment shader differs per material type.
 /// </para>
 /// </summary>
-public sealed class LineMaterialManager(IContext context, IShaderRepository shaderRepository)
-    : ILineMaterialManager
+public sealed class LineMaterialManager(
+    IContext context,
+    IShaderRepository shaderRepository,
+    RenderTargetFormats? formats = null
+)
+    : ILineMaterialManager,
+        IShaderReloadable
 {
     private static readonly ILogger _logger = LogManager.Create<LineMaterialManager>();
 
     private readonly IContext _context = context;
+    private readonly RenderTargetFormats _formats = formats ?? new();
     private readonly ConcurrentDictionary<MaterialTypeId, RenderPipelineResource> _pipelines = [];
 
     private readonly IShaderRepository _shaderRepository = shaderRepository;
     private readonly ShaderCompiler _shaderCompiler = GlslHeaders.CreateCompiler();
+    private readonly ShaderDependencyTracker _shaderDependencies = new();
     private bool _disposed;
 
     /// <inheritdoc/>
@@ -89,6 +96,22 @@ public sealed class LineMaterialManager(IContext context, IShaderRepository shad
     public int CreatePipelinesFromRegistry()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        return _shaderDependencies.Track(CreatePipelines);
+    }
+
+    /// <inheritdoc/>
+    public ShaderReloadResult ReloadShaders(IReadOnlySet<string> changedFiles)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _shaderDependencies.Reload(
+            nameof(LineMaterialManager),
+            changedFiles,
+            () => CreatePipelines() == LineMaterialRegistry.GetAllRegistrations().Count
+        );
+    }
+
+    private int CreatePipelines()
+    {
         var vsResult = _shaderCompiler.CompileVertexShader(
             GlslUtils.GetEmbeddedGlslShader("Line.vsLine")
         );
@@ -175,7 +198,7 @@ public sealed class LineMaterialManager(IContext context, IShaderRepository shad
             CullMode = CullMode.None,
             FrontFaceWinding = WindingMode.CCW,
             Topology = Topology.TriangleStrip,
-            DepthFormat = GraphicsSettings.DepthBufferFormat,
+            DepthFormat = _formats.DepthFormat,
         };
 
         if (registration.BlendConfig.HasValue)
@@ -209,7 +232,9 @@ public sealed class LineMaterialManager(IContext context, IShaderRepository shad
             return false;
         }
 
+        _pipelines.TryGetValue(registration.TypeId, out var previous);
         _pipelines[registration.TypeId] = pipeline;
+        previous?.Dispose();
         _logger.LogInformation(
             "Created line material pipeline: {Name} (ID={Id})",
             registration.Name,

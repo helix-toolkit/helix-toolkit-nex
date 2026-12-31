@@ -19,6 +19,8 @@ namespace HelixToolkit.Nex.glTF.Tests.Mocks;
 /// </summary>
 internal sealed class StubGeometryManager : IGeometryManager
 {
+    public EventChannel Events { get; } = EventBus.CreateChannel("Mock");
+
     public IReadOnlyList<Pool<GeometryResourceType, Geometry>.PoolEntry> Objects =>
         throw new NotImplementedException();
 

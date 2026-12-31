@@ -17,7 +17,8 @@ public class TurntableCameraController : ICameraController
     private float _lastRotateY;
     private float _lastPanX;
     private float _lastPanY;
-    private float _panWorldPerPixel; // World units per pixel at the pan depth
+    private const float FallbackWorldPerPixel = 0.01f; // Per unit of depth, for unknown camera types
+    private float _panWorldPerPixel; // World units panned per pixel at the pan depth
 
     private float _theta; // Azimuth in radians (around Up axis)
     private float _phi; // Elevation in radians (angle from horizontal plane)
@@ -50,9 +51,11 @@ public class TurntableCameraController : ICameraController
     public float RotationSensitivity { get; set; } = 0.005f;
 
     /// <summary>
-    /// Gets or sets the pan sensitivity multiplier.
+    /// Gets or sets the pan sensitivity multiplier, applied to the world size of a pixel at the pan
+    /// depth. 1 (the default) keeps the panned point under the cursor, larger values pan faster and
+    /// 0 disables panning.
     /// </summary>
-    public float PanSensitivity { get; set; } = 0.01f;
+    public float PanSensitivity { get; set; } = 1f;
 
     /// <summary>
     /// Gets or sets the zoom sensitivity multiplier.
@@ -183,7 +186,7 @@ public class TurntableCameraController : ICameraController
             panDepth = _radius;
         }
 
-        _panWorldPerPixel = ComputeWorldPerPixel(panDepth);
+        _panWorldPerPixel = ComputeWorldPerPixel(panDepth) * PanSensitivity;
     }
 
     /// <inheritdoc />
@@ -354,6 +357,7 @@ public class TurntableCameraController : ICameraController
             return ortho.Width / MathF.Max(ViewportWidth, 1f);
         }
 
-        return PanSensitivity * depth;
+        // Unknown projection: a rough scale proportional to the depth
+        return FallbackWorldPerPixel * depth;
     }
 }

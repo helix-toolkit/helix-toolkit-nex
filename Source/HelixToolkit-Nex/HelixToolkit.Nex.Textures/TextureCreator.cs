@@ -30,7 +30,8 @@ public static class TextureCreator
     /// </param>
     /// <returns>A <see cref="TextureResource"/> representing the created GPU texture.</returns>
     /// <exception cref="InvalidOperationException">
-    /// Thrown when <paramref name="image"/>'s format is <see cref="Format.Invalid"/>.
+    /// Thrown when <paramref name="image"/>'s format is <see cref="Format.Invalid"/>, or when the
+    /// texture cannot be created or uploaded.
     /// </exception>
     public static TextureResource CreateTexture(
         IContext context,
@@ -45,18 +46,54 @@ public static class TextureCreator
                 "Cannot create a GPU texture from an image with Format.Invalid"
             );
 
-        var desc = BuildTextureDesc(image, includeData: true, generateMipmaps: generateMipmaps);
-        context.CreateTexture(desc, out var texture, debugName).CheckResult();
-        if (desc.GenerateMipmaps)
+        // The initial data of a texture is ordered by mip level, then layer. An image is ordered by
+        // layer, then mip level, so its layers are uploaded one by one when that makes a difference.
+        bool uploadLayers = image.Description.ArraySize > 1 && image.Description.MipLevels > 1;
+        var desc = BuildTextureDesc(
+            image,
+            includeData: !uploadLayers,
+            generateMipmaps: generateMipmaps
+        );
+        // The mipmaps are generated below, so the context must not do it on the calling thread
+        bool needsMipmaps = desc.GenerateMipmaps;
+        desc.GenerateMipmaps = false;
+        ThrowOnFailure(context.CreateTexture(desc, out var texture, debugName), "create");
+        try
         {
-            // Defer generation to the render thread when a scheduler is provided; otherwise
-            // generate inline (e.g. when called directly outside the engine render path).
-            if (scheduleMipmapGeneration is not null)
-                scheduleMipmapGeneration(texture.Handle);
-            else
-                context.GenerateMipmap(texture.Handle, out _);
+            if (uploadLayers)
+            {
+                for (int layer = 0; layer < image.Description.ArraySize; layer++)
+                {
+                    var (range, data, size) = GetLayer(image, layer);
+                    ThrowOnFailure(
+                        context.Upload(texture.Handle, range, data, (size_t)size),
+                        "upload"
+                    );
+                }
+            }
+            if (needsMipmaps)
+            {
+                // Defer generation to the render thread when a scheduler is provided; otherwise
+                // generate inline (e.g. when called directly outside the engine render path).
+                if (scheduleMipmapGeneration is not null)
+                    scheduleMipmapGeneration(texture.Handle);
+                else
+                    context.GenerateMipmap(texture.Handle, out _);
+            }
+        }
+        catch
+        {
+            texture.Dispose();
+            throw;
         }
         return texture;
+    }
+
+    // CheckResult only logs in Release builds, which would return an unusable texture
+    private static void ThrowOnFailure(ResultCode result, string operation)
+    {
+        if (result.HasError())
+            throw new InvalidOperationException($"Failed to {operation} the texture: {result}");
     }
 
     /// <summary>
@@ -83,11 +120,7 @@ public static class TextureCreator
         Action<TextureHandle>? scheduleMipmapGeneration = null
     )
     {
-        var image =
-            Image.Load(stream)
-            ?? throw new InvalidOperationException(
-                "Failed to load image from stream: no registered loader could decode the data"
-            );
+        var image = Image.LoadOrThrow(stream);
         using (image)
         {
             return CreateTexture(context, image, generateMipmaps, debugName, scheduleMipmapGeneration);
@@ -121,9 +154,11 @@ public static class TextureCreator
     /// <returns>
     /// An <see cref="AsyncUploadHandle{TextureHandle}"/> that completes when both the pixel upload
     /// and, if <paramref name="generateMipmaps"/> is <c>true</c>, mipmap generation have finished.
+    /// When it fails, the texture is disposed and the returned texture handle is empty.
     /// </returns>
     /// <exception cref="InvalidOperationException">
-    /// Thrown when <paramref name="image"/>'s format is <see cref="Format.Invalid"/>.
+    /// Thrown when <paramref name="image"/>'s format is <see cref="Format.Invalid"/>, or when the
+    /// texture cannot be created.
     /// </exception>
     public static AsyncUploadHandle<TextureHandle> CreateTextureAsync(
         IContext context,
@@ -145,78 +180,35 @@ public static class TextureCreator
 
         // Create texture without initial data
         var desc = BuildTextureDesc(image, includeData: false, generateMipmaps: generateMipmaps);
-        context.CreateTexture(desc, out var texture, debugName).CheckResult();
-        var handle = texture.Handle;
+        ThrowOnFailure(context.CreateTexture(desc, out var texture, debugName), "create");
 
-        // Upload pixel data for each array slice and mip level
-        var desc2 = image.Description;
-        int d = desc2.Depth;
-        for (int arrayIndex = 0; arrayIndex < desc2.ArraySize; arrayIndex++)
+        var uploadHandle = UploadOrDispose(
+            context,
+            image,
+            texture,
+            desc.GenerateMipmaps,
+            scheduleMipmapGeneration
+        );
+        // The caller only gets the handle, so a texture that failed to upload is disposed here
+        if (!uploadHandle.IsCompleted)
         {
-            int depth = d;
-            for (int level = 0; level < desc2.MipLevels; level++)
-            {
-                for (int zSlice = 0; zSlice < depth; zSlice++)
+            var checkedHandle = new AsyncUploadHandle<TextureHandle>();
+            uploadHandle.Task.ContinueWith(
+                t =>
                 {
-                    var pb = image.GetPixelBuffer(
-                        desc2.Dimension == TextureDimension.Texture3D ? zSlice : arrayIndex,
-                        level
-                    );
-
-                    var range = new TextureRangeDesc
-                    {
-                        Offset = new Offset3D(
-                            0,
-                            0,
-                            desc2.Dimension == TextureDimension.Texture3D ? zSlice : 0
-                        ),
-                        Layer =
-                            desc2.Dimension == TextureDimension.Texture3D ? 0u : (uint)arrayIndex,
-                        NumLayers = 1,
-                        MipLevel = (uint)level,
-                        NumMipLevels = 1,
-                        Dimensions = new Dimensions((uint)pb.Width, (uint)pb.Height, 1),
-                    };
-
-                    // Copy pixel buffer data into a managed byte array for the async upload
-                    var pixelData = new byte[pb.BufferStride];
-                    unsafe
-                    {
-                        System.Runtime.InteropServices.Marshal.Copy(
-                            pb.DataPointer,
-                            pixelData,
-                            0,
-                            pb.BufferStride
-                        );
-                    }
-
-                    // The last upload returns the handle we care about
-                    var uploadHandle = context.UploadAsync<byte>(
-                        in handle,
-                        range,
-                        pixelData,
-                        (size_t)pixelData.Length
-                    );
-
-                    bool isLast =
-                        arrayIndex == desc2.ArraySize - 1
-                        && level == desc2.MipLevels - 1
-                        && zSlice == depth - 1;
-
-                    if (isLast)
-                    {
-                        return desc.GenerateMipmaps
-                            ? ChainMipmapGeneration(context, uploadHandle, handle, scheduleMipmapGeneration)
-                            : uploadHandle;
-                    }
-                }
-                if (depth > 1)
-                    depth >>= 1;
-            }
+                    var (result, handle) = DisposeOnFailure(t.Result.Result, texture);
+                    checkedHandle.Complete(result, handle);
+                },
+                TaskScheduler.Default
+            );
+            return checkedHandle;
         }
-
-        // Fallback: return a completed handle (should not reach here for valid images)
-        return AsyncUploadHandle<TextureHandle>.CreateCompleted(ResultCode.Ok, handle);
+        if (uploadHandle.Result == ResultCode.Ok)
+        {
+            return uploadHandle;
+        }
+        var (failure, noHandle) = DisposeOnFailure(uploadHandle.Result, texture);
+        return AsyncUploadHandle<TextureHandle>.CreateCompleted(failure, noHandle);
     }
 
     /// <summary>
@@ -276,13 +268,14 @@ public static class TextureCreator
         // when mipmap generation applies. ResolveMipLevelCount is the single source of truth, so
         // this should never diverge under normal operation; on a mismatch, abort before any GPU
         // allocation and surface a mip-level-count-mismatch result. (Req 7.4)
-        bool generatesMipChain = generateMipmaps && imageDesc.MipLevels == 1;
+        bool generatesMipChain = NeedsMipmapGeneration(imageDesc, generateMipmaps);
         if (generatesMipChain)
         {
             uint resolvedMipLevels = ResolveMipLevelCount(imageDesc, generateMipmaps);
             uint formulaMipLevels = (uint)PitchCalculator.CountMips(
                 imageDesc.Width,
-                imageDesc.Height
+                imageDesc.Height,
+                imageDesc.Depth
             );
             if (resolvedMipLevels != formulaMipLevels)
             {
@@ -300,69 +293,15 @@ public static class TextureCreator
             texture?.Dispose();
             return (createResult, TextureResource.Null, null!);
         }
-        var handle = texture.Handle;
 
-        // Upload pixel data for each array slice and mip level
-        var desc2 = image.Description;
-        int d = desc2.Depth;
-        AsyncUploadHandle<TextureHandle> lastUploadHandle =
-            AsyncUploadHandle<TextureHandle>.CreateCompleted(ResultCode.Ok, handle);
-
-        for (int arrayIndex = 0; arrayIndex < desc2.ArraySize; arrayIndex++)
-        {
-            int depth = d;
-            for (int level = 0; level < desc2.MipLevels; level++)
-            {
-                for (int zSlice = 0; zSlice < depth; zSlice++)
-                {
-                    var pb = image.GetPixelBuffer(
-                        desc2.Dimension == TextureDimension.Texture3D ? zSlice : arrayIndex,
-                        level
-                    );
-
-                    var range = new TextureRangeDesc
-                    {
-                        Offset = new Offset3D(
-                            0,
-                            0,
-                            desc2.Dimension == TextureDimension.Texture3D ? zSlice : 0
-                        ),
-                        Layer =
-                            desc2.Dimension == TextureDimension.Texture3D ? 0u : (uint)arrayIndex,
-                        NumLayers = 1,
-                        MipLevel = (uint)level,
-                        NumMipLevels = 1,
-                        Dimensions = new Dimensions((uint)pb.Width, (uint)pb.Height, 1),
-                    };
-
-                    var pixelData = new byte[pb.BufferStride];
-                    unsafe
-                    {
-                        System.Runtime.InteropServices.Marshal.Copy(
-                            pb.DataPointer,
-                            pixelData,
-                            0,
-                            pb.BufferStride
-                        );
-                    }
-
-                    lastUploadHandle = context.UploadAsync<byte>(
-                        in handle,
-                        range,
-                        pixelData,
-                        (size_t)pixelData.Length
-                    );
-                }
-                if (depth > 1)
-                    depth >>= 1;
-            }
-        }
-
-        var finalHandle = desc.GenerateMipmaps
-            ? ChainMipmapGeneration(context, lastUploadHandle, handle, scheduleMipmapGeneration)
-            : lastUploadHandle;
-
-        return (ResultCode.Ok, texture, finalHandle);
+        var uploadHandle = UploadOrDispose(
+            context,
+            image,
+            texture,
+            desc.GenerateMipmaps,
+            scheduleMipmapGeneration
+        );
+        return (ResultCode.Ok, texture, uploadHandle);
     }
 
     /// <summary>
@@ -395,11 +334,7 @@ public static class TextureCreator
             );
         }
 
-        var image =
-            Image.Load(stream)
-            ?? throw new InvalidOperationException(
-                "Failed to load image from stream: no registered loader could decode the data"
-            );
+        var image = Image.LoadOrThrow(stream);
         // Note: image is disposed after the async upload is initiated.
         // The pixel data is copied into managed arrays in CreateTextureAsync before disposal.
         using (image)
@@ -471,16 +406,129 @@ public static class TextureCreator
     /// <param name="desc">The source image description.</param>
     /// <param name="generateMipmaps">Whether automatic mipmap generation was requested.</param>
     /// <returns>
-    /// The full mip chain count (<c>PitchCalculator.CountMips(width, height)</c>, equal to
-    /// <c>1 + floor(log2(max(width, height)))</c>) when <paramref name="generateMipmaps"/> is true
-    /// and the source has a single mip level; otherwise the source mip-level count.
+    /// The full mip chain count (<c>PitchCalculator.CountMips(width, height, depth)</c>, equal to
+    /// <c>1 + floor(log2(max(width, height, depth)))</c>) when mipmaps are generated, see
+    /// <see cref="NeedsMipmapGeneration"/>; otherwise the source mip-level count.
     /// </returns>
     internal static uint ResolveMipLevelCount(in ImageDescription desc, bool generateMipmaps)
     {
-        bool needsGenerate = generateMipmaps && desc.MipLevels == 1;
-        return needsGenerate
-            ? (uint)PitchCalculator.CountMips(desc.Width, desc.Height)
+        return NeedsMipmapGeneration(desc, generateMipmaps)
+            ? (uint)PitchCalculator.CountMips(desc.Width, desc.Height, desc.Depth)
             : (uint)desc.MipLevels;
+    }
+
+    /// <summary>
+    /// Whether mipmaps are generated: they were requested and the source has a single mip level.
+    /// Compressed images are excluded because the GPU cannot generate their mipmaps, which would leave
+    /// the additional mip levels uninitialized.
+    /// </summary>
+    private static bool NeedsMipmapGeneration(in ImageDescription desc, bool generateMipmaps) =>
+        generateMipmaps && desc.MipLevels == 1 && !desc.Format.IsCompressedFormat();
+
+    /// <summary>
+    /// Gets the data of an array layer, which contains all of its mip levels.
+    /// </summary>
+    private static (TextureRangeDesc Range, nint Data, int Size) GetLayer(Image image, int layer)
+    {
+        var desc = image.Description;
+        // All layers have the same layout and follow each other without gaps
+        int size = image.TotalSizeInBytes / desc.ArraySize;
+        var range = new TextureRangeDesc
+        {
+            Layer = (uint)layer,
+            NumLayers = 1,
+            MipLevel = 0,
+            NumMipLevels = (uint)desc.MipLevels,
+            Dimensions = new Dimensions((uint)desc.Width, (uint)desc.Height, (uint)desc.Depth),
+        };
+        return (range, image.DataPointer + ((nint)layer * size), size);
+    }
+
+    /// <summary>
+    /// Starts the upload of all layers, followed by the mipmap generation. The texture is disposed when
+    /// the upload cannot be started, for example because there is not enough memory.
+    /// </summary>
+    private static AsyncUploadHandle<TextureHandle> UploadOrDispose(
+        IContext context,
+        Image image,
+        TextureResource texture,
+        bool generateMipmaps,
+        Action<TextureHandle>? scheduleMipmapGeneration
+    )
+    {
+        try
+        {
+            var uploadHandle = UploadLayersAsync(context, image, texture.Handle);
+            return generateMipmaps
+                ? ChainMipmapGeneration(
+                    context,
+                    uploadHandle,
+                    texture.Handle,
+                    scheduleMipmapGeneration
+                )
+                : uploadHandle;
+        }
+        catch
+        {
+            texture.Dispose();
+            throw;
+        }
+    }
+
+    private static (ResultCode Result, TextureHandle Handle) DisposeOnFailure(
+        ResultCode result,
+        TextureResource texture
+    )
+    {
+        if (result == ResultCode.Ok)
+        {
+            return (result, texture.Handle);
+        }
+        texture.Dispose();
+        return (result, default);
+    }
+
+    /// <summary>
+    /// Uploads every array layer with a request of its own. A volume is a single request. The returned
+    /// handle completes after all of them, with the result of the first one that failed.
+    /// </summary>
+    private static AsyncUploadHandle<TextureHandle> UploadLayersAsync(
+        IContext context,
+        Image image,
+        TextureHandle handle
+    )
+    {
+        var uploads = new Task<(ResultCode Result, TextureHandle Handle)>[
+            image.Description.ArraySize
+        ];
+        for (int layer = 0; layer < image.Description.ArraySize; layer++)
+        {
+            var (range, data, size) = GetLayer(image, layer);
+            // The image can be disposed before the upload runs
+            var pixelData = new byte[size];
+            System.Runtime.InteropServices.Marshal.Copy(data, pixelData, 0, size);
+            var upload = context.UploadAsync<byte>(in handle, range, pixelData, (size_t)size);
+            if (uploads.Length == 1)
+            {
+                return upload;
+            }
+            uploads[layer] = upload.Task;
+        }
+
+        var combined = new AsyncUploadHandle<TextureHandle>();
+        Task.WhenAll(uploads)
+            .ContinueWith(
+                t =>
+                {
+                    var result = t.IsCompletedSuccessfully
+                        ? t.Result.Select(r => r.Result)
+                            .FirstOrDefault(r => r != ResultCode.Ok, ResultCode.Ok)
+                        : ResultCode.RuntimeError;
+                    combined.Complete(result, handle);
+                },
+                TaskScheduler.Default
+            );
+        return combined;
     }
 
     private static TextureDesc BuildTextureDesc(
@@ -490,7 +538,7 @@ public static class TextureCreator
     )
     {
         var desc = image.Description;
-        bool needsGenerate = generateMipmaps && desc.MipLevels == 1;
+        bool needsGenerate = NeedsMipmapGeneration(desc, generateMipmaps);
         uint mipLevels = ResolveMipLevelCount(desc, generateMipmaps);
         var type = MapDimension(desc.Dimension);
         return new TextureDesc

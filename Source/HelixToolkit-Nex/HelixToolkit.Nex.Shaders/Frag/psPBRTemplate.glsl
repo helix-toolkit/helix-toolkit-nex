@@ -7,6 +7,7 @@
 #include "HxHeaders/PBRProperties.glsl"
 #include "HxHeaders/HeaderPackEntity.glsl"
 #include "HxHeaders/Atmosphere.glsl"
+#include "HxHeaders/ShadowSampling.glsl"
 
 layout(location = 0) in vec3 fragWorldPos;
 layout(location = 1) in flat uint materialId;
@@ -302,6 +303,19 @@ vec4 applyAtmosphere(in vec4 color) {
     return color;
 }
 
+// Receiver normal for shadow sampling: the interpolated vertex normal, facing the viewer like
+// material.normal. Normal and bump maps are left out: they perturb the shading normal, not the plane
+// the shadow filter and normal-offset bias must follow, and would self-shadow textured surfaces.
+vec3 shadowReceiverNormal(in PBRMaterial material) {
+#if !defined(WIREFRAME_PASS) && !defined(EXCLUDE_MESH_PROPS)
+    vec3 n = normalize(fragNormal);
+    return gl_FrontFacing ? n : -n;
+#else
+    // Without mesh attributes material.normal is already the geometric normal.
+    return material.normal;
+#endif
+}
+
 vec4 forwardPlusLighting(in PBRMaterial material)
 {
     // Forward+ tiled lighting
@@ -403,6 +417,9 @@ vec4 forwardPlusLighting(in PBRMaterial material)
         for (uint i = 0; i < dirLightBuf.value.lightCount; ++i) {
             Light dirLight = DirectionLightToLight(dirLightBuf.value.lights[i]);
             atmosphereTintSunLight(dirLight, i);
+            if (i == fpConst.shadow.lightIndex) {
+                dirLight.intensity *= computeDirectionalShadow(fpConst.shadow, fpConst.view, fragWorldPos, shadowReceiverNormal(material), dirLight.direction);
+            }
 #ifdef TRANSPARENT_PASS
             finalC += hasTransmission
                 ? calculatePBRLightingTransmissive(material, dirLight, fragWorldPos, viewDir, transmissionScale)

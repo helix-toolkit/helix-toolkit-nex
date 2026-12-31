@@ -45,7 +45,10 @@ public class LineNode : Node
         get => Entity.Get<LineDrawInfo>().Geometry;
         set
         {
-            Entity.Update<LineDrawInfo>((ref LineDrawInfo comp) => comp.Geometry = value);
+            Entity.Update(
+                value,
+                static (ref LineDrawInfo comp, Geometry? v) => comp.Geometry = v
+            );
         }
     }
 
@@ -57,7 +60,10 @@ public class LineNode : Node
         get => Entity.Get<LineDrawInfo>().LineColor;
         set
         {
-            Entity.Update<LineDrawInfo>((ref LineDrawInfo comp) => comp.LineColor = value);
+            Entity.Update(
+                value,
+                static (ref LineDrawInfo comp, Color4 v) => comp.LineColor = v
+            );
         }
     }
 
@@ -70,7 +76,10 @@ public class LineNode : Node
         get => Entity.Get<LineDrawInfo>().LineThickness;
         set
         {
-            Entity.Update<LineDrawInfo>((ref LineDrawInfo comp) => comp.LineThickness = value);
+            Entity.Update(
+                value,
+                static (ref LineDrawInfo comp, float v) => comp.LineThickness = v
+            );
         }
     }
 
@@ -83,7 +92,10 @@ public class LineNode : Node
         get => Entity.Get<LineDrawInfo>().RenderSpace;
         set
         {
-            Entity.Update<LineDrawInfo>((ref LineDrawInfo comp) => comp.RenderSpace = value);
+            Entity.Update(
+                value,
+                static (ref LineDrawInfo comp, RenderSpace v) => comp.RenderSpace = v
+            );
         }
     }
 
@@ -95,7 +107,10 @@ public class LineNode : Node
         get => Entity.Get<LineDrawInfo>().Cap;
         set
         {
-            Entity.Update<LineDrawInfo>((ref LineDrawInfo comp) => comp.Cap = value);
+            Entity.Update(
+                value,
+                static (ref LineDrawInfo comp, LineCap v) => comp.Cap = v
+            );
         }
     }
 
@@ -108,7 +123,10 @@ public class LineNode : Node
         get => Entity.Get<LineDrawInfo>().Join;
         set
         {
-            Entity.Update<LineDrawInfo>((ref LineDrawInfo comp) => comp.Join = value);
+            Entity.Update(
+                value,
+                static (ref LineDrawInfo comp, LineJoin v) => comp.Join = v
+            );
         }
     }
 
@@ -120,31 +138,40 @@ public class LineNode : Node
         get => Entity.Get<LineDrawInfo>().MiterLimit;
         set
         {
-            Entity.Update<LineDrawInfo>((ref LineDrawInfo comp) => comp.MiterLimit = value);
+            Entity.Update(
+                value,
+                static (ref LineDrawInfo comp, float v) => comp.MiterLimit = v
+            );
         }
     }
 
     /// <summary>
-    /// Gets or sets the index of the bindless texture used when rendering the line.
+    /// Gets or sets the bindless texture used when rendering the line.
     /// </summary>
-    public uint TextureIndex
+    public TextureRef Texture
     {
-        get => Entity.Get<LineDrawInfo>().TextureIndex;
+        get => Entity.Get<LineDrawInfo>().Texture;
         set
         {
-            Entity.Update<LineDrawInfo>((ref LineDrawInfo comp) => comp.TextureIndex = value);
+            Entity.Update(
+                value,
+                static (ref LineDrawInfo comp, TextureRef v) => comp.Texture = v
+            );
         }
     }
 
     /// <summary>
-    /// Gets or sets the index of the bindless sampler used when rendering the line.
+    /// Gets or sets the bindless sampler used when rendering the line.
     /// </summary>
-    public uint SamplerIndex
+    public SamplerRef Sampler
     {
-        get => Entity.Get<LineDrawInfo>().SamplerIndex;
+        get => Entity.Get<LineDrawInfo>().Sampler;
         set
         {
-            Entity.Update<LineDrawInfo>((ref LineDrawInfo comp) => comp.SamplerIndex = value);
+            Entity.Update(
+                value,
+                static (ref LineDrawInfo comp, SamplerRef v) => comp.Sampler = v
+            );
         }
     }
 
@@ -156,7 +183,10 @@ public class LineNode : Node
         get => Entity.Get<LineDrawInfo>().LineMaterialTypeName;
         set
         {
-            Entity.Update<LineDrawInfo>((ref LineDrawInfo comp) => comp.LineMaterialTypeName = value ?? string.Empty);
+            Entity.Update(
+                value,
+                static (ref LineDrawInfo comp, string? v) => comp.LineMaterialTypeName = v ?? string.Empty
+            );
         }
     }
 
@@ -168,7 +198,10 @@ public class LineNode : Node
         get => Entity.Get<LineDrawInfo>().Hitable;
         set
         {
-            Entity.Update<LineDrawInfo>((ref LineDrawInfo comp) => comp.Hitable = value);
+            Entity.Update(
+                value,
+                static (ref LineDrawInfo comp, bool v) => comp.Hitable = v
+            );
         }
     }
 
@@ -180,7 +213,10 @@ public class LineNode : Node
         get => Entity.Get<LineDrawInfo>().Cullable;
         set
         {
-            Entity.Update<LineDrawInfo>((ref LineDrawInfo comp) => comp.Cullable = value);
+            Entity.Update(
+                value,
+                static (ref LineDrawInfo comp, bool v) => comp.Cullable = v
+            );
         }
     }
 

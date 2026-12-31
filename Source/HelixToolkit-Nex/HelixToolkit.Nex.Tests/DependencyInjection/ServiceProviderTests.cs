@@ -34,7 +34,7 @@ public sealed class ServiceProviderTests
         var services = new ServiceCollection();
         var provider = services.BuildServiceProvider();
 
-        var exception = Assert.ThrowsException<InvalidOperationException>(() =>
+        var exception = Assert.ThrowsExactly<InvalidOperationException>(() =>
         {
             provider.GetRequiredService(typeof(IDisposable));
         });
@@ -225,7 +225,7 @@ public sealed class ServiceProviderTests
         services.AddSingleton<ServiceWithValueTypeDependency>();
         var provider = services.BuildServiceProvider();
 
-        var exception = Assert.ThrowsException<InvalidOperationException>(() =>
+        var exception = Assert.ThrowsExactly<InvalidOperationException>(() =>
         {
             provider.GetService<ServiceWithValueTypeDependency>();
         });
@@ -384,7 +384,7 @@ public sealed class ServiceProviderTests
         services.AddSingleton<ServiceWithPrivateConstructor>();
         var provider = services.BuildServiceProvider();
 
-        var exception = Assert.ThrowsException<InvalidOperationException>(() =>
+        var exception = Assert.ThrowsExactly<InvalidOperationException>(() =>
         {
             provider.GetService<ServiceWithPrivateConstructor>();
         });
@@ -410,7 +410,7 @@ public sealed class ServiceProviderTests
         var services = new ServiceCollection();
         var provider = services.BuildServiceProvider();
 
-        var exception = Assert.ThrowsException<InvalidOperationException>(() =>
+        var exception = Assert.ThrowsExactly<InvalidOperationException>(() =>
         {
             provider.GetRequiredService<ITestService>();
         });

@@ -10,6 +10,22 @@ public interface IResourceManager : IInitializable
     IContext Context { get; }
 
     /// <summary>
+    /// Gets the formats of the render targets shared by the render nodes and materials.
+    /// </summary>
+    RenderTargetFormats RenderTargetFormats { get; }
+
+    /// <summary>
+    /// Gets the event channel of the engine. Changes of its geometries, materials and instancings are
+    /// published here, unless a custom manager brings its own channel.
+    /// </summary>
+    EventChannel Events { get; }
+
+    /// <summary>
+    /// Dispatches the queued events of <see cref="Events"/> and of the managers with their own channel.
+    /// </summary>
+    void ProcessEvents();
+
+    /// <summary>
     /// Gets the material manager used to access and manage materials within the system.
     /// </summary>
     IPBRMaterialManager PBRMaterialManager { get; }

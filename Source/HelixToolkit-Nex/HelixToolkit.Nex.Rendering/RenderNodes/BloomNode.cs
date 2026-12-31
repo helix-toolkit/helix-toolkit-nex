@@ -81,6 +81,12 @@ public sealed class BloomNode : RenderNode
         return CreatePipelines().CheckResult() == ResultCode.Ok;
     }
 
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        return CreatePipelines() == ResultCode.Ok;
+    }
+
     protected override void OnTeardown()
     {
         _brightnessPipeline.Dispose();
@@ -232,6 +238,12 @@ public sealed class BloomNode : RenderNode
                 ),
             dependsOnScreenSize: true
         );
+        // Every node that uses the group registers it, so that no node depends on another one's presence.
+        graph.AddPingPongGroup(
+            PingPongGroups.ColorF16,
+            SystemBufferNames.TextureColorF16A,
+            SystemBufferNames.TextureColorF16B
+        );
         graph.AddPingPongPass(
             RenderStage.Bloom,
             nameof(BloomNode),
@@ -344,15 +356,27 @@ public sealed class BloomNode : RenderNode
             "Bloom_Fragment"
         );
 
-        _brightnessPipeline = CreateStagePipeline(
-            vs,
-            fs,
-            BloomMode.BrightnessExtract,
-            "Bloom_BrightnessExtract"
+        Disposer.Replace(
+            ref _brightnessPipeline,
+            CreateStagePipeline(
+                vs,
+                fs,
+                BloomMode.BrightnessExtract,
+                "Bloom_BrightnessExtract"
+            )
         );
-        _blurHPipeline = CreateStagePipeline(vs, fs, BloomMode.BlurHorizontal, "Bloom_BlurH");
-        _blurVPipeline = CreateStagePipeline(vs, fs, BloomMode.BlurVertical, "Bloom_BlurV");
-        _compositePipeline = CreateStagePipeline(vs, fs, BloomMode.Composite, "Bloom_Composite");
+        Disposer.Replace(
+            ref _blurHPipeline,
+            CreateStagePipeline(vs, fs, BloomMode.BlurHorizontal, "Bloom_BlurH")
+        );
+        Disposer.Replace(
+            ref _blurVPipeline,
+            CreateStagePipeline(vs, fs, BloomMode.BlurVertical, "Bloom_BlurV")
+        );
+        Disposer.Replace(
+            ref _compositePipeline,
+            CreateStagePipeline(vs, fs, BloomMode.Composite, "Bloom_Composite")
+        );
 
         if (
             !_brightnessPipeline.Valid

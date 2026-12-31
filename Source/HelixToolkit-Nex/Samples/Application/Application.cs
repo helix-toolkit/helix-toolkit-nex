@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using SDL3;
 using Vortice.Vulkan;
@@ -18,7 +19,7 @@ public abstract class Application : IDisposable
 {
     private static readonly ILogger _logger = LogManager.Create<Application>();
 
-    private readonly bool _closeRequested = false;
+    private bool _closeRequested;
     private bool _disposedValue;
 
     protected Application(ApplicationConfig? config = null)
@@ -57,6 +58,15 @@ public abstract class Application : IDisposable
 
     protected virtual void OnTick() { }
 
+    /// <summary>
+    /// Called when the user closes the window. May be called again for the same request.
+    /// </summary>
+    /// <returns><c>false</c> to keep running, for example to ask about unsaved changes.</returns>
+    protected virtual bool OnClosing() => true;
+
+    /// <summary>Ends <see cref="Run"/> without calling <see cref="OnClosing"/>.</summary>
+    protected void Close() => _closeRequested = true;
+
     public unsafe void Run()
     {
         Initialize();
@@ -69,19 +79,19 @@ public abstract class Application : IDisposable
             SDL_Event evt;
             while (SDL_PollEvent(&evt))
             {
-                if (evt.type == SDL_EventType.Quit)
-                {
-                    running = false;
-                    break;
-                }
-
                 if (
-                    evt.type == SDL_EventType.WindowCloseRequested
-                    && evt.window.windowID == MainWindow.Id
+                    evt.type == SDL_EventType.Quit
+                    || (
+                        evt.type == SDL_EventType.WindowCloseRequested
+                        && evt.window.windowID == MainWindow.Id
+                    )
                 )
                 {
-                    running = false;
-                    break;
+                    if (OnClosing())
+                    {
+                        running = false;
+                        break;
+                    }
                 }
                 else if (
                     evt.type == SDL_EventType.WindowHidden
@@ -132,6 +142,10 @@ public abstract class Application : IDisposable
                 else if (evt.type == SDL_EventType.KeyUp)
                 {
                     OnKeyUp(evt.key.scancode);
+                }
+                else if (evt.type == SDL_EventType.TextInput)
+                {
+                    OnTextInput(Marshal.PtrToStringUTF8((nint)evt.text.text) ?? string.Empty);
                 }
                 else
                 {
@@ -189,6 +203,11 @@ public abstract class Application : IDisposable
     protected virtual void OnKeyDown(SDL_Scancode scancode, bool repeat) { }
 
     protected virtual void OnKeyUp(SDL_Scancode scancode) { }
+
+    /// <summary>
+    /// Called with the characters typed by the user. Requires <c>SDL_StartTextInput</c>.
+    /// </summary>
+    protected virtual void OnTextInput(string text) { }
 
     protected VkSurfaceKHR CreateSurface(VkInstance instance)
     {

@@ -8,7 +8,10 @@ public enum GeometryChangeOp
     Removed,
 }
 
-public readonly struct GeometryUpdatedEvent(uint geometryId, GeometryChangeOp changeType) : IEvent
+public readonly struct GeometryUpdatedEvent(
+    uint geometryId,
+    GeometryChangeOp changeType
+) : IEvent
 {
     public readonly uint GeometryId { get; } = geometryId;
     public readonly GeometryChangeOp ChangeType { get; } = changeType;
@@ -19,6 +22,12 @@ public readonly struct GeometryUpdatedEvent(uint geometryId, GeometryChangeOp ch
 /// </summary>
 public interface IGeometryManager : IDisposable
 {
+    /// <summary>
+    /// Gets the channel this manager publishes its events to. A manager that wraps another one must
+    /// return the channel of the wrapped manager, otherwise the engine misses its changes.
+    /// </summary>
+    EventChannel Events { get; }
+
     /// <summary>
     /// Gets a read-only list of pool entries containing geometry resources.
     /// </summary>
@@ -48,7 +57,9 @@ public interface IGeometryManager : IDisposable
     /// <param name="geometry">The geometry to add. Must not already belong to a manager.</param>
     /// <returns>
     /// A <see cref="Task{T}"/> whose result is a <c>(bool Success, Handle<GeometryResourceType>)</c> tuple.
-    /// <c>Success</c> is <see langword="false"/> if the geometry already belongs to another manager.
+    /// <c>Success</c> is <see langword="false"/> if the geometry already belongs to another manager, was
+    /// removed meanwhile, or its upload failed. After a failed upload the geometry does not belong to the
+    /// manager and can be added again.
     /// </returns>
     Task<(bool Success, Handle<GeometryResourceType>)> AddAsync(Geometry geometry);
 
@@ -82,6 +93,39 @@ public interface IGeometryManager : IDisposable
     /// <param name="ctx">The write context used to transfer index data. Must be a valid and writable context.</param>
     /// <returns><see langword="true"/> if all static mesh indices are successfully uploaded; otherwise, <see langword="false"/>.</returns>
     bool UploadStaticMeshIndices(ref SafeWriteContext ctx);
+
+    /// <summary>
+    /// Packs the indices of all static geometries into <paramref name="buffer"/>, resizing it as needed,
+    /// and assigns their <see cref="Geometry.IndexOffset"/>. Offsets assigned earlier may change.
+    /// </summary>
+    /// <param name="buffer">The host-visible shared index buffer.</param>
+    /// <returns><see cref="ResultCode.Ok"/> when all indices were written.</returns>
+    ResultCode UploadStaticMeshIndices(ElementBuffer<uint> buffer)
+    {
+        var written = true;
+        var result = buffer.WriteDynamic(
+            TotalStaticIndexCount,
+            ctx => written = UploadStaticMeshIndices(ref ctx)
+        );
+        return result == ResultCode.Ok && !written ? ResultCode.RuntimeError : result;
+    }
+
+    /// <summary>
+    /// Finishes completed asynchronous buffer uploads and uploads the buffers of all geometries that
+    /// changed. Called by the render loop once per frame.
+    /// </summary>
+    /// <param name="context">The graphics context used to create and fill the buffers.</param>
+    void UpdateDirtyBuffers(IContext context)
+    {
+        foreach (var geometry in this)
+        {
+            geometry.TryCompletePendingBufferUpdate();
+            if (geometry.BufferDirty != GeometryBufferType.None && !geometry.HasPendingBufferUpdate)
+            {
+                geometry.UpdateBuffers(context);
+            }
+        }
+    }
 
     /// <summary>
     /// Clears all geometries from the pool and disposes their resources.

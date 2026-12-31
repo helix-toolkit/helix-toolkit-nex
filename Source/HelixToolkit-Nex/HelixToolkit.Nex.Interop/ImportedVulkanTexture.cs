@@ -62,7 +62,7 @@ public sealed class ImportedVulkanTexture : IDisposable
             return;
         _disposed = true;
 
-        var device = _ctx.VkDevice;
+        var deviceApi = _ctx.DeviceApi;
 
         // Destroy the texture handle in the pool first (this disposes the VulkanImage wrapper,
         // which only destroys its own image views since isOwningVkImage = false).
@@ -72,26 +72,31 @@ public sealed class ImportedVulkanTexture : IDisposable
             _handle = TextureHandle.Null;
         }
 
-        // Now destroy the Vulkan resources we own.
-        unsafe
+        // Now destroy the Vulkan resources we own, unless the GPU still renders to them. Then it happens
+        // after the last submit, or never if the GPU hangs.
+        var (imageView, image, memory) = (_imageView, _image, _memory);
+        _imageView = VkImageView.Null;
+        _image = VkImage.Null;
+        _memory = VkDeviceMemory.Null;
+        _ctx.RunWhenUnused(() =>
         {
-            if (_imageView.IsNotNull)
+            unsafe
             {
-                VK.vkDestroyImageView(device, _imageView, null);
-                _imageView = VkImageView.Null;
-            }
+                if (imageView.IsNotNull)
+                {
+                    deviceApi.vkDestroyImageView(imageView, null);
+                }
 
-            if (_image.IsNotNull)
-            {
-                VK.vkDestroyImage(device, _image, null);
-                _image = VkImage.Null;
-            }
+                if (image.IsNotNull)
+                {
+                    deviceApi.vkDestroyImage(image, null);
+                }
 
-            if (_memory.IsNotNull)
-            {
-                VK.vkFreeMemory(device, _memory, null);
-                _memory = VkDeviceMemory.Null;
+                if (memory.IsNotNull)
+                {
+                    deviceApi.vkFreeMemory(memory, null);
+                }
             }
-        }
+        });
     }
 }

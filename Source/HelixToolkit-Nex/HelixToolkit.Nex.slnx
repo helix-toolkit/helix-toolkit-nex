@@ -20,12 +20,14 @@
     <Project Path="Samples/GraphicsAPI/MeshCulling/MeshCulling.csproj" />
     <Project Path="Samples/GraphicsAPI/RenderToCubeMap/RenderToCubeMap.csproj" />
     <Project Path="Samples/GraphicsAPI/RenderToCubeMapSinglePass/RenderToCubeMapSinglePass.csproj" />
+    <Project Path="Samples/GraphicsAPI/YuvTexture/YuvTexture.csproj" />
   </Folder>
   <Folder Name="/Samples/Integration/">
     <Project Path="Samples/Integration/Billboard/Billboard.csproj">
       <Build Solution="Debug|x64" Project="false" />
       <Build Solution="Debug|x86" Project="false" />
     </Project>
+    <Project Path="Samples/Integration/CrossSection/CrossSection.csproj" />
     <Project Path="Samples/Integration/DepthPrepassRenderer/DepthPrepassRenderer.csproj" />
     <Project Path="Samples/Integration/GizmoTest/GizmoTest.csproj" />
     <Project Path="Samples/Integration/gltfImporter/gltfImporter.csproj" />
@@ -36,8 +38,10 @@
     <Project Path="Samples/Integration/PBRTest/PBRTest.csproj" />
     <Project Path="Samples/Integration/PickingTest/PickingTest.csproj" />
     <Project Path="Samples/Integration/Points/Points.csproj" />
+    <Project Path="Samples/Integration/ShaderEditor/ShaderEditor.csproj" />
     <Project Path="Samples/Integration/TextureTest/TextureTest.csproj" />
     <Project Path="Samples/Integration/Transparent/Transparent.csproj" />
+    <Project Path="Samples/Integration/TwoEngines/TwoEngines.csproj" />
   </Folder>
   <Folder Name="/Samples/Interop/">
     <Project Path="Samples/Interop/InteropShared/InteropShared.csproj">
@@ -111,6 +115,7 @@
     <BuildType Solution="LinuxDebug|*" Project="Release" />
     <BuildType Solution="LinuxRelease|*" Project="Release" />
   </Project>
+  <Project Path="HelixToolkit.Nex.Material.Tests/HelixToolkit.Nex.Material.Tests.csproj" />
   <Project Path="HelixToolkit.Nex.Material/HelixToolkit.Nex.Material.csproj" />
   <Project Path="HelixToolkit.Nex.Maths.Tests/HelixToolkit.Nex.Maths.Tests.csproj" />
   <Project Path="HelixToolkit.Nex.Maths/HelixToolkit.Nex.Maths.csproj" />
@@ -123,7 +128,9 @@
   <Project Path="HelixToolkit.Nex.Shaders.Tests/HelixToolkit.Nex.Shaders.Tests.csproj" />
   <Project Path="HelixToolkit.Nex.Shaders/HelixToolkit.Nex.Shaders.csproj" />
   <Project Path="HelixToolkit.Nex.Tests/HelixToolkit.Nex.Tests.csproj" />
+  <Project Path="HelixToolkit.Nex.Textures.SkiaSharp/HelixToolkit.Nex.Textures.SkiaSharp.csproj" />
   <Project Path="HelixToolkit.Nex.Textures.Tests/HelixToolkit.Nex.Textures.Tests.csproj" />
+  <Project Path="HelixToolkit.Nex.Textures.Tiff/HelixToolkit.Nex.Textures.Tiff.csproj" />
   <Project Path="HelixToolkit.Nex.Textures/HelixToolkit.Nex.Textures.csproj" />
   <Project Path="HelixToolkit.Nex.WinUI/HelixToolkit.Nex.WinUI.csproj">
     <Build Solution="LinuxDebug|Any CPU" Project="false" />

@@ -14,7 +14,8 @@ public class PanZoomCameraController : ICameraController
     private float _lastPanY;
     private float _lastRotateX;
     private float _lastRotateY;
-    private float _panWorldPerPixel; // World units per pixel at the pan depth
+    private const float FallbackWorldPerPixel = 0.005f; // Per unit of depth, for unknown camera types
+    private float _panWorldPerPixel; // World units panned per pixel at the pan depth
 
     private float _yaw;
     private float _pitch;
@@ -38,9 +39,11 @@ public class PanZoomCameraController : ICameraController
     public float ViewportHeight { get; set; } = 1;
 
     /// <summary>
-    /// Gets or sets the pan sensitivity multiplier.
+    /// Gets or sets the pan sensitivity multiplier, applied to the world size of a pixel at the pan
+    /// depth. 1 (the default) keeps the panned point under the cursor, larger values pan faster and
+    /// 0 disables panning.
     /// </summary>
-    public float PanSensitivity { get; set; } = 0.005f;
+    public float PanSensitivity { get; set; } = 1f;
 
     /// <summary>
     /// Gets or sets the zoom sensitivity multiplier.
@@ -150,7 +153,7 @@ public class PanZoomCameraController : ICameraController
             panDepth = _distance;
         }
 
-        _panWorldPerPixel = ComputeWorldPerPixel(panDepth);
+        _panWorldPerPixel = ComputeWorldPerPixel(panDepth) * PanSensitivity;
     }
 
     /// <inheritdoc />
@@ -276,6 +279,7 @@ public class PanZoomCameraController : ICameraController
             return ortho.Width / MathF.Max(ViewportWidth, 1f);
         }
 
-        return PanSensitivity * depth;
+        // Unknown projection: a rough scale proportional to the depth
+        return FallbackWorldPerPixel * depth;
     }
 }

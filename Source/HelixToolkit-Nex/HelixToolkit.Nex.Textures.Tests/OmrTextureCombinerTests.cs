@@ -87,7 +87,7 @@ public class OmrTextureCombinerTests
     [TestMethod]
     public void AllConstant_NoDimensions_ThrowsArgumentException()
     {
-        Assert.ThrowsException<ArgumentException>(() => new OmrTextureCombiner().Combine());
+        Assert.ThrowsExactly<ArgumentException>(() => new OmrTextureCombiner().Combine());
     }
 
     /// <summary>
@@ -96,7 +96,7 @@ public class OmrTextureCombinerTests
     [TestMethod]
     public void NullSourceImage_ThrowsArgumentNullException()
     {
-        Assert.ThrowsException<ArgumentNullException>(() =>
+        Assert.ThrowsExactly<ArgumentNullException>(() =>
             new OmrTextureCombiner().WithOcclusion((Image)null!, ChannelComponent.R)
         );
     }
@@ -112,7 +112,7 @@ public class OmrTextureCombinerTests
         var combiner = new OmrTextureCombiner().WithOcclusion(source, ChannelComponent.R);
         source.Dispose();
 
-        Assert.ThrowsException<ObjectDisposedException>(() => combiner.Combine());
+        Assert.ThrowsExactly<ObjectDisposedException>(() => combiner.Combine());
     }
 
     /// <summary>
@@ -674,7 +674,7 @@ public class OmrTextureCombinerTests
     [TestMethod]
     public void InvertedImageChannel_Constructor_NullSource_ThrowsArgumentNullException()
     {
-        Assert.ThrowsException<ArgumentNullException>(() =>
+        Assert.ThrowsExactly<ArgumentNullException>(() =>
             new ChannelSource.InvertedImageChannel((Image)null!, ChannelComponent.R)
         );
     }
@@ -693,7 +693,7 @@ public class OmrTextureCombinerTests
     [TestMethod]
     public void WithRoughnessFromGloss_NullImage_ThrowsArgumentNullException()
     {
-        Assert.ThrowsException<ArgumentNullException>(() =>
+        Assert.ThrowsExactly<ArgumentNullException>(() =>
             new OmrTextureCombiner().WithRoughnessFromGloss((Image)null!, ChannelComponent.R)
         );
     }
@@ -705,7 +705,7 @@ public class OmrTextureCombinerTests
         var combiner = new OmrTextureCombiner().WithRoughnessFromGloss(image, ChannelComponent.R);
         image.Dispose();
 
-        Assert.ThrowsException<ObjectDisposedException>(() => combiner.Combine());
+        Assert.ThrowsExactly<ObjectDisposedException>(() => combiner.Combine());
     }
 
     [TestMethod]

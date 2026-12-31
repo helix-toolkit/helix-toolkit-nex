@@ -4,10 +4,14 @@ using HelixToolkit.Nex;
 using HelixToolkit.Nex.Graphics;
 using HelixToolkit.Nex.Graphics.Vulkan;
 using HelixToolkit.Nex.Sample.Application;
+using HelixToolkit.Nex.Textures;
 using ImGuiNET;
 using ImGuiTest;
 using Microsoft.Extensions.Logging;
 using SDL3;
+
+// The camera icon is a PNG image
+SkiaSharpCodec.Register();
 
 using var app = new App();
 app.Run();
@@ -51,6 +55,7 @@ internal class App : Application
             {
                 TerminateOnValidationError = true,
                 OnCreateSurface = CreateSurface,
+                ShaderCacheDirectory = Paths.ShaderCacheDir,
             },
             MainWindow.Instance,
             0

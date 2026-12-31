@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <OutputType>Exe</OutputType>
-        <TargetFramework>net9.0</TargetFramework>
+        <TargetFramework>net10.0</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <RootNamespace>HelixToolkit.Nex.Sample.GltfImporter</RootNamespace>
@@ -13,6 +13,7 @@
         <ProjectReference Include="..\..\..\HelixToolkit.Nex.Graphics.Vulkan\HelixToolkit.Nex.Graphics.Vulkan.csproj" />
         <ProjectReference Include="..\..\..\HelixToolkit.Nex.ImGui\HelixToolkit.Nex.ImGui.csproj" />
         <ProjectReference Include="..\..\..\HelixToolkit.Nex.glTF\HelixToolkit.Nex.glTF.csproj" />
+        <ProjectReference Include="..\..\..\HelixToolkit.Nex.Textures.SkiaSharp\HelixToolkit.Nex.Textures.SkiaSharp.csproj" />
         <ProjectReference Include="..\..\Application\Application.csproj" />
     </ItemGroup>
 </Project>

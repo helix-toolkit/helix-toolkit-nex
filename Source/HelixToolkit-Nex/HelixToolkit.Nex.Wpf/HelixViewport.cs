@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using HelixToolkit.Nex.Graphics.Vulkan;
 using HelixToolkit.Nex.Interop;
 using HelixToolkit.Nex.Interop.DirectX;
 using Microsoft.Extensions.Logging;
@@ -44,6 +45,23 @@ public partial class HelixViewport : FrameworkElement, IDisposable
     private long _lastTimestamp;
     private bool _sizeChanged = true;
 
+    /// <summary>
+    /// Set when the GPU hangs or the device is lost; nothing is rendered until another engine is assigned.
+    /// </summary>
+    private bool _engineFaulted;
+
+    /// <summary>
+    /// Gets a value indicating whether the current <see cref="Engine"/> can no longer render because the
+    /// GPU stopped responding or the device was lost. Assign a new engine to resume rendering.
+    /// </summary>
+    public bool IsEngineFaulted => _engineFaulted;
+
+    /// <summary>
+    /// Raised on the dispatcher, outside the render callback, after <see cref="IsEngineFaulted"/> became
+    /// <see langword="true"/>. The argument is the failure. Handlers can assign a new <see cref="Engine"/>.
+    /// </summary>
+    public event EventHandler<Exception>? EngineFaulted;
+
     public HelixViewport()
     {
         _lifecycle = new ViewportLifecycle<ViewportSession>(
@@ -69,9 +87,9 @@ public partial class HelixViewport : FrameworkElement, IDisposable
             && _lifecycle.Session is not null
             && Engine is not null
             && _d3dImage is { PixelWidth: > 0, PixelHeight: > 0 }
+            && TryWaitForIdle()
         )
         {
-            Engine.WaitForIdle();
             _d3dImage.Lock();
             _d3dImage.AddDirtyRect(
                 new Int32Rect(0, 0, _d3dImage.PixelWidth, _d3dImage.PixelHeight)
@@ -83,6 +101,54 @@ public partial class HelixViewport : FrameworkElement, IDisposable
             );
         }
         base.OnRender(drawingContext);
+    }
+
+    /// <summary>
+    /// Waits until the frame can be presented. D3DImage offers no GPU synchronization, so WPF may only
+    /// read the shared surface once the GPU has finished writing it.
+    /// </summary>
+    private bool TryWaitForIdle()
+    {
+        if (_engineFaulted)
+        {
+            return false;
+        }
+        try
+        {
+            Engine?.WaitForIdle();
+            return true;
+        }
+        catch (Exception error) when (VulkanFault.IsFatal(error))
+        {
+            HandleEngineFault(error);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Stops rendering with an engine whose GPU no longer completes work. The session is kept until the
+    /// engine is replaced or the viewport unloads.
+    /// </summary>
+    private void HandleEngineFault(Exception error)
+    {
+        if (_engineFaulted)
+        {
+            return;
+        }
+        _engineFaulted = true;
+        _logger.LogError(
+            error,
+            "The GPU stopped responding; halting rendering until a new Engine is assigned."
+        );
+        var engine = _engine;
+        Dispatcher.BeginInvoke(() =>
+        {
+            // Skip it when the engine was replaced in the meantime
+            if (_engineFaulted && ReferenceEquals(engine, _engine))
+            {
+                EngineFaulted?.Invoke(this, error);
+            }
+        });
     }
 
     private void SetEngine(Engine.Engine? engine)
@@ -113,6 +179,12 @@ public partial class HelixViewport : FrameworkElement, IDisposable
         Disposer.DisposeAndRemove(ref _renderContext);
         _renderArgs = null;
         _engine = engine;
+        if (_engineFaulted)
+        {
+            // The GPU reset that stopped the engine usually removed these devices as well
+            ReleaseDeviceResources();
+        }
+        _engineFaulted = false;
         if (_engine is null)
         {
             return;
@@ -139,10 +211,29 @@ public partial class HelixViewport : FrameworkElement, IDisposable
     }
 
     /// <summary>
+    /// Releases the D3D9 and D3D11 devices, so that the next session gets new ones. No session may exist.
+    /// </summary>
+    private void ReleaseDeviceResources()
+    {
+        var failures = new List<Exception>();
+        TryDispose(ref _d3d11Manager, failures);
+        TryDispose(ref _d3d9Manager, failures);
+        foreach (var failure in failures)
+        {
+            _logger.LogWarning(failure, "Failed to release a Direct3D device.");
+        }
+    }
+
+    /// <summary>
     /// Lazily creates the D3D9 and D3D11 devices retained across unload.
     /// </summary>
     private void EnsureDeviceResources()
     {
+        if (_d3d11Manager?.IsDeviceRemoved == true)
+        {
+            // Both devices are on the same adapter
+            ReleaseDeviceResources();
+        }
         if (_d3d9Manager is not null && _d3d11Manager is not null)
         {
             return;
@@ -198,6 +289,7 @@ public partial class HelixViewport : FrameworkElement, IDisposable
     {
         if (
             _engine is null
+            || _engineFaulted
             || _renderContext is null
             || _d3d9Manager is null
             || _d3d11Manager is null
@@ -233,7 +325,11 @@ public partial class HelixViewport : FrameworkElement, IDisposable
 
     private void OnCompositionRendering(object? sender, EventArgs e)
     {
-        if (_lifecycle.State != ViewportLifecycleState.Loaded || _renderArgs is null)
+        if (
+            _lifecycle.State != ViewportLifecycleState.Loaded
+            || _renderArgs is null
+            || _engineFaulted
+        )
             return;
 
         if (!_d3dImage.IsFrontBufferAvailable)
@@ -247,18 +343,26 @@ public partial class HelixViewport : FrameworkElement, IDisposable
 
         EnsureSize();
         var session = _lifecycle.Session;
-        if (
-            session is null
-            || !Render((float)ActualWidth, (float)ActualHeight, session.ImportedTexture.Handle)
-        )
+        if (session is null || _engineFaulted)
             return;
+        try
+        {
+            if (!Render((float)ActualWidth, (float)ActualHeight, session.ImportedTexture.Handle))
+                return;
+        }
+        catch (Exception error) when (VulkanFault.IsFatal(error))
+        {
+            HandleEngineFault(error);
+            return;
+        }
 
         if (session.RequiresCopy)
         {
+            // The Vulkan submission must finish before the D3D11 copy reads the NT texture.
+            if (!TryWaitForIdle())
+                return;
             try
             {
-                // The Vulkan submission must finish before the D3D11 copy reads the NT texture.
-                Engine?.WaitForIdle();
                 KeyedMutexCopyResult copyResult = session.CopyToBackBuffer();
                 if (copyResult == KeyedMutexCopyResult.Timeout)
                 {
@@ -337,10 +441,15 @@ public partial class HelixViewport : FrameworkElement, IDisposable
         if (!_sizeChanged || ActualWidth == 0 || ActualHeight == 0)
             return;
 
-        if (_lifecycle.State != ViewportLifecycleState.Loaded || Engine is null)
+        if (
+            _lifecycle.State != ViewportLifecycleState.Loaded
+            || Engine is null
+            || _engineFaulted
+        )
             return;
 
-        Engine.Context.Wait(default);
+        if (!TryWaitForIdle())
+            return;
         _lifecycle.Replace(() => CreateResources((uint)ActualWidth, (uint)ActualHeight));
         UpdateViewportSize((float)ActualWidth, (float)ActualHeight);
         _sizeChanged = false;
@@ -373,9 +482,23 @@ public partial class HelixViewport : FrameworkElement, IDisposable
         _activeDrag = ActiveDragAction.None;
         ResetPointerLocation();
 
-        if (_engine is not null)
+        // Waiting for a faulted engine would only run into the timeout again
+        if (_engine is not null && !_engineFaulted)
         {
-            Try(() => _engine.Context.Wait(default), failures);
+            try
+            {
+                _engine.Context.Wait(default);
+            }
+            catch (Exception error) when (VulkanFault.IsFatal(error))
+            {
+                // Not a failed cleanup: that would fault the lifecycle for good, and the viewport
+                // could not resume with a new engine.
+                HandleEngineFault(error);
+            }
+            catch (Exception error)
+            {
+                failures.Add(error);
+            }
         }
 
         // Detach the back buffer before releasing the surface because D3DImage retains

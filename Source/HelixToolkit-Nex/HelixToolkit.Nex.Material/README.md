@@ -23,6 +23,7 @@ This package plays a crucial role in the rendering pipeline, providing the neces
 | `CustomMaterialBuffer<T>` | Manages GPU-side storage buffers for custom material properties. |
 | `ICustomMaterialBuffer` | Interface for managing custom material buffers. |
 | `IPBRMaterialManager` | Interface for managing PBR materials and their pipelines. |
+| `IShaderReloadable` | Interface for managers that rebuild their render pipelines when shader files change. Implemented by the PBR, point, line, and billboard material managers. |
 | `PBRMaterialManager` | Implements `IPBRMaterialManager` for managing PBR materials. |
 | `PBRMaterialProperties` | Manages PBR material properties for a single material instance. |
 | `PBRTextureSlot` | Flags enum selecting which PBR texture slots are sampled with the second UV set (`TEXCOORD_1`). |
@@ -78,6 +79,21 @@ materialProperties.Albedo = new Color4(1, 0, 0, 1);
 materialProperties.Metallic = 0.5f;
 materialProperties.BumpScale = 1.0f;
 materialProperties.DisplaceScale = 0.5f;
+```
+
+### Creating the Material Property Manager with an Event Channel
+
+`PBRMaterialPropertyManager` takes an optional `EventChannel`. When no channel is supplied, the manager creates its own through `EventBus.CreateChannel`. Pass an existing channel, such as the engine's, to publish `MaterialPropsUpdatedEvent` on it.
+
+```csharp
+// The manager creates its own channel and exposes it through Events
+var propertyManager = new PBRMaterialPropertyManager();
+
+// Or publish material property events on a channel shared with the engine
+var sharedPropertyManager = new PBRMaterialPropertyManager(Engine.Events);
+
+// The channel that the manager publishes to
+EventChannel channel = sharedPropertyManager.Events;
 ```
 
 ### Selecting the Second UV Set for Texture Slots
@@ -153,10 +169,47 @@ commandBuffer.BindRenderPipeline(alphaMaskPipeline);
 // ... issue draw calls
 ```
 
+### Reloading Shaders
+
+The PBR, point, line, and billboard material managers implement `IShaderReloadable`. When shader files change, call `ReloadShaders` with the set of changed files. Each manager rebuilds the pipelines that depend on those files and returns a `ShaderReloadResult`. The manager disposes the previous pipelines after it replaces them. Calling `ReloadShaders` on a disposed manager throws `ObjectDisposedException`.
+
+```csharp
+// PBRMaterialManager exposes ReloadShaders directly
+ShaderReloadResult pbrResult = materialManager.ReloadShaders(changedFiles);
+
+// The point, line, and billboard managers are typed as their interfaces,
+// so access the reload contract through IShaderReloadable
+if (billboardManager is IShaderReloadable reloadableBillboards)
+{
+    ShaderReloadResult billboardResult = reloadableBillboards.ReloadShaders(changedFiles);
+}
+```
+
+### Overriding Pipeline Reload in a Custom PBR Material
+
+`PBRMaterial.OnReloadPipelines` is a `protected virtual` method that the manager calls, instead of `OnCreate`, when it rebuilds pipelines after a shader change. The default implementation builds the same pipelines as `OnCreate` and does not call `OnCreate`. Override `OnReloadPipelines` when `OnCreate` modifies the pipeline descriptions.
+
+```csharp
+public class MyPBRMaterial : PBRMaterial
+{
+    public MyPBRMaterial(string name) : base(name) { }
+
+    protected override bool OnReloadPipelines(
+        IContext context,
+        IList<RenderPipelineDesc> pipelineDescSets
+    )
+    {
+        // Apply the same description changes that OnCreate makes, then rebuild
+        return base.OnReloadPipelines(context, pipelineDescSets);
+    }
+}
+```
+
 ## Architecture Notes
 
 - **Design Patterns**: The package utilizes the Factory and Singleton patterns for material creation and management.
 - **Dependencies**: Relies on `HelixToolkit.Nex.Graphics` for rendering context and pipeline management, and `HelixToolkit.Nex.Shaders` for shader compilation and management.
+- **Events**: `IPBRMaterialPropertyManager.Events` is the channel for `MaterialPropsUpdatedEvent`, usually the channel of the engine (`Engine.Events`) instead of `EventBus.Instance`. Custom managers must implement it, and one that wraps another manager must return the channel of the wrapped manager.
 - **Integration**: Works with the HelixToolkit-Nex ECS and Render Graph systems to ensure efficient material management and rendering.
 
 The `HelixToolkit.Nex.Material` package is a vital component of the HelixToolkit-Nex engine, providing robust and flexible material management capabilities essential for advanced 3D rendering applications.

@@ -26,6 +26,10 @@ This package is integral to the HelixToolkit-Nex engine, facilitating the creati
 | `ShaderBuilder`               | Processes shader source code and includes necessary headers.                |
 | `ShaderCache`                 | Manages a cache of processed shader sources for efficient reuse.            |
 | `ShaderCompiler`              | High-level API for building shaders with automatic header inclusion.        |
+| `ShaderSources`               | Resolves the built-in GLSL files, from the embedded resources or from a source directory (`UseDirectory`). |
+| `ShaderSourceWatcher`         | Collects the GLSL files that change in a source directory.                  |
+| `ShaderDependencyTracker` / `IShaderReloadable` | Track the files used by the pipelines of an owner, and rebuild them when one changes. Used by shader hot reload, see the `HelixToolkit.Nex.Engine` README. |
+| `ShaderReloadResult`          | Enum returned by `IShaderReloadable.ReloadShaders` and `ShaderDependencyTracker.Reload`: `Unaffected`, `Reloaded`, or `Failed`. On `Failed`, the previous pipelines remain in use. |
 | `BillboardVertex`             | Struct for per-billboard input vertex data, now includes a `type` field for vertex type. |
 | `BillboardDrawData`           | Struct for per-visible-billboard data written by the compute shader, now includes a `type` field for vertex type. |
 | `BillboardDrawIndirectArgs`   | Struct for indirect draw arguments for DrawIndirect.                        |
@@ -40,6 +44,8 @@ This package is integral to the HelixToolkit-Nex engine, facilitating the creati
 | `EnvironmentMapPushConstants` | Struct for push constants for the environment map shader, newly added to support HDR environment cubemap rendering. |
 | `EnvironmentMapConstants`     | Struct containing parameters for environment map rendering, including cubemap index, intensity, blur, and rotation, plus a separate image-based-lighting source (`iblTexIndex`, `iblSamplerIndex`, `iblIntensity`, `iblRotationY`). |
 | `AtmosphereConstants`         | Struct containing sky atmosphere parameters (scattering coefficients, scale heights, sun, unit scale), nested in `FPConstants`. |
+| `ShadowConstants`             | Cascaded shadow map of one directional light (per-cascade light view-projections, splits, texel sizes, atlas/sampler indices, biases, soft-shadow filter radius and sample count, fade), nested in `FPConstants` as `shadow`. Sampled by `computeDirectionalShadow()` in `HxHeaders/ShadowSampling.glsl`. |
+| `CullingConstants`            | Frustum culling view constants (`HxHeaders/FrustumCullingCommon.glsl`). `shadowCastersOnly` makes shadow views cull draws flagged `DRAW_TYPE_NO_SHADOW_CAST` (`HxHeaders/DrawTypeCheck.glsl`). |
 | `SkyAtmospherePushConstants`  | Struct for push constants for the sky atmosphere background shader. |
 | `SkyAtmosphereBakePushConstants` | Struct for push constants for the sky atmosphere cube-face bake shader (`Frag/psSkyAtmosphereBake.glsl`). |
 | `GpuSkinning`                 | Generates the vertex deformation compute shaders (`Compute/SkinPalette.glsl`, `Compute/SkinVertices.glsl`: morph targets, then skinning). |
@@ -53,6 +59,7 @@ This package is integral to the HelixToolkit-Nex engine, facilitating the creati
 | `MorphLineMesh`               | Per-mesh data for the morph displacement visualization; each instance draws a line from a vertex's un-morphed position to its deformed position. Generated from `Vert/vsMorphLine.glsl`. |
 | `MorphLinePushConstant`       | Struct for push constants for the morph displacement visualization vertex shader, including `meshAddress` and `fpConstAddress`. Generated from `Vert/vsMorphLine.glsl`. |
 | `MeshDraw`                    | Mesh draw command; `skinnedVertexBufferAddress`/`skinnedVertexPropsBufferAddress` redirect vertex fetch to skinned output when non-zero. |
+| `CrossSectionCapPushConstant` | Struct for push constants for the cross-section cap vertex and fragment shaders (`Vert/vsCrossSectionCap.glsl`, `Frag/psCrossSectionCap.glsl`): plane index, quad center and half size, cap color, hatch settings, and node info index. Generated from `HxHeaders/CrossSectionCap.glsl`. |
 
 ## Usage Examples
 
@@ -104,6 +111,17 @@ if (!cache.TryGet(cacheKey, out var entry))
 }
 ```
 
+`ShaderCache.Set` also accepts the GLSL files the shader was built from. The files are exposed through `ShaderCacheEntry.Dependencies`. They are not part of the cache key, so the cache must be cleared when one of them changes. `ShaderCompiler` records these dependencies automatically.
+
+```csharp
+cache.Set(cacheKey, result.Source, "source hash", dependencies: ["Frag/psBloom.glsl", "HxHeaders/HeaderFrag.glsl"]);
+
+if (cache.TryGet(cacheKey, out var cached))
+{
+    Console.WriteLine(string.Join(", ", cached.Dependencies));
+}
+```
+
 ## Architecture Notes
 
 - **Design Patterns**: The package utilizes the Builder pattern for shader compilation, allowing for a fluent API to configure shader build options.
@@ -118,4 +136,6 @@ if (!cache.TryGet(cacheKey, out var entry))
 
 ## Compatibility
 
-- **Target Framework**: Updated to .NET 9.0 to leverage the latest language features and performance improvements.
+- **Target Framework**: Updated to .NET 10.0 to leverage the latest language features and performance improvements.
+
+```

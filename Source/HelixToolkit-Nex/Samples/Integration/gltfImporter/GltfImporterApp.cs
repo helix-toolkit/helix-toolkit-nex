@@ -3,6 +3,7 @@ using System.Numerics;
 using Demo.Utils;
 using HelixToolkit.Nex.Engine.CameraControllers;
 using HelixToolkit.Nex.Engine.Cameras;
+using HelixToolkit.Nex.Geometries;
 using HelixToolkit.Nex.glTF;
 using HelixToolkit.Nex.Graphics;
 using HelixToolkit.Nex.Graphics.Vulkan;
@@ -22,9 +23,22 @@ using ApplicationConfig = HelixToolkit.Nex.Sample.Application.ApplicationConfig;
 using EngineBuilder = HelixToolkit.Nex.Engine.EngineBuilder;
 using Gui = ImGuiNET.ImGui;
 using NexEngine = HelixToolkit.Nex.Engine.Engine;
+using TextureHandle = HelixToolkit.Nex.Handle<HelixToolkit.Nex.Graphics.Texture>;
 using WorldDataProvider = HelixToolkit.Nex.Engine.WorldDataProvider;
 
 namespace HelixToolkit.Nex.Sample.GltfImporter;
+
+/// <summary>
+/// Camera controllers selectable in the settings panel.
+/// </summary>
+internal enum CameraControllerMode
+{
+    /// <summary>Orbits around the model.</summary>
+    Orbit,
+
+    /// <summary>Moves freely through the scene with the keyboard.</summary>
+    Walkaround,
+}
 
 internal class GltfImporterApp : ApplicationBase
 {
@@ -45,6 +59,7 @@ internal class GltfImporterApp : ApplicationBase
     // Perspective vertical field of view, kept across orthographic switches.
     private float _perspectiveFov = MathF.PI / 4;
     private ICameraController? _cameraController;
+    private CameraControllerMode _cameraMode = CameraControllerMode.Orbit;
 
     // UI panels
     private SelectionManager? _selectionManager;
@@ -122,6 +137,13 @@ internal class GltfImporterApp : ApplicationBase
     private DirectionalLightNode? _dirLight;
     private Size _viewportSize = new(1, 1);
 
+    // Shadow-catching ground plane and the bounds of the current model it is fitted to.
+    private MeshNode? _groundNode;
+    private bool _showGround = true;
+    private bool _hasModelBounds;
+    private Vector3 _modelCenter;
+    private float _modelRadius = 1f;
+
     // Import diagnostics state (consumed by error/warning windows in task 9.1)
     private IReadOnlyList<ImportDiagnostic> _importDiagnostics = [];
     private bool _showErrorWindow;
@@ -161,6 +183,31 @@ internal class GltfImporterApp : ApplicationBase
         _dirLight ?? throw new InvalidOperationException("Light node is not initialized.");
 
     /// <summary>
+    /// Gets or sets whether the ground plane under the model is shown. It catches the model's
+    /// shadows and is hidden while no model is loaded.
+    /// </summary>
+    public bool ShowGround
+    {
+        get => _showGround;
+        set
+        {
+            _showGround = value;
+            UpdateGroundVisibility();
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets whether the shadow distance follows the model size and camera distance.
+    /// When off, <see cref="ShadowMapConfig.MaxDistance"/> is set manually.
+    /// </summary>
+    public bool AutoShadowDistance { get; set; } = true;
+
+    /// <summary>
+    /// Gets the bounding radius of the current model (1 while no model is loaded).
+    /// </summary>
+    public float ModelRadius => _modelRadius;
+
+    /// <summary>
     /// Sun elevation above the horizon in degrees. Drives the directional light while the sky
     /// atmosphere is enabled (otherwise the light follows the camera).
     /// </summary>
@@ -171,7 +218,9 @@ internal class GltfImporterApp : ApplicationBase
 
     /// <summary>
     /// Gets or sets whether the viewport uses an orthographic camera instead of the perspective
-    /// one. Switching keeps the camera position, target and framing.
+    /// one. Switching keeps the camera position, target and framing. Enabling it returns to
+    /// <see cref="CameraControllerMode.Orbit"/>, because an orthographic view does not change when
+    /// the camera walks forward.
     /// </summary>
     public bool UseOrthographicCamera
     {
@@ -180,10 +229,48 @@ internal class GltfImporterApp : ApplicationBase
         {
             if (value != UseOrthographicCamera)
             {
+                CameraMode = CameraControllerMode.Orbit;
                 SwitchCamera(value);
             }
         }
     }
+
+    /// <summary>
+    /// Gets or sets how input moves the camera. Switching keeps the current view.
+    /// <see cref="CameraControllerMode.Walkaround"/> switches to the perspective camera.
+    /// </summary>
+    public CameraControllerMode CameraMode
+    {
+        get => _cameraMode;
+        set
+        {
+            if (value == _cameraMode)
+            {
+                return;
+            }
+            if (value == CameraControllerMode.Walkaround)
+            {
+                UseOrthographicCamera = false;
+                SetCameraController(new WalkaroundCameraController(_camera));
+            }
+            else
+            {
+                SetOrbitTarget();
+                SetCameraController(new OrbitCameraController(_camera));
+            }
+            _cameraMode = value;
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets the walkaround speed in model radii per second, so it suits models of any size.
+    /// </summary>
+    public float MoveSpeed { get; set; } = 0.5f;
+
+    /// <summary>
+    /// Gets or sets the walkaround look sensitivity in radians per pixel of mouse movement.
+    /// </summary>
+    public float LookSensitivity { get; set; } = 0.003f;
 
     /// <param name="initialFile">Optional glTF/GLB file to load on startup.</param>
     public GltfImporterApp(string? initialFile = null)
@@ -210,6 +297,7 @@ internal class GltfImporterApp : ApplicationBase
                 TerminateOnValidationError = true,
                 ForceIntegratedGPU = false,
                 OnCreateSurface = CreateSurface,
+                ShaderCacheDirectory = HelixToolkit.Nex.Sample.Application.Paths.ShaderCacheDir,
             },
             MainWindow.Instance,
             0
@@ -242,6 +330,7 @@ internal class GltfImporterApp : ApplicationBase
             .WithTransparent(Engine.TransparentMode.WBOIT)
             .WithFPS()
             .WithSSAO()
+            .WithShadowMap()
             .RenderToCustomTarget(GraphicsSettings.IntermediateTargetFormat)
             .WithPostEffects(effects =>
             {
@@ -304,6 +393,7 @@ internal class GltfImporterApp : ApplicationBase
         _viewportPanel = new ViewportPanel(_selectionManager, _cameraController);
 
         SetupLighting();
+        SetupGround();
     }
 
     /// <summary>
@@ -413,11 +503,57 @@ internal class GltfImporterApp : ApplicationBase
         next.FarPlane = _camera.FarPlane;
         _camera = next;
 
-        _cameraController = new OrbitCameraController(_camera);
+        SetCameraController(new OrbitCameraController(_camera));
+    }
+
+    private void SetCameraController(ICameraController controller)
+    {
+        _cameraController = controller;
         if (_viewportPanel is not null)
         {
-            _viewportPanel.CameraController = _cameraController;
+            _viewportPanel.CameraController = controller;
         }
+    }
+
+    /// <summary>
+    /// Moves the camera target along the view direction to the depth of the model center. The
+    /// walkaround controller keeps the target one unit ahead of the camera, which is no useful
+    /// orbit center.
+    /// </summary>
+    private void SetOrbitTarget()
+    {
+        var direction = Vector3.Normalize(_camera.Target - _camera.Position);
+        var depth = Vector3.Dot(_modelCenter - _camera.Position, direction);
+        // The model center may be beside or behind the camera.
+        depth = MathF.Max(depth, _modelRadius * 0.1f);
+        _camera.Target = _camera.Position + direction * depth;
+    }
+
+    /// <summary>
+    /// Forwards the settings and the pressed movement keys to the walkaround controller, if active.
+    /// </summary>
+    private void UpdateWalkaroundInput()
+    {
+        if (_cameraController is not WalkaroundCameraController walkaround)
+        {
+            return;
+        }
+        walkaround.MoveSpeed = MoveSpeed * _modelRadius;
+        walkaround.LookSensitivity = LookSensitivity;
+
+        // Ignore the keys while typing into a widget and, like the mouse input, without a model.
+        var active = _currentModelRoot is not null && !Gui.GetIO().WantTextInput;
+        walkaround.SetMovementInput(
+            forward: active && Gui.IsKeyDown(ImGuiKey.W),
+            backward: active && Gui.IsKeyDown(ImGuiKey.S),
+            left: active && Gui.IsKeyDown(ImGuiKey.A),
+            right: active && Gui.IsKeyDown(ImGuiKey.D),
+            up: active && Gui.IsKeyDown(ImGuiKey.Space),
+            down: active
+                && (Gui.IsKeyDown(ImGuiKey.LeftCtrl) || Gui.IsKeyDown(ImGuiKey.RightCtrl))
+        );
+        walkaround.IsSprinting =
+            Gui.IsKeyDown(ImGuiKey.LeftShift) || Gui.IsKeyDown(ImGuiKey.RightShift);
     }
 
     private void SetupLighting()
@@ -431,6 +567,75 @@ internal class GltfImporterApp : ApplicationBase
             Intensity = 0.8f,
         };
         _mainRoot?.AddChild(_dirLight);
+    }
+
+    /// <summary>
+    /// Creates a ground plane that catches the model's shadows. It is a unit plane (top face at
+    /// y = 0) that <see cref="FitGroundToModel"/> scales and moves under each loaded model. It receives
+    /// shadows but does not cast them, and is not pickable.
+    /// </summary>
+    private void SetupGround()
+    {
+        if (_engine is null || _worldDataProvider is null)
+            return;
+        var builder = new MeshBuilder(true, true, true);
+        builder.AddBox(new Vector3(0, -0.005f, 0), 1f, 0.01f, 1f);
+        var geometry = builder.ToGeometry();
+        _engine.ResourceManager.Geometries.Add(geometry);
+
+        var material = _engine.ResourceManager.PBRPropertyManager.Create(
+            Shaders.Frag.PBRShadingMode.PBR
+        );
+        material.Properties.Albedo = new Vector3(0.6f);
+        material.Properties.Roughness = 0.9f;
+        material.Properties.Metallic = 0f;
+        material.Properties.Ao = 1f;
+        material.Properties.Opacity = 1f;
+        material.NotifyUpdated();
+
+        var info = new MeshDrawInfo(geometry, material, hitable: false) { CastShadow = false };
+        // Hidden until a model is loaded and fitted.
+        _groundNode = new MeshNode(_worldDataProvider.World, "Ground", info) { Enabled = false };
+        _mainRoot?.AddChild(_groundNode);
+    }
+
+    /// <summary>
+    /// Places the ground plane under the model bounds, three model radii wide.
+    /// </summary>
+    private void FitGroundToModel(BoundingBox bound)
+    {
+        if (_groundNode is null)
+            return;
+        _groundNode.Transform = new Transform
+        {
+            Translation = new Vector3(_modelCenter.X, bound.Minimum.Y, _modelCenter.Z),
+            Scale = new Vector3(_modelRadius * 6f),
+        };
+        UpdateGroundVisibility();
+    }
+
+    private void UpdateGroundVisibility()
+    {
+        if (_groundNode is not null)
+        {
+            _groundNode.Enabled = _showGround && _hasModelBounds;
+        }
+    }
+
+    /// <summary>
+    /// Fits the shadow distance to the model: it covers the model and the ground around it from the
+    /// current camera distance, so shadows stay sharp for small models and still reach large ones.
+    /// </summary>
+    private void UpdateShadowDistance()
+    {
+        if (!AutoShadowDistance || !_hasModelBounds || _renderContext is null)
+            return;
+        var shadows = _renderContext.ShadowMap;
+        var cameraDistance = Vector3.Distance(_camera.Position, _modelCenter);
+        // The ground extends three radii from the center.
+        shadows.MaxDistance = MathF.Max(cameraDistance + _modelRadius * 3f, 0.1f);
+        // Capture casters up to the model's far side, whatever the light angle.
+        shadows.CasterExtrusion = MathF.Max(_modelRadius * 2f, 0.1f);
     }
 
     protected override void HandleResize(int width, int height)
@@ -603,6 +808,7 @@ internal class GltfImporterApp : ApplicationBase
         _animationPlayer.Update(delta);
 
         // --- Update camera controller ---
+        UpdateWalkaroundInput();
         _cameraController.Update(delta);
 
         // --- Update light direction: the sun while the sky atmosphere is on, otherwise match
@@ -624,6 +830,8 @@ internal class GltfImporterApp : ApplicationBase
             _dirLight!.Direction = Vector3.Normalize(_camera.LookDir);
         }
 
+        UpdateShadowDistance();
+
         // --- Update render context for the 3D viewport ---
         _renderContext.RenderParams.BackgroundColor = _background;
         _renderContext.Update(_viewportSize, _camera);
@@ -639,6 +847,12 @@ internal class GltfImporterApp : ApplicationBase
 
         // --- Step 2: ImGui composite pass — renders to swapchain ---
         var swapchainTex = _context.GetCurrentSwapchainTexture();
+        if (swapchainTex.Empty)
+        {
+            // The window is minimized: finish the recorded work without presenting it
+            _engine.Submit(cmdBuf, TextureHandle.Null);
+            return;
+        }
         _imGuiFramebuffer.Colors[0].Texture = swapchainTex;
         _imGuiDeps.PushTexture(_renderContext.FinalOutputTexture);
         _imGuiRenderer.Render(cmdBuf, _imGuiPass, _imGuiFramebuffer, _imGuiDeps);
@@ -772,6 +986,10 @@ internal class GltfImporterApp : ApplicationBase
         // shared buffer while it changes. Trade-off: the viewport is empty while the next model loads.
         _selectionManager?.Deselect();
         DisposeCurrentModel();
+        // The ground is static geometry too: hide it while the shared static-index buffer is rebuilt
+        // for the new model (see above). It is fitted and shown again once the model is framed.
+        _hasModelBounds = false;
+        UpdateGroundVisibility();
 
         _pendingImportPath = filePath;
         // Off-thread phase: file read, glTF parse, buffer decode, geometry upload via the async
@@ -1000,11 +1218,16 @@ internal class GltfImporterApp : ApplicationBase
 
     /// <summary>
     /// Traverses the scene graph to compute an axis-aligned bounding box,
-    /// then focuses the orbit camera on the bounding center at an appropriate distance.
+    /// then focuses the camera on the bounding center at an appropriate distance.
     /// </summary>
     private void ComputeBoundsAndFrameCamera(Node rootNode)
     {
         var bound = rootNode.GetMeshBound();
+        if (bound.IsEmpty)
+        {
+            // Nothing to frame, e.g. a file with only lights or cameras.
+            return;
+        }
 
         var center = (bound.Minimum + bound.Maximum) * 0.5f;
         //rootNode.Transform.Translation = -center;
@@ -1012,8 +1235,21 @@ internal class GltfImporterApp : ApplicationBase
         float radius = extents.Length() * 0.5f;
 
         // Set orbit distance to frame the model (use 2x radius for comfortable framing)
-        float distance = Math.Max(radius * 2f, 1f);
+        float distance = Math.Max(radius * 2f, 0.05f);
         _cameraController!.FocusOn(center, distance);
+
+        if (float.IsFinite(radius) && radius > 0f)
+        {
+            _modelCenter = center;
+            _modelRadius = radius;
+            _hasModelBounds = true;
+            FitGroundToModel(bound);
+            // Soft-shadow radius is in world units: start with a penumbra proportional to the model.
+            if (_renderContext is not null)
+            {
+                _renderContext.ShadowMap.Softness = radius * 0.02f;
+            }
+        }
         if (_camera is OrthographicCamera ortho)
         {
             // The orthographic view size does not depend on distance; match the perspective framing.

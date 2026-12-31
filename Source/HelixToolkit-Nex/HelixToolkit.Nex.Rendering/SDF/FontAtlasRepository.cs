@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Reflection;
 
 namespace HelixToolkit.Nex.Rendering.SDF;
@@ -47,20 +48,22 @@ public sealed class FontAtlasRepository : IFontAtlasRepository
         }
 
         // Resolve the embedded resource names for this atlas type
-        var (pngResource, jsonResource) = GetBuiltInResourceNames(atlasType);
+        var (textureResource, jsonResource) = GetBuiltInResourceNames(atlasType);
 
         // Load outside lock to avoid holding it during I/O
         var assembly = typeof(SDFFontAtlasLoader).Assembly;
         var assemblyName = assembly.GetName().Name;
 
         // Load texture
-        var fullPngName = $"{assemblyName}.{pngResource}";
-        using var pngStream =
-            assembly.GetManifestResourceStream(fullPngName)
-            ?? throw new FileNotFoundException($"Embedded resource '{fullPngName}' not found.");
+        // The atlas is a compressed DDS file, so that it does not need an image codec package
+        var fullTextureName = $"{assemblyName}.{textureResource}";
+        using var resourceStream =
+            assembly.GetManifestResourceStream(fullTextureName)
+            ?? throw new FileNotFoundException($"Embedded resource '{fullTextureName}' not found.");
+        using var ddsStream = new GZipStream(resourceStream, CompressionMode.Decompress);
         var textureRef = textureRepository.GetOrCreateFromStream(
             $"FontAtlas:{key}",
-            pngStream,
+            ddsStream,
             generateMipmaps: false,
             debugName: $"SDFFont_Atlas_{atlasType}"
         );
@@ -249,22 +252,22 @@ public sealed class FontAtlasRepository : IFontAtlasRepository
     /// <summary>
     /// Maps a <see cref="BuildinFontAtlas"/> enum value to the corresponding embedded resource names.
     /// </summary>
-    private static (string PngResource, string JsonResource) GetBuiltInResourceNames(
+    private static (string TextureResource, string JsonResource) GetBuiltInResourceNames(
         BuildinFontAtlas atlasType
     )
     {
         return atlasType switch
         {
             BuildinFontAtlas.GoogleSansRegular => (
-                "Assets.google-sans-regular.png",
+                "Assets.google-sans-regular.dds.gz",
                 "Assets.google-sans-regular.json"
             ),
             BuildinFontAtlas.RobotoSlabRegular => (
-                "Assets.robotoslab-sans-regular.png",
+                "Assets.robotoslab-sans-regular.dds.gz",
                 "Assets.robotoslab-sans-regular.json"
             ),
             BuildinFontAtlas.MichromaRegular => (
-                "Assets.michroma-regular.png",
+                "Assets.michroma-regular.dds.gz",
                 "Assets.michroma-regular.json"
             ),
             _ => throw new ArgumentOutOfRangeException(

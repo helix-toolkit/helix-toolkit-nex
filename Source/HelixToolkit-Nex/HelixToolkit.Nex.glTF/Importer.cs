@@ -12,9 +12,6 @@ namespace HelixToolkit.Nex.glTF;
 /// </summary>
 public class Importer
 {
-    private const string DataUriPrefix = "data:";
-    private const string Base64Marker = ";base64,";
-
     /// <summary>
     /// The set of glTF extension names this importer recognizes and handles. Membership here means
     /// the importer classifies the extension as recognized and will never record an
@@ -125,7 +122,14 @@ public class Importer
         string baseDirectory = Path.GetDirectoryName(Path.GetFullPath(filePath)) ?? string.Empty;
         bool isGlb = IsGlbFile(filePath);
 
-        byte[][]? bufferData = LoadBufferData(model, filePath, baseDirectory, isGlb, diagnostics);
+        byte[][]? bufferData = LoadBufferData(
+            model,
+            filePath,
+            baseDirectory,
+            isGlb,
+            config.AllowExternalFilesOutsideModelDirectory,
+            diagnostics
+        );
         if (bufferData == null)
         {
             // Critical error loading buffers — already added to diagnostics
@@ -277,6 +281,7 @@ public class Importer
                 filePath,
                 baseDirectory,
                 isGlb,
+                config.AllowExternalFilesOutsideModelDirectory,
                 diagnostics,
                 cancellationToken
             )
@@ -348,7 +353,7 @@ public class Importer
     {
         var resourceManager = worldData.ResourceManager;
         manifest = new ResourceManifest(sessionId);
-        var accessorReader = new AccessorReader(model, bufferData);
+        var accessorReader = new AccessorReader(model, bufferData, config.MaxBufferlessAccessorCount);
         bool dracoRequired = IsDracoRequired(model);
         var dracoDecoder = new DracoDecoder();
         var meshConverter = new MeshConverter(
@@ -368,7 +373,8 @@ public class Importer
             bufferData,
             diagnostics,
             manifest,
-            sessionId
+            sessionId,
+            config.AllowExternalFilesOutsideModelDirectory
         );
         var materialConverter = new MaterialConverter(
             resourceManager.PBRPropertyManager,
@@ -458,6 +464,7 @@ public class Importer
     /// <param name="filePath">The original file path (used for GLB binary buffer loading).</param>
     /// <param name="baseDirectory">The base directory for resolving relative .bin paths.</param>
     /// <param name="isGlb">Whether the source file is a GLB file.</param>
+    /// <param name="allowOutsideFiles">Whether files outside <paramref name="baseDirectory"/> may be loaded.</param>
     /// <param name="diagnostics">The diagnostics list to report errors to.</param>
     /// <returns>An array of byte arrays for each buffer, or null if a critical error occurred.</returns>
     private static byte[][]? LoadBufferData(
@@ -465,6 +472,7 @@ public class Importer
         string filePath,
         string baseDirectory,
         bool isGlb,
+        bool allowOutsideFiles,
         List<ImportDiagnostic> diagnostics
     )
     {
@@ -474,6 +482,7 @@ public class Importer
         }
 
         var bufferData = new byte[model.Buffers.Length][];
+        byte[]? glbChunk = null;
 
         for (int i = 0; i < model.Buffers.Length; i++)
         {
@@ -487,7 +496,7 @@ public class Importer
                 {
                     try
                     {
-                        bufferData[i] = LoadGlbBinaryChunk(filePath);
+                        bufferData[i] = glbChunk ??= GlbContainer.ReadBinaryChunk(filePath);
                     }
                     catch (Exception ex)
                     {
@@ -508,7 +517,7 @@ public class Importer
                     bufferData[i] = [];
                 }
             }
-            else if (uri.StartsWith(DataUriPrefix, StringComparison.OrdinalIgnoreCase))
+            else if (DataUri.IsDataUri(uri))
             {
                 // Embedded base64 data URI
                 byte[]? decoded = DecodeBase64DataUri(uri, i, diagnostics);
@@ -522,7 +531,26 @@ public class Importer
             {
                 // External .bin file
                 string decodedUri = Uri.UnescapeDataString(uri);
-                string binPath = Path.GetFullPath(Path.Combine(baseDirectory, decodedUri));
+                if (
+                    !ExternalUriResolver.TryResolve(
+                        baseDirectory,
+                        uri,
+                        allowOutsideFiles,
+                        out var binPath,
+                        out var uriError
+                    )
+                )
+                {
+                    diagnostics.Add(
+                        new ImportDiagnostic(
+                            DiagnosticSeverity.Error,
+                            $"Referenced buffer file '{decodedUri}' is rejected: {uriError}",
+                            "Buffer",
+                            i
+                        )
+                    );
+                    return null;
+                }
 
                 if (!File.Exists(binPath))
                 {
@@ -568,6 +596,7 @@ public class Importer
     /// <param name="filePath">The original file path (used for GLB binary buffer loading).</param>
     /// <param name="baseDirectory">The base directory for resolving relative .bin paths.</param>
     /// <param name="isGlb">Whether the source file is a GLB file.</param>
+    /// <param name="allowOutsideFiles">Whether files outside <paramref name="baseDirectory"/> may be loaded.</param>
     /// <param name="diagnostics">The diagnostics list to report errors to.</param>
     /// <param name="cancellationToken">A cancellation token to cancel the operation.</param>
     /// <returns>An array of byte arrays for each buffer, or null if a critical error occurred.</returns>
@@ -576,6 +605,7 @@ public class Importer
         string filePath,
         string baseDirectory,
         bool isGlb,
+        bool allowOutsideFiles,
         List<ImportDiagnostic> diagnostics,
         CancellationToken cancellationToken
     )
@@ -586,6 +616,7 @@ public class Importer
         }
 
         var bufferData = new byte[model.Buffers.Length][];
+        byte[]? glbChunk = null;
 
         for (int i = 0; i < model.Buffers.Length; i++)
         {
@@ -602,7 +633,7 @@ public class Importer
                 {
                     try
                     {
-                        bufferData[i] = LoadGlbBinaryChunk(filePath);
+                        bufferData[i] = glbChunk ??= GlbContainer.ReadBinaryChunk(filePath);
                     }
                     catch (Exception ex)
                     {
@@ -623,7 +654,7 @@ public class Importer
                     bufferData[i] = [];
                 }
             }
-            else if (uri.StartsWith(DataUriPrefix, StringComparison.OrdinalIgnoreCase))
+            else if (DataUri.IsDataUri(uri))
             {
                 // Embedded base64 data URI
                 byte[]? decoded = DecodeBase64DataUri(uri, i, diagnostics);
@@ -637,7 +668,26 @@ public class Importer
             {
                 // External .bin file
                 string decodedUri = Uri.UnescapeDataString(uri);
-                string binPath = Path.GetFullPath(Path.Combine(baseDirectory, decodedUri));
+                if (
+                    !ExternalUriResolver.TryResolve(
+                        baseDirectory,
+                        uri,
+                        allowOutsideFiles,
+                        out var binPath,
+                        out var uriError
+                    )
+                )
+                {
+                    diagnostics.Add(
+                        new ImportDiagnostic(
+                            DiagnosticSeverity.Error,
+                            $"Referenced buffer file '{decodedUri}' is rejected: {uriError}",
+                            "Buffer",
+                            i
+                        )
+                    );
+                    return null;
+                }
 
                 if (!File.Exists(binPath))
                 {
@@ -693,38 +743,19 @@ public class Importer
         List<ImportDiagnostic> diagnostics
     )
     {
-        int base64Start = dataUri.IndexOf(Base64Marker, StringComparison.OrdinalIgnoreCase);
-        if (base64Start < 0)
+        if (DataUri.TryDecode(dataUri, out var data, out var error))
         {
-            diagnostics.Add(
-                new ImportDiagnostic(
-                    DiagnosticSeverity.Error,
-                    $"Buffer {bufferIndex} has invalid data URI format (missing base64 marker).",
-                    "Buffer",
-                    bufferIndex
-                )
-            );
-            return null;
+            return data;
         }
-
-        string base64Data = dataUri[(base64Start + Base64Marker.Length)..];
-
-        try
-        {
-            return Convert.FromBase64String(base64Data);
-        }
-        catch (FormatException)
-        {
-            diagnostics.Add(
-                new ImportDiagnostic(
-                    DiagnosticSeverity.Error,
-                    $"Buffer {bufferIndex} contains invalid base64 data.",
-                    "Buffer",
-                    bufferIndex
-                )
-            );
-            return null;
-        }
+        diagnostics.Add(
+            new ImportDiagnostic(
+                DiagnosticSeverity.Error,
+                $"Buffer {bufferIndex} {error}.",
+                "Buffer",
+                bufferIndex
+            )
+        );
+        return null;
     }
 
     /// <summary>
@@ -735,46 +766,5 @@ public class Importer
     private static bool IsGlbFile(string filePath)
     {
         return Path.GetExtension(filePath).Equals(".glb", StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>
-    /// Reads the binary chunk from a GLB file.
-    /// GLB format: 12-byte header, then chunks (JSON chunk first, BIN chunk second).
-    /// Each chunk has an 8-byte header (4 bytes length, 4 bytes type).
-    /// </summary>
-    /// <param name="filePath">The path to the GLB file.</param>
-    /// <returns>The binary chunk data.</returns>
-    private static byte[] LoadGlbBinaryChunk(string filePath)
-    {
-        using var stream = File.OpenRead(filePath);
-        using var reader = new BinaryReader(stream);
-
-        // GLB Header: magic (4), version (4), length (4) = 12 bytes
-        uint magic = reader.ReadUInt32();
-        if (magic != 0x46546C67) // "glTF" in little-endian
-        {
-            throw new InvalidDataException("Invalid GLB magic number.");
-        }
-
-        uint version = reader.ReadUInt32();
-        uint totalLength = reader.ReadUInt32();
-
-        // Chunk 0: JSON chunk
-        uint jsonChunkLength = reader.ReadUInt32();
-        uint jsonChunkType = reader.ReadUInt32(); // 0x4E4F534A = "JSON"
-        stream.Seek(jsonChunkLength, SeekOrigin.Current); // Skip JSON data
-
-        // Chunk 1: BIN chunk
-        if (stream.Position >= totalLength)
-        {
-            // No binary chunk present
-            return [];
-        }
-
-        uint binChunkLength = reader.ReadUInt32();
-        uint binChunkType = reader.ReadUInt32(); // 0x004E4942 = "BIN\0"
-
-        var binData = reader.ReadBytes((int)binChunkLength);
-        return binData;
     }
 }

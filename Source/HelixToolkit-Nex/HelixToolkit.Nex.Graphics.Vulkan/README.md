@@ -27,6 +27,7 @@ Key features include:
 | `VulkanStagingDevice`         | Manages staging buffers for efficient data transfer to the GPU.             |
 | `VulkanContextInterop`        | Public helpers for interop layers; exposes the selected physical-device LUID. |
 | `BarrierPlanner`              | Provides GPU-free helpers for deciding what barriers to emit.               |
+| `SpirvDiskCache` (internal)   | Keeps compiled shaders on disk. Enabled by `VulkanContextConfig.ShaderCacheDirectory`. |
 | `Bindings` (enum)             | Defines descriptor set binding points for Vulkan pipelines.                 |
 | `DeviceQueues`                | Manages Vulkan device queues for graphics, compute, and transfer operations.|
 
@@ -49,6 +50,31 @@ var config = new VulkanContextConfig
 
 var context = VulkanBuilder.Create(config, windowHandle, displayHandle);
 ```
+
+### Caching compiled shaders
+
+Compiling the GLSL shaders takes most of the startup time. Set `ShaderCacheDirectory` to keep the compiled SPIR-V on disk:
+
+```csharp
+var config = new VulkanContextConfig
+{
+    ShaderCacheDirectory = Path.Combine(
+        // Without Create, the path is empty on Linux if the folder does not exist
+        Environment.GetFolderPath(
+            Environment.SpecialFolder.LocalApplicationData,
+            Environment.SpecialFolderOption.Create
+        ),
+        "MyApplication",
+        "ShaderCache"
+    ),
+};
+```
+
+- The cache is disabled by default.
+- A shader is compiled again when its source, one of its includes or defines, the compiler, the GPU or the driver changes.
+- Damaged files are ignored and replaced. The directory can be deleted at any time.
+- The least recently used shaders are deleted when the directory exceeds about 64 MB. Applications that share it only notice the shaders of each other when they start or clean up.
+- The files are passed to the driver, so use a directory that only the user can write to.
 
 ### Selecting an adapter for external-memory interop
 
@@ -82,6 +108,10 @@ context.Submit(commandBuffer, presentTexture, syncInfo);
 
 `Submit` with a `KeyedMutexSyncType.D3D11SharedFence` sync type throws `NotSupportedException` when `VK_KHR_win32_keyed_mutex` is not enabled on the Vulkan device. Create the context with `EnableExternalMemoryWin32 = true` on a driver that supports this extension.
 
+`Submit` with a `KeyedMutexSyncType.ExternalSemaphore` sync type serializes the engine's writes against the external consumer using binary semaphores instead of a keyed mutex. Set `WaitSemaphoreHandle` to make the engine wait on the consumer's read-finished semaphore before writing the shared image, and set `SignalSemaphoreHandle` to signal the render-finished semaphore the consumer waits on. The signal value is ignored because the semaphores are binary. A handle value of zero skips the corresponding wait or signal.
+
+If `Submit` throws, the command buffer is discarded before the exception propagates, so the caller does not need to call `Discard` afterward.
+
 ### Checking Win32 Keyed-Mutex Support
 
 Use `VulkanContextInterop.HasWin32KeyedMutex` to check whether `VK_KHR_win32_keyed_mutex` is enabled on the context's Vulkan device before submitting a `D3D11SharedFence` sync:
@@ -98,6 +128,17 @@ else
 ```
 
 The check reflects the extension actually enabled on the device, including extensions forced through `VulkanContextConfig.ExtensionsDevice`, not only driver support.
+
+### Discarding a Command Buffer
+
+Use `Discard` to release a primary command buffer acquired with `AcquireCommandBuffer` without submitting it. Passing a secondary command buffer throws `ArgumentException`. Discarding a command buffer that is not recorded by the current thread has no effect.
+
+```csharp
+var commandBuffer = context.AcquireCommandBuffer();
+commandBuffer.BeginEncoding();
+// Decide not to submit the recorded work.
+context.Discard(commandBuffer);
+```
 
 ### Creating a Texture
 
@@ -149,6 +190,15 @@ commandBuffer.CopyTextureToBuffer(
 
 ```csharp
 commandBuffer.SetCullMode(CullMode.Back);
+```
+
+### Enabling Depth Clamp in a Pipeline Builder
+
+`VulkanPipelineBuilder.DepthClamp(bool enable)` sets `depthClampEnable` on the rasterization state of the pipeline being built. With depth clamping enabled, fragments outside the near and far planes are clamped to the depth range instead of being clipped. The builder methods return the builder, so calls can be chained.
+
+```csharp
+// builder is the VulkanPipelineBuilder that is configuring a graphics pipeline
+builder.DepthClamp(true);
 ```
 
 ### Marking a Buffer as Dirty
@@ -203,6 +253,24 @@ commandBuffer.EndRendering();
 
 ## Architecture Notes
 
+Swapchain:
+- `GetCurrentSwapchainTexture()` recreates a swapchain that is out of date, for example after a window was resized, or minimized and restored. Pipelines and other resources stay valid. Still call `RecreateSwapchain()` when the window is resized, since some drivers keep the old size usable.
+- `RecreateSwapchain()` is postponed while the window is minimized. If creating a swapchain fails, the next `GetCurrentSwapchainTexture()` tries again.
+- It returns `TextureHandle.Null` while the window is minimized. Skip the frame, or submit commands that were already recorded with `TextureHandle.Null` instead of presenting them.
+
+Transfers through `VulkanStagingDevice`:
+- The staging buffer is at most 128 MiB. Larger buffer transfers and texture uploads are split automatically, except multi-planar (YUV) texture uploads, which return `ResultCode.OutOfMemory` when they exceed the staging limit. A single texture download is limited to that size, so read larger textures in regions; otherwise `ResultCode.OutOfMemory` is returned.
+- Texture uploads and downloads return `ResultCode.ArgumentOutOfRange` when the data size is smaller than the requested range. Texture uploads also return `ResultCode.ArgumentOutOfRange` when the requested mip levels or layers exceed the texture's.
+- 3D textures are uploaded as a whole: uploading a part of one returns `ResultCode.NotSupported`. A 3D upload can cover several consecutive mip levels starting at `TextureRangeDesc.MipLevel`, with each level's slices tightly packed and followed by the next level.
+
+Asynchronous uploads on GPUs with a dedicated transfer queue:
+- Buffer uploads use a separate staging buffer. It is created by the first upload, grows with larger ones to at most 64 MiB and is kept until the context is disposed. Larger uploads are split automatically.
+- Texture uploads run on the same background thread but go through `VulkanStagingDevice`.
+
+Cube textures:
+- `TextureDesc.NumLayers` is the number of cubes, while `TextureViewDesc.Layer` and `NumLayers` count faces: use 6 layers for a view of a single cube.
+- Arrays of cubemaps need the `imageCubeArray` device feature. On other GPUs, creating them or a view of several cubes returns `ResultCode.NotSupported`.
+
 Dependencies:
 - HelixToolkit.Nex.Maths
 - HelixToolkit.Nex.Shaders
@@ -211,4 +279,5 @@ Dependencies:
 
 ## Compatibility
 
-- Updated to target .NET 9.0 for improved performance and feature support.
+- The device must support `shaderClipDistance`, which the cross sections use. Creating the context throws otherwise.
+- Updated to target .NET 10.0 for improved performance and feature support.

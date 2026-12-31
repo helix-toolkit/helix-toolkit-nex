@@ -91,6 +91,18 @@ public class TextureCreatorTests
     }
 
     [TestMethod]
+    public void CreateTexture_CompressedImage_GeneratesNoMipmaps()
+    {
+        // The GPU cannot generate them, so the additional mip levels would never be initialized
+        using var image = Image.New2D(16, 16, 1, Format.BC7_RGBA);
+        using var texture = TextureCreator.CreateTexture(_context, image, generateMipmaps: true);
+
+        var desc = _context.GetTextureDesc(texture.Handle)!.Value;
+        Assert.AreEqual(1u, desc.NumMipLevels);
+        Assert.IsFalse(desc.GenerateMipmaps);
+    }
+
+    [TestMethod]
     public void CreateTexture_3D_TextureTypeIs3D()
     {
         using var image = Image.New3D(4, 4, 4, 1, Format.RGBA_UN8);
@@ -145,7 +157,7 @@ public class TextureCreatorTests
         {
             using var invalidImage = Image.New(invalidDesc);
             // If we get here, the image was created. Now TextureCreator should throw.
-            Assert.ThrowsException<InvalidOperationException>(() =>
+            Assert.ThrowsExactly<InvalidOperationException>(() =>
                 TextureCreator.CreateTexture(_context, invalidImage)
             );
         }
@@ -204,7 +216,7 @@ public class TextureCreatorTests
         try
         {
             using var invalidImage = Image.New(invalidDesc);
-            Assert.ThrowsException<InvalidOperationException>(() =>
+            Assert.ThrowsExactly<InvalidOperationException>(() =>
                 TextureCreator.CreateTextureAsync(_context, invalidImage)
             );
         }
@@ -250,5 +262,112 @@ public class TextureCreatorTests
         Assert.IsNotNull(uploadHandle);
         Assert.IsTrue(uploadHandle.IsCompleted);
         Assert.AreEqual(ResultCode.Ok, uploadHandle.Result);
+    }
+
+    // -------------------------------------------------------------------------
+    // Failed uploads
+    // -------------------------------------------------------------------------
+
+    [TestMethod]
+    [DataRow(0u)]
+    [DataRow(1u)]
+    [DataRow(2u)]
+    public async Task CreateTextureAsync_AnyLayerFails_ReportsTheFailure(uint failingLayer)
+    {
+        _context.TextureUploadResult = range =>
+            range.Layer == failingLayer ? ResultCode.OutOfMemory : ResultCode.Ok;
+        using var image = Image.New2D(4, 4, 1, Format.RGBA_UN8, arraySize: 3);
+
+        var (result, _) = await TextureCreator.CreateTextureAsync(_context, image);
+        Assert.AreEqual(ResultCode.OutOfMemory, result);
+
+        var mipmapsScheduled = false;
+        var (createResult, texture, upload) = TextureCreator.CreateTextureAsyncWithResource(
+            _context,
+            image,
+            generateMipmaps: true,
+            scheduleMipmapGeneration: _ => mipmapsScheduled = true
+        );
+        using (texture)
+        {
+            Assert.AreEqual(ResultCode.Ok, createResult);
+            Assert.AreEqual(ResultCode.OutOfMemory, (await upload).Result);
+            Assert.IsFalse(mipmapsScheduled);
+        }
+    }
+
+    [TestMethod]
+    public void CreateTexture_AnyLayerFails_Throws()
+    {
+        var uploads = 0;
+        _context.TextureUploadResult = range =>
+        {
+            uploads++;
+            return range.Layer == 1 ? ResultCode.OutOfMemory : ResultCode.Ok;
+        };
+        using var image = Image.New2D(4, 4, 3, Format.RGBA_UN8, arraySize: 3);
+
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
+            TextureCreator.CreateTexture(_context, image)
+        );
+        Assert.AreEqual(2, uploads);
+    }
+
+    [TestMethod]
+    public void CreateTexture_WithScheduler_LeavesMipmapsToTheScheduler()
+    {
+        using var image = Image.New2D(4, 4, 1, Format.RGBA_UN8);
+        var scheduled = new List<TextureHandle>();
+
+        using var texture = TextureCreator.CreateTexture(
+            _context,
+            image,
+            generateMipmaps: true,
+            scheduleMipmapGeneration: scheduled.Add
+        );
+
+        var desc = _context.GetTextureDesc(texture.Handle)!.Value;
+        Assert.AreEqual(3u, desc.NumMipLevels);
+        Assert.IsFalse(desc.GenerateMipmaps, "The context would generate them on the calling thread.");
+        CollectionAssert.AreEqual(new[] { texture.Handle }, scheduled);
+    }
+
+    [TestMethod]
+    public void CreateTexture_MipmapGenerationThrows_DisposesTheTexture()
+    {
+        using var image = Image.New2D(4, 4, 1, Format.RGBA_UN8);
+        TextureHandle created = default;
+
+        Assert.ThrowsExactly<TimeoutException>(() =>
+            TextureCreator.CreateTexture(
+                _context,
+                image,
+                generateMipmaps: true,
+                scheduleMipmapGeneration: handle =>
+                {
+                    created = handle;
+                    throw new TimeoutException();
+                }
+            )
+        );
+        Assert.IsFalse(created.Empty);
+        Assert.IsNull(_context.GetTextureDesc(created));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CreateTextureAsync_UploadFails_ReturnsNoHandle(bool generateMipmaps)
+    {
+        _context.TextureUploadResult = _ => ResultCode.OutOfMemory;
+        using var image = Image.New2D(4, 4, 1, Format.RGBA_UN8);
+
+        var (result, handle) = await TextureCreator.CreateTextureAsync(
+            _context,
+            image,
+            generateMipmaps
+        );
+        Assert.AreEqual(ResultCode.OutOfMemory, result);
+        Assert.IsTrue(handle.Empty, "The texture is disposed, so its handle must not be returned.");
     }
 }

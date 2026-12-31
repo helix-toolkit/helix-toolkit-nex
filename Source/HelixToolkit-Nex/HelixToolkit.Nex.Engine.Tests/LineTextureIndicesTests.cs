@@ -2,7 +2,9 @@ using HelixToolkit.Nex.ECS;
 using HelixToolkit.Nex.Engine.Data;
 using HelixToolkit.Nex.Geometries;
 using HelixToolkit.Nex.Rendering.Components;
+using HelixToolkit.Nex.Repository;
 using HelixToolkit.Nex.Scene;
+using HelixToolkit.Nex.Textures;
 
 namespace HelixToolkit.Nex.Engine.Tests;
 
@@ -23,9 +25,9 @@ namespace HelixToolkit.Nex.Engine.Tests;
 public sealed class LineTextureIndicesTests
 {
     /// <summary>
-    /// Verifies that non-zero texture and sampler indices configured through
-    /// <see cref="LineNode"/> are preserved by its underlying <see cref="LineDrawInfo"/> and copied
-    /// to the corresponding fields of the generated <c>LineDraw</c>.
+    /// Verifies that the texture and sampler references configured through
+    /// <see cref="LineNode"/> are preserved by its underlying <see cref="LineDrawInfo"/> and their
+    /// bindless indices copied to the corresponding fields of the generated <c>LineDraw</c>.
     /// <para>
     /// The test uses a real <see cref="LineDrawStream"/> backed by the mock graphics context so it
     /// exercises the same draw-record construction and upload preparation path as rendering,
@@ -33,13 +35,26 @@ public sealed class LineTextureIndicesTests
     /// </para>
     /// </summary>
     [TestMethod]
-    public void LineNode_TextureIndices_ArePropagatedToGpuDrawData()
+    public void LineNode_TextureAndSampler_ArePropagatedToGpuDrawData()
     {
-        const uint textureIndex = 17;
-        const uint samplerIndex = 29;
-
         using var context = new MockContext();
         Assert.AreEqual(ResultCode.Ok, context.Initialize());
+
+        using var textures = new TextureRepository(context);
+        using var samplers = new SamplerRepository(context);
+        using var image = Image.New2D(4, 4, 1, Format.RGBA_UN8);
+        // Extra entries make the texture and sampler indices differ, so swapping them fails the test.
+        textures.GetOrCreateFromImage("unused", image, generateMipmaps: false);
+        var texture = textures.GetOrCreateFromImage("line", image, generateMipmaps: false);
+        samplers.GetOrCreate("unused0", SamplerStateDesc.LinearClamp);
+        samplers.GetOrCreate("unused1", SamplerStateDesc.LinearRepeat);
+        samplers.GetOrCreate("unused2", SamplerStateDesc.PointClamp);
+        var sampler = samplers.GetOrCreate("line", SamplerStateDesc.LinearClamp);
+        uint textureIndex = texture.GetHandle().Index;
+        uint samplerIndex = sampler.GetHandle().Index;
+        Assert.AreNotEqual(0u, textureIndex);
+        Assert.AreNotEqual(0u, samplerIndex);
+        Assert.AreNotEqual(textureIndex, samplerIndex);
 
         using World world = World.CreateWorld();
         using var geometryManager = new GeometryManager(context);
@@ -59,13 +74,13 @@ public sealed class LineTextureIndicesTests
         var node = new LineNode(world, "TexturedLine")
         {
             Geometry = geometry,
-            TextureIndex = textureIndex,
-            SamplerIndex = samplerIndex,
+            Texture = texture,
+            Sampler = sampler,
         };
 
         var component = node.Entity.Get<LineDrawInfo>();
-        Assert.AreEqual(textureIndex, component.TextureIndex);
-        Assert.AreEqual(samplerIndex, component.SamplerIndex);
+        Assert.AreSame(texture, component.Texture);
+        Assert.AreSame(sampler, component.Sampler);
 
         Assert.AreEqual(ResultCode.Ok, drawStream.Initialize());
         drawStream.EntityAdded(node.Entity);

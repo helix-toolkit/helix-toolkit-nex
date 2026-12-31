@@ -16,6 +16,7 @@ using HelixToolkit.Nex.Scene;
 using HelixToolkit.Nex.Shaders.Frag;
 using Microsoft.Extensions.Logging;
 using static HelixToolkit.Nex.Rendering.PostEffects.BoundingBoxPostEffect;
+using TextureHandle = HelixToolkit.Nex.Handle<HelixToolkit.Nex.Graphics.Texture>;
 using Viewport = HelixToolkit.Nex.ImGui.Viewport;
 
 namespace PBRTest;
@@ -177,6 +178,9 @@ internal partial class PBRDemo : IDisposable
 
         _engine = EngineBuilder
             .Create(_context)
+#if DEBUG
+            .WithShaderHotReload()
+#endif
             .WithDefaultNodes(false)
             .WithPostEffects(post =>
             {
@@ -230,7 +234,7 @@ internal partial class PBRDemo : IDisposable
         // Shared sphere geometry
         var meshBuilder = new MeshBuilder(true, true, true);
         meshBuilder.AddSphere(Vector3.Zero, SphereRadius, 32, 32);
-        var sphereGeo = meshBuilder.ToMesh().ToGeometry();
+        var sphereGeo = meshBuilder.ToGeometry();
         geometryManager.Add(sphereGeo);
 
         float gridWidth = (GridCols - 1) * SphereSpacing;
@@ -356,6 +360,12 @@ internal partial class PBRDemo : IDisposable
         );
 
         var swapchainTex = _context.GetCurrentSwapchainTexture();
+        if (swapchainTex.Empty)
+        {
+            // The window is minimized: finish the recorded work without presenting it
+            _engine.Submit(cmdBuf, TextureHandle.Null);
+            return;
+        }
         _imGuiFramebuffer.Colors[0].Texture = swapchainTex;
         using var s1 = _imGuiDeps.PushTextureScoped(_renderContext.FinalOutputTexture);
 

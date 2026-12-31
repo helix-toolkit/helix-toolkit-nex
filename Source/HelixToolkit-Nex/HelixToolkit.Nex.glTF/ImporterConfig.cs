@@ -75,6 +75,27 @@ public sealed class ImporterConfig
     public bool ImportAnimations { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether a glTF file may reference buffers and images outside
+    /// its own directory, through absolute paths or paths containing <c>..</c>. Defaults to
+    /// <see langword="false"/>.
+    /// </summary>
+    /// <remarks>
+    /// Enable this only for trusted files: a malicious file could otherwise read any file the
+    /// process can access or, with a UNC path, connect to a remote server.
+    /// </remarks>
+    public bool AllowExternalFilesOutsideModelDirectory { get; set; } = false;
+
+    /// <summary>
+    /// Gets or sets the largest element count accepted for an accessor without a buffer view.
+    /// Defaults to 1,048,576.
+    /// </summary>
+    /// <remarks>
+    /// Such accessors are filled with zeros, so their count is not limited by the size of the file
+    /// and a tiny file could otherwise allocate gigabytes.
+    /// </remarks>
+    public int MaxBufferlessAccessorCount { get; set; } = 1 << 20;
+
+    /// <summary>
     /// Gets a default configuration with standard settings.
     /// </summary>
     public static ImporterConfig Default => new();

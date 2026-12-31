@@ -396,12 +396,12 @@ public sealed class SkinningDataTests
     public void Skinning_RejectsJointCountMismatch()
     {
         var skeleton = new Skeleton([Matrix4x4.Identity, Matrix4x4.Identity]);
-        Assert.ThrowsException<ArgumentException>(() => new Skinning(skeleton, [Entity.Null]));
+        Assert.ThrowsExactly<ArgumentException>(() => new Skinning(skeleton, [Entity.Null]));
     }
 
     [TestMethod]
     public void Skeleton_RejectsEmptyJoints()
     {
-        Assert.ThrowsException<ArgumentException>(() => new Skeleton([]));
+        Assert.ThrowsExactly<ArgumentException>(() => new Skeleton([]));
     }
 }

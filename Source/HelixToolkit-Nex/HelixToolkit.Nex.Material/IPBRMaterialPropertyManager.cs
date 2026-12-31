@@ -12,6 +12,12 @@ namespace HelixToolkit.Nex.Material;
 public interface IPBRMaterialPropertyManager : IDisposable
 {
     /// <summary>
+    /// Gets the channel this manager publishes its events to. A manager that wraps another one must
+    /// return the channel of the wrapped manager, otherwise the engine misses its changes.
+    /// </summary>
+    EventChannel Events { get; }
+
+    /// <summary>
     /// Gets the current number of active material properties.
     /// </summary>
     int Count { get; }
@@ -88,7 +94,7 @@ public interface IPBRMaterialPropertyManager : IDisposable
     /// This method should be called after any changes to the material properties
     /// </summary>
     /// <param name="buffer"></param>
-    /// <param name="indices"></param>
+    /// <param name="indices">The pool indices to upload. Indices past the end of the pool (entries destroyed since) are skipped.</param>
     /// <returns></returns>
     ResultCode UploadDynamic(ElementBuffer<PBRProperties> buffer, IEnumerable<uint> indices);
 

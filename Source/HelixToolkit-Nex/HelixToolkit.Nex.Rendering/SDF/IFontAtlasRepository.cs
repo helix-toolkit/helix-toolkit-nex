@@ -18,7 +18,7 @@ public interface IFontAtlasRepository : IDisposable
     /// Uses "BuiltIn:{atlasType}" as the cache key.
     /// </summary>
     /// <param name="atlasType">The built-in font atlas type to load.</param>
-    /// <param name="textureRepository">The texture repository for loading the atlas PNG.</param>
+    /// <param name="textureRepository">The texture repository for loading the atlas texture.</param>
     /// <param name="samplerRepository">The sampler repository for creating the atlas sampler.</param>
     /// <returns>A cached <see cref="SDFFontAtlas"/> instance.</returns>
     SDFFontAtlas GetOrCreateBuiltIn(
@@ -30,11 +30,15 @@ public interface IFontAtlasRepository : IDisposable
     /// <summary>
     /// Gets or creates a font atlas from an embedded resource in the specified assembly.
     /// </summary>
+    /// <remarks>
+    /// PNG atlases need the <c>HelixToolkit.Nex.Textures.SkiaSharp</c> package and a call to
+    /// <c>SkiaSharpCodec.Register()</c> at startup. DDS and TGA atlases do not need a codec package.
+    /// </remarks>
     /// <param name="name">A unique name for this font atlas in the cache.</param>
-    /// <param name="pngResourceName">The embedded resource name for the atlas PNG (e.g., "Assets.myfont.png").</param>
+    /// <param name="pngResourceName">The embedded resource name for the atlas image (e.g., "Assets.myfont.png").</param>
     /// <param name="jsonResourceName">The embedded resource name for the atlas JSON (e.g., "Assets.myfont.json").</param>
     /// <param name="assembly">The assembly containing the embedded resources.</param>
-    /// <param name="textureRepository">The texture repository for loading the atlas PNG.</param>
+    /// <param name="textureRepository">The texture repository for loading the atlas texture.</param>
     /// <param name="samplerRepository">The sampler repository for creating the atlas sampler.</param>
     /// <returns>A cached <see cref="SDFFontAtlas"/> instance.</returns>
     SDFFontAtlas GetOrCreateFromEmbeddedResource(
@@ -49,10 +53,14 @@ public interface IFontAtlasRepository : IDisposable
     /// <summary>
     /// Gets or creates a font atlas from external file paths.
     /// </summary>
+    /// <remarks>
+    /// PNG atlases need the <c>HelixToolkit.Nex.Textures.SkiaSharp</c> package and a call to
+    /// <c>SkiaSharpCodec.Register()</c> at startup. DDS and TGA atlases do not need a codec package.
+    /// </remarks>
     /// <param name="name">A unique name for this font atlas in the cache.</param>
-    /// <param name="pngFilePath">Path to the atlas PNG texture file.</param>
+    /// <param name="pngFilePath">Path to the atlas image file.</param>
     /// <param name="jsonFilePath">Path to the msdf-atlas-gen JSON descriptor file.</param>
-    /// <param name="textureRepository">The texture repository for loading the atlas PNG.</param>
+    /// <param name="textureRepository">The texture repository for loading the atlas texture.</param>
     /// <param name="samplerRepository">The sampler repository for creating the atlas sampler.</param>
     /// <returns>A cached <see cref="SDFFontAtlas"/> instance.</returns>
     SDFFontAtlas GetOrCreateFromFiles(

@@ -54,14 +54,14 @@ public struct LineDrawInfo(
     public float MiterLimit { set; get; } = 4.0f;
 
     /// <summary>
-    /// Gets or sets the index of the bindless texture used when rendering lines.
+    /// Gets or sets the bindless texture used when rendering lines. <see cref="TextureRef.Null"/> (default) means no texture.
     /// </summary>
-    public uint TextureIndex { set; get; }
+    public TextureRef Texture { set; get; } = TextureRef.Null;
 
     /// <summary>
-    /// Gets or sets the index of the bindless sampler used when rendering lines.
+    /// Gets or sets the bindless sampler used when rendering lines. Defaults to <see cref="SamplerRef.Null"/>.
     /// </summary>
-    public uint SamplerIndex { set; get; }
+    public SamplerRef Sampler { set; get; } = SamplerRef.Null;
 
     public readonly int LineCount => Geometry?.Vertices.Count / 2 ?? 0;
 

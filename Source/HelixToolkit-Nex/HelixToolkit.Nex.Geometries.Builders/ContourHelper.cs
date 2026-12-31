@@ -138,7 +138,7 @@ public sealed class ContourHelper
     /// </summary>
     /// <param name="plane">The plane</param>
     /// <param name="originalMesh">The original mesh</param>
-    public ContourHelper(Plane plane, MeshGeometry3D originalMesh)
+    public ContourHelper(Plane plane, Geometry originalMesh)
         : this(PlaneHelper.GetPlanOrigin(ref plane), plane.Normal, originalMesh) { }
 
     /// <summary>
@@ -147,19 +147,17 @@ public sealed class ContourHelper
     /// <param name="planeOrigin">The plane origin.</param>
     /// <param name="planeNormal">The plane Normal.</param>
     /// <param name="originalMesh">The original mesh.</param>
-    public ContourHelper(Vector3 planeOrigin, Vector3 planeNormal, MeshGeometry3D originalMesh)
+    public ContourHelper(Vector3 planeOrigin, Vector3 planeNormal, Geometry originalMesh)
     {
-        var hasNormals = originalMesh.Normals != null && originalMesh.Normals.Count > 0;
-        var hasTextureCoordinates =
-            originalMesh.TextureCoordinates != null && originalMesh.TextureCoordinates.Count > 0;
-        this.normals = hasNormals ? new Vector3[3] : null;
-        this.textures = hasTextureCoordinates ? new Vector2[3] : null;
-        this.positionCount = originalMesh.Positions.Count;
+        var hasProps = originalMesh.VertexProps.Count > 0;
+        this.normals = hasProps ? new Vector3[3] : null;
+        this.textures = hasProps ? new Vector2[3] : null;
+        this.positionCount = originalMesh.Vertices.Count;
 
-        this.meshPositions = originalMesh.Positions.ToArray();
-        this.meshNormals = hasNormals ? originalMesh.Normals?.ToArray() : null;
-        this.meshTextureCoordinates = hasTextureCoordinates
-            ? originalMesh.TextureCoordinates?.ToArray()
+        this.meshPositions = originalMesh.GetPositions().ToArray();
+        this.meshNormals = hasProps ? originalMesh.GetNormals().ToArray() : null;
+        this.meshTextureCoordinates = hasProps
+            ? originalMesh.GetTextureCoordinates().ToArray()
             : null;
 
         // Determine the equation of the plane as
@@ -180,7 +178,7 @@ public sealed class ContourHelper
             (planeNormal.X * planeOrigin.X)
             + (planeNormal.Y * planeOrigin.Y)
             + (planeNormal.Z * planeOrigin.Z)
-        );
+        ) / l;
     }
 
     /// <summary>
@@ -227,6 +225,43 @@ public sealed class ContourHelper
         /// All of the points fall below the contour plane.
         /// </summary>
         All,
+    }
+
+    /// <summary>
+    /// Gets the edge of a facet that lies on the plane while the rest of the facet is on the removed side.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="ContourFacet"/> removes such a facet without creating new points. An edge on the plane
+    /// is reported only by the facet on the removed side, so it is not found twice. The comparison with zero
+    /// has to be exact, like in <see cref="GetContourFacet"/>. With a tolerance, facets that are cut close
+    /// to an edge would be found by both methods.
+    /// </remarks>
+    internal bool TryGetEdgeOnPlane(
+        int index0,
+        int index1,
+        int index2,
+        out Vector3 start,
+        out Vector3 end
+    )
+    {
+        this.SetData(index0, index1, index2);
+        for (var i = 0; i < 3; i++)
+        {
+            var next = (i + 1) % 3;
+            if (
+                this.sides[i] == 0
+                && this.sides[next] == 0
+                && this.sides[(i + 2) % 3] < 0
+            )
+            {
+                start = this.points[i];
+                end = this.points[next];
+                return true;
+            }
+        }
+
+        start = end = Vector3.Zero;
+        return false;
     }
 
     /// <summary>
@@ -378,19 +413,25 @@ public sealed class ContourHelper
     /// <returns>a facet result.</returns>
     private ContourFacetResult GetContourFacet()
     {
+        // Points on the plane belong to the kept side, but do not make a facet of their own
+        if (this.sides[0] <= 0 && this.sides[1] <= 0 && this.sides[2] <= 0)
+        {
+            return this.AllSidesBelowContour() ? ContourFacetResult.All : ContourFacetResult.None;
+        }
+
         if (this.IsSideAlone(0))
         {
-            return this.sides[0] > 0 ? ContourFacetResult.ZeroOnly : ContourFacetResult.OneAndTwo;
+            return this.sides[0] >= 0 ? ContourFacetResult.ZeroOnly : ContourFacetResult.OneAndTwo;
         }
 
         if (this.IsSideAlone(1))
         {
-            return this.sides[1] > 0 ? ContourFacetResult.OneOnly : ContourFacetResult.ZeroAndTwo;
+            return this.sides[1] >= 0 ? ContourFacetResult.OneOnly : ContourFacetResult.ZeroAndTwo;
         }
 
         if (this.IsSideAlone(2))
         {
-            return this.sides[2] > 0 ? ContourFacetResult.TwoOnly : ContourFacetResult.ZeroAndOne;
+            return this.sides[2] >= 0 ? ContourFacetResult.TwoOnly : ContourFacetResult.ZeroAndOne;
         }
 
         if (this.AllSidesBelowContour())
@@ -522,8 +563,8 @@ public sealed class ContourHelper
         var firstSideIndex = getNext(index);
         var secondSideIndex = getNext(firstSideIndex);
 
-        return this.sides[index] * this.sides[firstSideIndex] < 0
-            && this.sides[index] * this.sides[secondSideIndex] < 0;
+        var side = this.sides[index] >= 0;
+        return side != this.sides[firstSideIndex] >= 0 && side != this.sides[secondSideIndex] >= 0;
     }
 
     /// <summary>

@@ -6,6 +6,8 @@ internal sealed partial class VulkanContext : Initializable, IContext
 
     public bool SupportsSubpass => SupportsDynamicLocalRead;
 
+    public SubmitTimeline SubmitTimeline => _submitTimeline;
+
     public AsyncUploadHandle<BufferHandle> UploadAsync<T>(
         in BufferHandle handle,
         size_t offset,
@@ -102,7 +104,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
             return ResultCode.RuntimeError;
         }
 
-        if (offset + size > (uint)buf.BufferSize)
+        if ((uint64_t)offset + size > buf.BufferSize)
         {
             _logger.LogError(
                 "Buffer upload out of range: offset {OFFSET}, size {SIZE}, buffer size {BUFFER_SIZE}",
@@ -158,6 +160,8 @@ internal sealed partial class VulkanContext : Initializable, IContext
                     range.Dimensions.Height,
                     range.Dimensions.Depth
                 ),
+                range.MipLevel,
+                Math.Max(range.NumMipLevels, 1u),
                 vkFormat,
                 data,
                 dataSize
@@ -207,7 +211,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
             return ResultCode.RuntimeError;
         }
 
-        if (offset + size > buf.BufferSize)
+        if ((uint64_t)offset + size > buf.BufferSize)
         {
             _logger.LogError(
                 "Buffer download out of range: offset {OFFSET}, size {SIZE}, buffer size {BUFFER_SIZE}",
@@ -274,19 +278,36 @@ internal sealed partial class VulkanContext : Initializable, IContext
             _currentCommandBuffer == null,
             "Cannot acquire more than 1 command buffer simultaneously"
         );
+        if (Immediate == null)
+        {
+            throw new InvalidOperationException("Graphics context not properly initialized");
+        }
         if (
             RuntimeInformation.OSArchitecture == Architecture.Arm64
             && RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
         )
         {
             // a temporary workaround for Windows on Snapdragon
-            VK.vkDeviceWaitIdle(_vkDevice).CheckResult();
-        }
-        if (Immediate == null)
-        {
-            throw new InvalidOperationException("Graphics context not properly initialized");
+            WaitDeviceIdle();
         }
         return Immediate!.Acquire();
+    }
+
+    public void Discard(ICommandBuffer commandBuffer)
+    {
+        if (commandBuffer is not CommandBuffer vkCmdBuffer || vkCmdBuffer.IsSecondary)
+        {
+            throw new ArgumentException(
+                "CommandBuffer must be a primary Vulkan CommandBuffer",
+                nameof(commandBuffer)
+            );
+        }
+        if (Immediate is null || !Immediate.IsRecordedByCurrentThread(vkCmdBuffer))
+        {
+            return;
+        }
+        Immediate.Discard(vkCmdBuffer);
+        _currentCommandBuffer = null;
     }
 
     public ICommandBuffer CreateSecondaryCommandBuffer()
@@ -349,11 +370,11 @@ internal sealed partial class VulkanContext : Initializable, IContext
             };
 
             VkQueryPool pool = VkQueryPool.Null;
-            VK.vkCreateQueryPool(_vkDevice, &createInfo, null, &pool).CheckResult();
+            DeviceApi.vkCreateQueryPool(&createInfo, null, &pool).CheckResult();
 
             if (!string.IsNullOrEmpty(debugName))
             {
-                _vkDevice.SetDebugObjectName(
+                this.SetDebugObjectName(
                     VK.VK_OBJECT_TYPE_QUERY_POOL,
                     (nuint)pool,
                     $"[Vk.QueryPool]: {debugName}"
@@ -549,7 +570,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
         switch (desc.DataType)
         {
             case ShaderDataType.Spirv:
-                result = _vkDevice.CreateShaderModuleFromSPIRV(
+                result = this.CreateShaderModuleFromSPIRV(
                     desc.Data,
                     desc.DataSize,
                     out sm,
@@ -557,7 +578,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
                 );
                 break;
             case ShaderDataType.Glsl:
-                result = _vkDevice.CreateShaderModuleFromGLSL(
+                result = this.CreateShaderModuleFromGLSL(
                     desc.Stage,
                     desc.GlslSource,
                     desc.Defines,
@@ -665,12 +686,12 @@ internal sealed partial class VulkanContext : Initializable, IContext
             return ResultCode.NotSupported;
         }
 
-        if (
-            !(
-                desc.NumMipLevels
-                <= HxVkUtils.CalcNumMipLevels(desc.Dimensions.Width, desc.Dimensions.Height)
-            )
-        )
+        uint32_t maxMipLevels = HxVkUtils.CalcNumMipLevels(
+            desc.Dimensions.Width,
+            desc.Dimensions.Height,
+            type == TextureType.Texture3D ? desc.Dimensions.Depth : 1
+        );
+        if (desc.NumMipLevels > maxMipLevels)
         {
             HxDebug.Assert(
                 false,
@@ -679,7 +700,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
             _logger.LogError(
                 "The number of specified mip-levels is greater than the maximum possible number of mip-levels. Current: {LEVELS} Max: {MAX_LEVELS}",
                 desc.NumMipLevels,
-                HxVkUtils.CalcNumMipLevels(desc.Dimensions.Width, desc.Dimensions.Height)
+                maxMipLevels
             );
             return ResultCode.ArgumentError;
         }
@@ -759,6 +780,11 @@ internal sealed partial class VulkanContext : Initializable, IContext
                 vkImageType = VK.VK_IMAGE_TYPE_3D;
                 break;
             case TextureType.TextureCube:
+                if (numLayers > 1 && !_vkFeatures10.features.imageCubeArray)
+                {
+                    _logger.LogError("Arrays of cubemaps are not supported by this device.");
+                    return ResultCode.NotSupported;
+                }
                 vkImageViewType =
                     numLayers > 1 ? VK.VK_IMAGE_VIEW_TYPE_CUBE_ARRAY : VK.VK_IMAGE_VIEW_TYPE_CUBE;
                 vkImageType = VK.VK_IMAGE_TYPE_2D;
@@ -836,7 +862,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
             VkFormatProperties2 props = new();
             unsafe
             {
-                VK.vkGetPhysicalDeviceFormatProperties2(VkPhysicalDevice, vkFormat, &props);
+                InstanceApi.vkGetPhysicalDeviceFormatProperties2(VkPhysicalDevice, vkFormat, &props);
                 isDisjoint = props.formatProperties.optimalTilingFeatures.HasAllFlags(
                     VK.VK_FORMAT_FEATURE_DISJOINT_BIT
                 );
@@ -846,12 +872,17 @@ internal sealed partial class VulkanContext : Initializable, IContext
                 }
             }
             vkCreateFlags |= VK.VK_IMAGE_CREATE_ALIAS_BIT | VK.VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
-            AwaitingNewImmutableSamplers = true;
         }
 
         VkSamplerYcbcrConversionInfo? ycbcrInfo = isMultiplanar
             ? GetOrCreateYcbcrConversionInfo(desc.Format)
             : null;
+        if (isMultiplanar && ycbcrInfo is null)
+        {
+            // Its slot in the descriptor set layout would have no valid sampler
+            image.Dispose();
+            return ResultCode.NotSupported;
+        }
         var ret = image.Create(
             vkCreateFlags,
             memFlags,
@@ -877,27 +908,43 @@ internal sealed partial class VulkanContext : Initializable, IContext
         if (!desc.Data.IsNull())
         {
             HxDebug.Assert(
-                desc.Type == TextureType.Texture2D || desc.Type == TextureType.TextureCube
+                desc.Type
+                    is TextureType.Texture2D
+                        or TextureType.TextureCube
+                        or TextureType.Texture3D
             );
             HxDebug.Assert(desc.DataNumMipLevels <= desc.NumMipLevels);
-            ResultCode res = Upload(
-                handle,
-                new TextureRangeDesc()
+            var initialized = false;
+            try
+            {
+                ResultCode res = Upload(
+                    handle,
+                    new TextureRangeDesc()
+                    {
+                        Dimensions = desc.Dimensions,
+                        NumLayers = numLayers,
+                        NumMipLevels = desc.DataNumMipLevels,
+                    },
+                    desc.Data,
+                    desc.DataSize
+                );
+                if (res != ResultCode.Ok)
                 {
-                    Dimensions = desc.Dimensions,
-                    NumLayers = numLayers,
-                    NumMipLevels = desc.DataNumMipLevels,
-                },
-                desc.Data,
-                desc.DataSize
-            );
-            if (res != ResultCode.Ok)
-            {
-                return res;
+                    return res;
+                }
+                if (desc.GenerateMipmaps)
+                {
+                    GenerateMipmap(handle);
+                }
+                initialized = true;
             }
-            if (desc.GenerateMipmaps)
+            finally
             {
-                GenerateMipmap(handle);
+                // Also if waiting for the GPU timed out
+                if (!initialized)
+                {
+                    new TextureResource(this, handle).Dispose();
+                }
             }
         }
 
@@ -967,8 +1014,22 @@ internal sealed partial class VulkanContext : Initializable, IContext
                 vkImageViewType = VkImageViewType.Image3D;
                 break;
             case TextureType.TextureCube:
+                // Unlike the number of cubes in TextureDesc, a view counts faces
+                if (desc.NumLayers == 0 || desc.NumLayers % 6 != 0)
+                {
+                    _logger.LogError(
+                        "A cubemap view needs a multiple of 6 layers but has {LAYERS}.",
+                        desc.NumLayers
+                    );
+                    return ResultCode.ArgumentError;
+                }
+                if (desc.NumLayers > 6 && !_vkFeatures10.features.imageCubeArray)
+                {
+                    _logger.LogError("Arrays of cubemaps are not supported by this device.");
+                    return ResultCode.NotSupported;
+                }
                 vkImageViewType =
-                    desc.NumLayers > 1
+                    desc.NumLayers > 6
                         ? VK.VK_IMAGE_VIEW_TYPE_CUBE_ARRAY
                         : VK.VK_IMAGE_VIEW_TYPE_CUBE;
                 break;
@@ -989,7 +1050,6 @@ internal sealed partial class VulkanContext : Initializable, IContext
         HxDebug.Assert(image.ImageFormat.GetNumImagePlanes() == 1, "Unsupported multiplanar image");
 
         image.ImageView = image.CreateImageView(
-            _vkDevice,
             vkImageViewType,
             image.ImageFormat,
             aspect,
@@ -1014,7 +1074,6 @@ internal sealed partial class VulkanContext : Initializable, IContext
             {
                 // use identity swizzle for storage images
                 image.ImageViewStorage = image.CreateImageView(
-                    _vkDevice,
                     vkImageViewType,
                     image.ImageFormat,
                     aspect,
@@ -1125,7 +1184,24 @@ internal sealed partial class VulkanContext : Initializable, IContext
 
         if (desc.Data != IntPtr.Zero)
         {
-            Upload(handle, 0, desc.Data, desc.DataSize);
+            var uploaded = false;
+            try
+            {
+                result = Upload(handle, 0, desc.Data, desc.DataSize);
+                uploaded = result == ResultCode.Ok;
+            }
+            finally
+            {
+                // Also if waiting for the GPU timed out
+                if (!uploaded)
+                {
+                    Destroy(handle);
+                }
+            }
+            if (!uploaded)
+            {
+                return result;
+            }
         }
 
         buffer = new BufferResource(this, handle);
@@ -1185,6 +1261,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
 
     public TextureHandle GetCurrentSwapchainTexture()
     {
+        RecreateSwapchainIfNeeded();
         if (!HasSwapchain)
         {
             return TextureHandle.Null;
@@ -1192,10 +1269,14 @@ internal sealed partial class VulkanContext : Initializable, IContext
 
         TextureHandle tex = Swapchain!.GetCurrentTexture();
 
+        if (tex.Empty && RecreateSwapchainIfNeeded())
+        {
+            tex = Swapchain!.GetCurrentTexture();
+        }
+
         if (tex.Empty)
         {
-            HxDebug.Assert(false, "Swapchain has no valid texture");
-            return TextureHandle.Null;
+            return TextureHandle.Null; // For example while the window is minimized
         }
 
         HxDebug.Assert(
@@ -1262,6 +1343,11 @@ internal sealed partial class VulkanContext : Initializable, IContext
         return _vkPhysicalDeviceProperties2.properties.limits.maxStorageBufferRange;
     }
 
+    public uint GetMaxImageDimension2D()
+    {
+        return _vkPhysicalDeviceProperties2.properties.limits.maxImageDimension2D;
+    }
+
     public uint GetNumSwapchainImages()
     {
         return HasSwapchain ? Swapchain!.NumSwapchainImages : 0;
@@ -1279,8 +1365,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
         var vkPool = QueriesPool.Get(pool);
         unsafe
         {
-            VK.vkGetQueryPoolResults(
-                    _vkDevice,
+            DeviceApi.vkGetQueryPoolResults(
                     vkPool,
                     firstQuery,
                     queryCount,
@@ -1309,7 +1394,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
         if (HasSwapchain)
         {
             // make sure we do not use a stale image
-            Swapchain!.GetCurrentTexture();
+            GetCurrentSwapchainTexture();
         }
 
         return HasSwapchain ? Swapchain!.CurrentImageIndex : 0;
@@ -1361,6 +1446,24 @@ internal sealed partial class VulkanContext : Initializable, IContext
             );
         }
 
+        try
+        {
+            return SubmitCore(vkCmdBuffer, present, syncInfo);
+        }
+        catch
+        {
+            // No effect when the queue submit was reached, which releases the command buffer itself
+            Discard(vkCmdBuffer);
+            throw;
+        }
+    }
+
+    private SubmitHandle SubmitCore(
+        CommandBuffer vkCmdBuffer,
+        in TextureHandle present,
+        KeyedMutexSyncInfo syncInfo
+    )
+    {
         if (present)
         {
             var tex = TexturesPool.Get(present);
@@ -1369,6 +1472,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
             if (tex is null || !tex.IsSwapchainImage)
             {
                 _logger.LogError("Cannot present texture: {HANDLE}", present.ToString());
+                Discard(vkCmdBuffer);
                 return SubmitHandle.Null;
             }
 
@@ -1470,6 +1574,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
         ProcessDeferredTasks();
 
         var handle = vkCmdBuffer.LastSubmitHandle;
+        SubmitTimeline.OnSubmitted(handle);
 
         // reset
         _currentCommandBuffer = null;
@@ -1501,7 +1606,15 @@ internal sealed partial class VulkanContext : Initializable, IContext
 
         HxDebug.Assert(tex.ImageLayout != VK.VK_IMAGE_LAYOUT_UNDEFINED);
         var cmdBuf = Immediate!.Acquire();
-        tex.GenerateMipmap(cmdBuf.CmdBuffer);
+        try
+        {
+            tex.GenerateMipmap(cmdBuf.CmdBuffer);
+        }
+        catch
+        {
+            Discard(cmdBuf);
+            throw;
+        }
         Immediate!.Submit(cmdBuf);
         levels = tex.NumLevels;
     }
@@ -1531,7 +1644,20 @@ internal sealed partial class VulkanContext : Initializable, IContext
     public void Wait(in SubmitHandle handle, bool reset = true)
     {
         using var t = _tracer.BeginScope(nameof(Wait), nameof(IContext));
-        Immediate!.Wait(handle, reset);
+        if (!handle.Empty)
+        {
+            Immediate!.Wait(handle, reset);
+            return;
+        }
+        try
+        {
+            WaitDeviceIdle();
+        }
+        catch (VkException ex) when (ex.Result == VkResult.ErrorDeviceLost)
+        {
+            // Nothing runs on a lost device anymore
+            _logger.LogWarning("The device was lost while waiting for it to become idle.");
+        }
     }
 
     public void WaitAll(bool reset = true)

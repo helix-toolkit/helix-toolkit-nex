@@ -144,7 +144,7 @@ public sealed class ViewportLifecycleTests
         var lifecycle = CreateLifecycle();
         lifecycle.Load(() => first);
 
-        Assert.ThrowsException<InvalidOperationException>(() =>
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
             lifecycle.Replace(() => throw new InvalidOperationException("creation failed"))
         );
 
@@ -167,7 +167,7 @@ public sealed class ViewportLifecycleTests
             () => { }
         );
 
-        Assert.ThrowsException<InvalidOperationException>(() =>
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
             lifecycle.Load(() => session)
         );
 
@@ -191,7 +191,7 @@ public sealed class ViewportLifecycleTests
         );
         lifecycle.Load(() => session);
 
-        Assert.ThrowsException<InvalidOperationException>(lifecycle.Unload);
+        Assert.ThrowsExactly<InvalidOperationException>(lifecycle.Unload);
 
         Assert.AreEqual(ViewportLifecycleState.Faulted, lifecycle.State);
         Assert.IsNull(lifecycle.Session);
@@ -213,7 +213,7 @@ public sealed class ViewportLifecycleTests
         );
         lifecycle.Load(() => session);
 
-        Assert.ThrowsException<InvalidOperationException>(lifecycle.Dispose);
+        Assert.ThrowsExactly<InvalidOperationException>(lifecycle.Dispose);
         lifecycle.Dispose();
 
         Assert.AreEqual(ViewportLifecycleState.Disposed, lifecycle.State);

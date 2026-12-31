@@ -122,10 +122,15 @@ var deserializedGeometry = JsonSerializer.Deserialize<Geometry>(json, options);
 
 ## Recent Changes
 
-- **Target Framework**: Updated to target .NET 9.0.
+- The copy constructor of `Geometry` also copies the vertex colors.
+- `NormalizeInPlace` and `UpdateNormals` keep zero vectors and ignore degenerate triangles instead of creating `NaN`.
+- `TangentGenerator` detects triangles without UV area independent of the UV scale. Vertices without a usable UV direction get a tangent perpendicular to the normal.
+
+- **Target Framework**: Updated to target .NET 10.0.
 - **VertexProperties Struct**: 
   - The `Tangent` field has been updated to a `Vector4` to include handedness information, aligning with the glTF specification.
   - Introduced `DefaultTangent` for initializing tangents with a default right-handed bitangent.
+  - `TangentGenerator` points the bitangent to the top of the image (decreasing V), as glTF normal maps (+Y up) expect. It pointed to the bottom before, which inverted normal maps on meshes without authored tangents.
 - **Geometry Class**: 
   - Updated buffer management logic to use `HasAllFlags` for checking buffer types.
   - Buffer debug names have been updated for clarity.
@@ -134,6 +139,14 @@ var deserializedGeometry = JsonSerializer.Deserialize<Geometry>(json, options);
 - **GeometryManager API**: 
   - Introduced `UploadMeshInfoDynamic` method for uploading mesh information to the GPU.
   - Added `LastIndex` property to track the last object index in the pool.
+  - Added `UploadStaticMeshIndices(ElementBuffer<uint>)`, which sizes and packs the shared index buffer under one lock, and `UpdateDirtyBuffers(IContext)`, the per-frame buffer update of the render loop. Both are safe while `AddAsync` runs on other threads (issue #183).
+  - `AddAsync` returns `Success = false` when the geometry was removed before its uploads finished.
+  - `AddAsync` returns `Success = false`, and `Add` an invalid handle, when an upload failed. The geometry is removed again and can be added once more. A disposed manager rejects new geometries.
+  - `Geometry.UpdateBuffersAsync` and `WaitForPendingUploadsAsync` return the error of a failed upload, and the render loop uploads the affected buffers again.
+  - `Geometry.UpdateBuffers` waits for a pending asynchronous update, whose older data could otherwise overwrite the new data.
+- **Async uploads (issue #184)**: a pending upload is applied exactly once, and changes made while it is in flight stay dirty and are uploaded after it.
+- **Async update errors**: `Geometry.UpdateBuffers` returns the error code of a failed upload instead of always `ResultCode.Ok`. While an async update is pending, `Geometry.UpdateBuffersAsync` returns `ResultCode.InvalidState` and schedules nothing; it no longer cancels the pending update. `Geometry.HasPendingBufferUpdate` reports whether an async update is in flight.
+- **`IGeometryManager.Events`**: new. `GeometryUpdatedEvent` is published to this channel instead of `EventBus.Instance` (issue #185). Custom managers must add it.
 - **TangentGenerator Class**: 
   - New static class for generating tangent vectors for geometries using the Lengyel algorithm.
 - **NormalGenerator Class**: 
@@ -148,3 +161,5 @@ var deserializedGeometry = JsonSerializer.Deserialize<Geometry>(json, options);
 - **Second UV Set**:
   - Added `VertexProperties.TexCoord1` (stored in former padding, the struct stays 48 bytes; serialized only when non-zero).
   - `TangentGenerator.ComputeTangents` takes an optional `useSecondUv`, recorded in `Geometry.GeneratedTangentsUseSecondUv`.
+
+```

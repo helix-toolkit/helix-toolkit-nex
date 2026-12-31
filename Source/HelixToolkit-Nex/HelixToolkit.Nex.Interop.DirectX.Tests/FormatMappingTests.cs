@@ -1,6 +1,9 @@
 using HelixToolkit.Nex.Interop.DirectX;
 using Vortice.Vulkan;
 
+// These tests document the expected mappings by comparing constants
+#pragma warning disable MSTEST0032
+
 namespace HelixToolkit.Nex.Tests.Interop;
 
 /// <summary>

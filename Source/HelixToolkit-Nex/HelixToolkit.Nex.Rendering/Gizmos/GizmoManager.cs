@@ -339,6 +339,7 @@ public sealed partial class GizmoManager : IDisposable
             Mode = Mode,
             Space = Space,
             Origin = _gizmoOrigin,
+            Orientation = GetOrientation(Space, in _targetTransform),
             OcclusionMode = OcclusionMode,
             DesiredPixelSize = DesiredPixelSize,
             Handles = handles,

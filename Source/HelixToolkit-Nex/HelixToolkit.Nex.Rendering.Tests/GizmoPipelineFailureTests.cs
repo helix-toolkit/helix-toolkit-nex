@@ -35,6 +35,7 @@ public class GizmoPipelineFailureTests
         bool attached = GizmoRenderNodeResilience.TrySetup(
             context: null,
             shaderRepository: null!,
+            depthFormat: Format.Z_F32,
             out RenderPipelineResource pipeline
         );
 
@@ -84,6 +85,7 @@ public class GizmoPipelineFailureTests
         bool attached = GizmoRenderNodeResilience.TrySetup(
             context: null,
             shaderRepository: null!,
+            depthFormat: Format.Z_F32,
             out RenderPipelineResource pipeline
         );
 

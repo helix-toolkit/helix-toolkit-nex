@@ -8,7 +8,7 @@ For contribution workflow and code-style expectations, see [CONTRIBUTING.md](CON
 
 | Requirement | Notes |
 | ----------- | ----- |
-| **.NET 9 SDK** or later | https://dotnet.microsoft.com/download |
+| **.NET 10 SDK** or later | https://dotnet.microsoft.com/download |
 | **Vulkan SDK** 1.3.296.0 or later | https://vulkan.lunarg.com/ — required for the Vulkan backend |
 | **Git** | https://git-scm.com/ |
 | **Git LFS** | https://git-lfs.com/ — required for large binary assets (models, textures, GIFs) |
@@ -79,7 +79,7 @@ Scripts/build-linux.sh -- -v minimal   # pass extra args through to `dotnet buil
 dotnet test Source/HelixToolkit-Nex/HelixToolkit.Nex.slnx --configuration Debug
 ```
 
-> Tests tagged with `TestCategory=GPURequired` require GPU access and are skipped in CI environments.
+> Tests tagged with `TestCategory=GPURequired` need a Vulkan 1.3 device. CI runs them on Mesa's software driver (lavapipe). Tests also tagged `TestCategory=HardwareGPURequired` need a physical GPU and are skipped in CI.
 
 ## 7. Format code
 

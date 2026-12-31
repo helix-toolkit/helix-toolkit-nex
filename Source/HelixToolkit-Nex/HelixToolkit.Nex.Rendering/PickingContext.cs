@@ -249,6 +249,11 @@ internal sealed class PickingContext : IDisposable
     }
 
     /// <summary>
+    /// Forgets the recorded copy of a request whose command buffer is not submitted.
+    /// </summary>
+    public void Cancel(uint requestId) => _readbackByRequestId.Remove(requestId);
+
+    /// <summary>
     /// Reads back the entity-id pixel for <paramref name="requestId"/> by resolving its recorded
     /// <see cref="ReadbackLocation"/> (Frame Slot + Byte Offset) and downloading exactly
     /// <c>sizeof(ulong)</c> bytes from that request's own cell in its staging buffer. The entry is

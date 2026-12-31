@@ -18,9 +18,26 @@ public interface IPBRPropertyData : IRenderData
     // Additional properties or methods specific to PBR material properties can be defined here.
 }
 
+/// <summary>
+/// Directional light data: the GPU buffer plus a CPU copy of the uploaded lights, used by CPU-side
+/// passes such as fitting the cascaded shadow map to the shadow-casting light.
+/// </summary>
+public interface IDirectionalLightData : IRenderData
+{
+    /// <summary>
+    /// Gets the directional lights as last uploaded to <see cref="IRenderData.Buffer"/>, with directions
+    /// in world space. <see cref="DirectionalLights.LightCount"/> equals <see cref="IRenderData.Count"/>.
+    /// </summary>
+    DirectionalLights Lights { get; }
+}
+
 public interface IStaticMeshIndexData : IRenderData
 {
-    // Additional properties or methods specific to static mesh index data can be defined here.
+    /// <summary>
+    /// Gets a number that changes every time the shared index buffer is packed again. Anything that
+    /// cached a <see cref="Geometry.IndexOffset"/> must read it again when this changes.
+    /// </summary>
+    ulong LayoutVersion { get; }
 }
 
 /// <summary>
@@ -116,7 +133,7 @@ public interface IRenderDataProvider
     /// <summary>
     /// Gets the collection of directional light data used for rendering.
     /// </summary>
-    IRenderData DirectionalLights { get; }
+    IDirectionalLightData DirectionalLights { get; }
 
     /// <summary>
     /// Gets the collection of mesh information used for rendering.

@@ -20,6 +20,7 @@ using Microsoft.Extensions.Logging;
 using SceneSamples;
 using static HelixToolkit.Nex.Rendering.PostEffects.BorderHighlightPostEffect;
 using static HelixToolkit.Nex.Rendering.PostEffects.WireframePostEffect;
+using TextureHandle = HelixToolkit.Nex.Handle<HelixToolkit.Nex.Graphics.Texture>;
 using Viewport = HelixToolkit.Nex.ImGui.Viewport;
 
 namespace ImGuiTest;
@@ -304,6 +305,12 @@ internal partial class Editor : IDisposable
 
         // --- Step 2: ImGui composite pass — renders to swapchain ---
         var swapchainTex = _context.GetCurrentSwapchainTexture();
+        if (swapchainTex.Empty)
+        {
+            // The window is minimized: finish the recorded work without presenting it
+            _engine.Submit(cmdBuf, TextureHandle.Null);
+            return;
+        }
         _imGuiFramebuffer.Colors[0].Texture = swapchainTex;
         using var _ = _imGuiDeps.PushTextureScoped(_cullRenderContext.FinalOutputTexture);
         using var __ = _imGuiDeps.PushTextureScoped(_renderContext.FinalOutputTexture);

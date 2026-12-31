@@ -44,9 +44,26 @@ public class ImporterResourceTrackingTests
 
     #region Helpers
 
-    private static WorldDataProvider CreateTestWorldDataProvider()
+    /// <summary>
+    /// Cancels a token when the vertex buffer of a geometry is created.
+    /// </summary>
+    private sealed class CancelOnGeometryUploadContext(CancellationTokenSource cts) : MockContext, IContext
     {
-        var mockContext = new MockContext();
+        public bool Armed { get; set; }
+
+        ResultCode IContext.CreateBuffer(BufferDesc desc, out BufferResource buffer, string? debugName)
+        {
+            if (Armed && desc.Usage.HasFlag(BufferUsageBits.Vertex))
+            {
+                cts.Cancel();
+            }
+            return CreateBuffer(desc, out buffer, debugName);
+        }
+    }
+
+    private static WorldDataProvider CreateTestWorldDataProvider(MockContext? context = null)
+    {
+        var mockContext = context ?? new MockContext();
         mockContext.Initialize();
 
         var services = new ServiceCollection
@@ -462,93 +479,37 @@ public class ImporterResourceTrackingTests
     [TestMethod]
     public async Task ImportAsync_CancellationPostScene_DisposesRootNodeAndManifest()
     {
-        // Arrange: Use a CancellationTokenSource that we cancel after a short delay.
-        // The import will complete the scene build but the final cancellation check
-        // should trigger disposal.
-        //
-        // Strategy: We use a token that is already cancelled. Since the Importer checks
-        // cancellation at multiple points, we need to use a token that becomes cancelled
-        // AFTER the scene is built. We'll use a custom approach:
-        // Create a valid file so parsing/buffer loading succeeds, then cancel.
-        //
-        // The Importer checks cancellation:
-        // 1. Before starting (ThrowIfCancellationRequested)
-        // 2. Before buffer loading
-        // 3. Before scene building
-        // 4. After scene building (IsCancellationRequested check)
-        //
-        // We need the token to be NOT cancelled for steps 1-3 but cancelled for step 4.
-        // We'll use a CancellationTokenSource with a very short timeout that fires
-        // during or after scene building.
-
-        var gltfJson = CreateSingleTriangleGltf();
-        var filePath = WriteTempFile(".gltf", gltfJson);
-        using var worldData = CreateTestWorldDataProvider();
-
-        // Record geometry count before import
-        int geometryCountBefore = worldData.ResourceManager.Geometries.Count;
-        int materialCountBefore = worldData.ResourceManager.PBRPropertyManager.Count;
-
-        // Use a CTS that we cancel manually via a wrapper that cancels after scene build
+        // Arrange: cancel while the geometry of the import is being uploaded. That is after the last
+        // check before the scene is recorded, so only the final check of ImportAsync can see it.
+        var filePath = WriteTempFile(".gltf", CreateSingleTriangleGltf());
         using var cts = new CancellationTokenSource();
+        var context = new CancelOnGeometryUploadContext(cts);
+        using var worldData = CreateTestWorldDataProvider(context);
+        var geometries = worldData.ResourceManager.Geometries;
+        var materials = worldData.ResourceManager.PBRPropertyManager;
+        int geometryCountBefore = geometries.Count;
+        int materialCountBefore = materials.Count;
 
-        // We'll use a trick: cancel the token right before calling ImportAsync
-        // but after a Task.Yield to allow the import to start.
-        // Actually, the cleanest approach is to test with a pre-cancelled token
-        // which throws before scene build (Requirement 8.2).
-        // For post-scene cancellation (8.3), we need a different approach.
+        // Act
+        context.Armed = true;
+        await Assert.ThrowsExactlyAsync<OperationCanceledException>(() =>
+            _importer.ImportAsync(filePath, worldData, cancellationToken: cts.Token)
+        );
 
-        // The Importer's post-scene check is: if (cancellationToken.IsCancellationRequested)
-        // We can use a timer-based cancellation with a very short delay.
-        // Since the import is fast for a simple triangle, we'll use a different strategy:
-        // Cancel from another thread during the import.
-
-        // Simplest reliable approach: Use Task.Run to cancel after a tiny delay
-        var cancelTask = Task.Run(async () =>
-        {
-            // Wait a tiny bit to let the import get past the initial checks
-            await Task.Delay(1);
-            cts.Cancel();
-        });
-
-        // Act & Assert: The import may either succeed (if cancellation is too late)
-        // or throw OperationCanceledException (if cancellation hits the post-scene check).
-        // Both outcomes are valid — what matters is that if cancelled post-scene,
-        // the root node is disposed.
-        try
-        {
-            var result = await _importer.ImportAsync(filePath, worldData, cancellationToken: cts.Token);
-
-            // If we get here, cancellation didn't fire at the right time.
-            // The import succeeded normally — this is acceptable for a timing-based test.
-            // Just verify the result is valid.
-            Assert.IsTrue(result.Success);
-            await cancelTask;
-        }
-        catch (OperationCanceledException)
-        {
-            // Cancellation fired — this is the expected path for Requirement 8.3.
-            // After cancellation post-scene, the root node should have been disposed
-            // and the manifest should have been disposed.
-            await cancelTask;
-
-            // Verify that resources were cleaned up:
-            // The geometry and material managers should not have leaked entries
-            // (they should be back to the before-import counts since disposal happened).
-            int geometryCountAfter = worldData.ResourceManager.Geometries.Count;
-            int materialCountAfter = worldData.ResourceManager.PBRPropertyManager.Count;
-
-            Assert.AreEqual(
-                geometryCountBefore,
-                geometryCountAfter,
-                "Geometry count should return to pre-import level after cancellation disposal"
-            );
-            Assert.AreEqual(
-                materialCountBefore,
-                materialCountAfter,
-                "Material count should return to pre-import level after cancellation disposal"
-            );
-        }
+        // Assert
+        Assert.IsTrue(cts.IsCancellationRequested, "The import should have uploaded a geometry");
+        // The render loop removes disposed geometries at its next frame
+        geometries.ProcessPendingRemovals();
+        Assert.AreEqual(
+            geometryCountBefore,
+            geometries.Count,
+            "Geometry count should return to pre-import level after cancellation disposal"
+        );
+        Assert.AreEqual(
+            materialCountBefore,
+            materials.Count,
+            "Material count should return to pre-import level after cancellation disposal"
+        );
     }
 
     [TestMethod]
@@ -565,7 +526,7 @@ public class ImporterResourceTrackingTests
         int materialCountBefore = worldData.ResourceManager.PBRPropertyManager.Count;
 
         // Act & Assert
-        await Assert.ThrowsExceptionAsync<OperationCanceledException>(() =>
+        await Assert.ThrowsExactlyAsync<OperationCanceledException>(() =>
             _importer.ImportAsync(filePath, worldData, cancellationToken: cts.Token)
         );
 
@@ -580,6 +541,38 @@ public class ImporterResourceTrackingTests
             worldData.ResourceManager.PBRPropertyManager.Count,
             "No materials should be created when cancelled before scene build"
         );
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Import_MaterialConversionThrows_MaterialIsReleasedWithResources(bool async)
+    {
+        // Arrange: the attenuation color is not a number, which fails after the material was created
+        var gltfJson = CreateSingleTriangleGltf()
+            .Replace(
+                "\"name\": \"PBR\",",
+                """
+                "name": "PBR",
+                "extensions": { "KHR_materials_volume": { "attenuationColor": ["x", 1, 1] } },
+                """
+            );
+        var filePath = WriteTempFile(".gltf", gltfJson);
+        using var worldData = CreateTestWorldDataProvider();
+        var materials = worldData.ResourceManager.PBRPropertyManager;
+        int materialCountBefore = materials.Count;
+
+        // Act
+        var result = async
+            ? await _importer.ImportAsync(filePath, worldData)
+            : _importer.Import(filePath, worldData);
+        Assert.IsFalse(result.Success, "The malformed material should fail the import");
+        int materialCountAfterImport = materials.Count;
+        result.Resources.DisposeAll();
+
+        // Assert
+        Assert.IsGreaterThan(materialCountBefore, materialCountAfterImport);
+        Assert.AreEqual(materialCountBefore, materials.Count, "The material should not leak");
     }
 
     // =========================================================================

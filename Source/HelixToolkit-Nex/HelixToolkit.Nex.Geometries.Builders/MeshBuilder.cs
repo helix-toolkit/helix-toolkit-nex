@@ -4,32 +4,8 @@ using Microsoft.Extensions.Logging;
 namespace HelixToolkit.Nex.Geometries;
 
 /// <summary>
-/// Builds MeshGeometry3D objects.
+/// Builds triangle meshes and exports them as <see cref="Geometry"/>.
 /// </summary>
-/// <remarks>
-/// Performance tips for MeshGeometry3D (http://msdn.microsoft.com/en-us/library/bb613553.aspx)
-/// <para>
-/// High impact:
-/// Mesh animation—changing the individual vertices of a mesh on a per-frame basis—is not always efficient in
-/// Windows Presentation Foundation (WPF). To minimize the performance impact of change notifications when
-/// each vertex is modified, detach the mesh from the visual tree before performing per-vertex modification.
-/// Once the mesh has been modified, reattach it to the visual tree. Also, try to minimize the size of meshes
-/// that will be animated in this way.
-/// </para>
-/// <para>
-/// Medium impact:
-/// When a mesh is defined as abutting triangles with shared vertices and those vertices have the same position,
-/// Normal, and texture coordinates, define each shared vertex only once and then define your triangles by
-/// index with TriangleIndices.
-/// </para>
-/// <para>
-/// Low impact:
-/// To minimize the construction time of large collections in Windows Presentation Foundation (WPF),
-/// such as a MeshGeometry3D’s Positions, Normals, TextureCoordinates, and TriangleIndices, pre-size
-/// the collections before value population. If possible, pass the collections’ constructors prepopulated
-/// data structures such as arrays or Lists.
-/// </para>
-/// </remarks>
 public sealed class MeshBuilder
 {
     private static readonly ILogger _logger = LogManager.Create<MeshBuilder>();
@@ -106,7 +82,7 @@ public sealed class MeshBuilder
     /// <summary>
     /// The unit sphere cache.
     /// </summary>
-    private static readonly ThreadLocal<Dictionary<int, MeshGeometry3D>> UnitSphereCache = new(() =>
+    private static readonly ThreadLocal<Dictionary<int, MeshBuilder>> UnitSphereCache = new(() =>
         []
     );
 
@@ -361,9 +337,9 @@ public sealed class MeshBuilder
     /// <returns>
     /// A unit sphere mesh.
     /// </returns>
-    private static MeshGeometry3D GetUnitSphere(int subdivisions)
+    private static MeshBuilder GetUnitSphere(int subdivisions)
     {
-        if (UnitSphereCache.Value!.TryGetValue(subdivisions, out MeshGeometry3D? value))
+        if (UnitSphereCache.Value!.TryGetValue(subdivisions, out MeshBuilder? value))
         {
             return value;
         }
@@ -379,9 +355,8 @@ public sealed class MeshBuilder
         {
             mb.Positions[i] = Vector3.Normalize(mb.Positions[i]);
         }
-        var mesh = mb.ToMesh();
-        UnitSphereCache.Value[subdivisions] = mesh;
-        return mesh;
+        UnitSphereCache.Value[subdivisions] = mb;
+        return mb;
     }
 
     /// <summary>
@@ -408,12 +383,15 @@ public sealed class MeshBuilder
             var v3 = positions[i3];
             var p1 = v2 - v1;
             var p2 = v3 - v1;
-            var n = Vector3.Cross(p1, p2);
+            var n = NormalizeOrZero(Vector3.Cross(p1, p2));
+            if (n == Vector3.Zero)
+            {
+                continue; // Degenerate triangle
+            }
             // angle
             p1 = Vector3.Normalize(p1);
             p2 = Vector3.Normalize(p2);
-            var a = (float)Math.Acos(Vector3.Dot(p1, p2));
-            n = Vector3.Normalize(n);
+            var a = MathF.Acos(Math.Clamp(Vector3.Dot(p1, p2), -1f, 1f));
             var v = a * n;
             result[i1] += v;
             result[i2] += v;
@@ -421,6 +399,54 @@ public sealed class MeshBuilder
         }
         MeshGeometryHelper.NormalizeInPlace(result);
         normals = result;
+    }
+
+    private static Vector3 NormalizeOrZero(Vector3 value)
+    {
+        var length = value.Length();
+        return length > 0 ? value / length : Vector3.Zero;
+    }
+
+    /// <summary>
+    /// Checks the cross product of two UV edges, independent of the UV scale. This is the same test as in
+    /// <see cref="TangentGenerator"/>.
+    /// </summary>
+    private static bool HasNoArea(float cross, float s1, float t1, float s2, float t2)
+    {
+        return MathF.Abs(cross)
+            <= 1e-6f * new Vector2(s1, t1).Length() * new Vector2(s2, t2).Length();
+    }
+
+    /// <summary>
+    /// Adds smooth normals for the last added vertices, calculated from the last added triangles.
+    /// </summary>
+    /// <param name="index0">The index of the first added vertex.</param>
+    /// <param name="firstIndex">The first added item in <see cref="TriangleIndices"/>.</param>
+    private void AddCalculatedNormals(int index0, int firstIndex)
+    {
+        if (this.Normals is null)
+        {
+            return;
+        }
+
+        var positions = new Vector3Collection(this.Positions.Skip(index0));
+        var indices = new IntCollection(
+            this.TriangleIndices.Skip(firstIndex).Select(i => i - index0)
+        );
+        ComputeNormals(positions, indices, out var normals);
+        this.Normals.AddRange(normals);
+    }
+
+    /// <summary>
+    /// Drops calculated tangents after a change of the mesh. They are calculated again on export.
+    /// </summary>
+    private void ResetTangents()
+    {
+        if (this.HasTangents)
+        {
+            this.Tangents = [];
+            this.BiTangents = [];
+        }
     }
 
     /// <summary>
@@ -499,6 +525,7 @@ public sealed class MeshBuilder
         textureCoordinates ??= [];
 
         var tan1 = new Vector3[positions.Count];
+        var tan2 = new Vector3[positions.Count];
         for (var t = 0; t < triangleIndices.Count; t += 3)
         {
             var i1 = triangleIndices[t];
@@ -520,12 +547,25 @@ public sealed class MeshBuilder
             var s2 = w3.X - w1.X;
             var t1 = w2.Y - w1.Y;
             var t2 = w3.Y - w1.Y;
-            var r = 1.0f / (s1 * t2 - s2 * t1);
+            var denominator = s1 * t2 - s2 * t1;
+            if (HasNoArea(denominator, s1, t1, s2, t2))
+            {
+                continue; // No UV area
+            }
+            var r = 1.0f / denominator;
             var udir = new Vector3(
                 (t2 * x1 - t1 * x2) * r,
                 (t2 * y1 - t1 * y2) * r,
                 (t2 * z1 - t1 * z2) * r
             );
+            var vdir = new Vector3(
+                (s1 * x2 - s2 * x1) * r,
+                (s1 * y2 - s2 * y1) * r,
+                (s1 * z2 - s2 * z1) * r
+            );
+            tan2[i1] += vdir;
+            tan2[i2] += vdir;
+            tan2[i3] += vdir;
             tan1[i1] += udir;
             tan1[i2] += udir;
             tan1[i3] += udir;
@@ -536,8 +576,16 @@ public sealed class MeshBuilder
         {
             var n = normals[i];
             var t = tan1[i];
-            t = Vector3.Normalize(t - n * Vector3.Dot(n, t));
+            t = NormalizeOrZero(t - n * Vector3.Dot(n, t));
+            if (t == Vector3.Zero)
+            {
+                t = n == Vector3.Zero ? Vector3.UnitX : Vector3.Normalize(n.FindAnyPerpendicular());
+            }
             var b = Vector3.Cross(n, t);
+            if (Vector3.Dot(b, tan2[i]) < 0)
+            {
+                b = -b; // Mirrored UVs
+            }
             tangents.Add(t);
             bitangents.Add(b);
         }
@@ -566,6 +614,7 @@ public sealed class MeshBuilder
         textureCoordinates ??= [];
 
         var tan1 = new Vector3[positions.Count];
+        var tan2 = new Vector3[positions.Count];
         for (var t = 0; t < indices.Count; t += 4)
         {
             var i1 = indices[t];
@@ -590,12 +639,26 @@ public sealed class MeshBuilder
             var s2 = w4.X - w1.X;
             var t1 = w2.Y - w1.Y;
             var t2 = w4.Y - w1.Y;
-            var r = 1.0f / (s1 * t2 - s2 * t1);
+            var denominator = s1 * t2 - s2 * t1;
+            if (HasNoArea(denominator, s1, t1, s2, t2))
+            {
+                continue; // No UV area
+            }
+            var r = 1.0f / denominator;
             var udir = new Vector3(
                 (t2 * x1 - t1 * x2) * r,
                 (t2 * y1 - t1 * y2) * r,
                 (t2 * z1 - t1 * z2) * r
             );
+            var vdir = new Vector3(
+                (s1 * x2 - s2 * x1) * r,
+                (s1 * y2 - s2 * y1) * r,
+                (s1 * z2 - s2 * z1) * r
+            );
+            tan2[i1] += vdir;
+            tan2[i2] += vdir;
+            tan2[i3] += vdir;
+            tan2[i4] += vdir;
             tan1[i1] += udir;
             tan1[i2] += udir;
             tan1[i3] += udir;
@@ -607,37 +670,18 @@ public sealed class MeshBuilder
         {
             var n = normals[i];
             var t = tan1[i];
-            t = Vector3.Normalize(t - n * Vector3.Dot(n, t));
+            t = NormalizeOrZero(t - n * Vector3.Dot(n, t));
+            if (t == Vector3.Zero)
+            {
+                t = n == Vector3.Zero ? Vector3.UnitX : Vector3.Normalize(n.FindAnyPerpendicular());
+            }
             var b = Vector3.Cross(n, t);
+            if (Vector3.Dot(b, tan2[i]) < 0)
+            {
+                b = -b; // Mirrored UVs
+            }
             tangents.Add(t);
             bitangents.Add(b);
-        }
-    }
-
-    /// <summary>
-    /// Calculate the Tangents for a MeshGeometry3D.
-    /// </summary>
-    /// <param name="meshGeometry">The MeshGeometry3D.</param>
-    public static void ComputeTangents(MeshGeometry3D meshGeometry)
-    {
-        if (
-            meshGeometry.Positions is not null
-            && meshGeometry.Normals is not null
-            && meshGeometry.TextureCoordinates is not null
-            && meshGeometry.TriangleIndices is not null
-        )
-        {
-            ComputeTangents(
-                meshGeometry.Positions,
-                meshGeometry.Normals,
-                meshGeometry.TextureCoordinates,
-                meshGeometry.TriangleIndices,
-                out var t1,
-                out var t2
-            );
-
-            meshGeometry.Tangents = t1 as Vector3Collection;
-            meshGeometry.BiTangents = t2 as Vector3Collection;
         }
     }
 
@@ -1242,8 +1286,10 @@ public sealed class MeshBuilder
                 var centerToPoint = Vector3.Normalize(this.Positions[i] - center);
                 var cTPUpValue = Vector3.Dot(centerToPoint, up);
                 var planeCTP = Vector3.Normalize(centerToPoint - up * cTPUpValue);
-                var u = (float)
-                    Math.Atan2(Vector3.Dot(planeCTP, forward), Vector3.Dot(planeCTP, right));
+                var u =
+                    MathF.Atan2(Vector3.Dot(planeCTP, forward), Vector3.Dot(planeCTP, right))
+                        / (2 * MathF.PI)
+                    + 0.5f;
                 var v = cTPUpValue * 0.5f + 0.5f;
                 this.TextureCoordinates.Add(new Vector2(u, v));
             }
@@ -1252,11 +1298,11 @@ public sealed class MeshBuilder
         // Add Faces
         // Base Polygon
         this.AddPolygonByTriangulation([
-            .. this.Positions.Skip(positionsCount).Take(5).Select((p, i) => i),
+            .. this.Positions.Skip(positionsCount).Take(5).Select((p, i) => positionsCount + i),
         ]);
         // Top Polygon
         this.AddPolygonByTriangulation([
-            .. this.Positions.Skip(positionsCount + 15).Select((p, i) => 15 + i),
+            .. this.Positions.Skip(positionsCount + 15).Select((p, i) => positionsCount + 15 + i),
         ]);
         // SidePolygons
         for (var i = 0; i < 5; i++)
@@ -1265,7 +1311,7 @@ public sealed class MeshBuilder
             var pIndices = new IntCollection
             {
                 (i + 1) % 5 + positionsCount,
-                i,
+                i + positionsCount,
                 i + 5 + positionsCount,
                 (5 - i + 2) % 5 + 10 + positionsCount,
                 (i + 1) % 5 + 5 + positionsCount,
@@ -1342,6 +1388,11 @@ public sealed class MeshBuilder
         var dt = 2 * (float)Math.PI / thetaDiv;
         var dp = (float)Math.PI / phiDiv;
 
+        // Normals scale with the inverse radii, multiplied by all relative radii to allow zero
+        var maxRadius = Math.Max(radiusx, Math.Max(radiusy, radiusz));
+        var r = maxRadius > 0 ? new Vector3(radiusx, radiusy, radiusz) / maxRadius : Vector3.One;
+        var normalScale = new Vector3(r.Y * r.Z, r.X * r.Z, r.X * r.Y);
+
         for (var pi = 0; pi <= phiDiv; pi++)
         {
             var phi = pi * dp;
@@ -1366,7 +1417,11 @@ public sealed class MeshBuilder
 
                 if (this.Normals != null)
                 {
-                    var n = new Vector3(x, y, z);
+                    var n = NormalizeOrZero(new Vector3(x, y, z) * normalScale);
+                    if (n == Vector3.Zero)
+                    {
+                        n = new Vector3(x, y, z); // Flat or empty ellipsoid
+                    }
                     this.Normals.Add(n);
                 }
 
@@ -1382,7 +1437,7 @@ public sealed class MeshBuilder
     }
 
     /// <summary>
-    /// Adds an extruded surface of the specified curve.
+    /// Adds an extruded surface of the specified closed curve.
     /// </summary>
     /// <param name="points">
     /// The 2D points describing the curve to extrude.
@@ -1407,42 +1462,36 @@ public sealed class MeshBuilder
         xaxis = Vector3.Normalize(xaxis);
 
         var index0 = this.Positions.Count;
+        var firstIndex = this.TriangleIndices.Count;
         var np = 2 * points.Count;
-        foreach (var p in points)
+        for (var i = 0; i < points.Count; i++)
         {
-            var v = (xaxis * p.X) + (ydirection * p.Y);
+            var v = (xaxis * points[i].X) + (ydirection * points[i].Y);
             this.Positions.Add(p0 + v);
             this.Positions.Add(p1 + v);
 
-            v = Vector3.Normalize(v);
-            if (this.Normals != null)
-            {
-                this.Normals.Add(v);
-                this.Normals.Add(v);
-            }
-
             if (this.TextureCoordinates != null)
             {
-                this.TextureCoordinates.Add(new Vector2(0, 0));
-                this.TextureCoordinates.Add(new Vector2(1, 0));
+                this.TextureCoordinates.Add(new Vector2(0, (float)i / points.Count));
+                this.TextureCoordinates.Add(new Vector2(1, (float)i / points.Count));
             }
 
-            var i1 = index0 + 1;
-            var i2 = (index0 + 2) % np;
-            var i3 = ((index0 + 2) % np) + 1;
+            // The last point is connected to the first one
+            var i0 = index0 + (2 * i);
+            var i1 = i0 + 1;
+            var i2 = index0 + ((2 * (i + 1)) % np);
+            var i3 = i2 + 1;
 
             this.TriangleIndices.Add(i1);
             this.TriangleIndices.Add(i2);
-            this.TriangleIndices.Add(index0);
+            this.TriangleIndices.Add(i0);
 
             this.TriangleIndices.Add(i1);
             this.TriangleIndices.Add(i3);
             this.TriangleIndices.Add(i2);
         }
 
-        ComputeNormals(this.Positions, this.TriangleIndices, out var normals);
-        Debug.Assert(normals is Vector3Collection);
-        this.Normals = normals as Vector3Collection;
+        this.AddCalculatedNormals(index0, firstIndex);
     }
 
     /// <summary>
@@ -1728,6 +1777,7 @@ public sealed class MeshBuilder
         axisY = Vector3.Normalize(axisY);
         axisX = Vector3.Normalize(axisX);
         var index0 = this.Positions.Count;
+        var firstIndex = this.TriangleIndices.Count;
 
         for (var i = 0; i < points.Count; i++)
         {
@@ -1735,13 +1785,6 @@ public sealed class MeshBuilder
             var d = (axisX * p.X) + (axisY * p.Y);
             this.Positions.Add(p0 + d);
             this.Positions.Add(p1 + d);
-
-            if (this.Normals != null)
-            {
-                d = Vector3.Normalize(d);
-                this.Normals.Add(d);
-                this.Normals.Add(d);
-            }
 
             if (this.TextureCoordinates != null)
             {
@@ -1752,7 +1795,7 @@ public sealed class MeshBuilder
         }
 
         var n = points.Count - 1;
-        for (var i = 0; i < n; i++)
+        for (var i = 0; i < n; i += 2)
         {
             var i0 = index0 + (i * 2);
             var i1 = i0 + 1;
@@ -1767,6 +1810,8 @@ public sealed class MeshBuilder
             this.TriangleIndices.Add(i3);
             this.TriangleIndices.Add(i0);
         }
+
+        this.AddCalculatedNormals(index0, firstIndex);
     }
 
     /// <summary>
@@ -1891,13 +1936,13 @@ public sealed class MeshBuilder
     {
         var right = Vector3.Cross(forward, up);
         var n = forward * sideLength / 2;
-        up *= height / 2;
+        up *= height;
         right *= sideLength / 2;
 
-        var p1 = center - n - up - right;
-        var p2 = center - n - up + right;
-        var p3 = center + n - up + right;
-        var p4 = center + n - up - right;
+        var p1 = center - n - right;
+        var p2 = center - n + right;
+        var p3 = center + n + right;
+        var p4 = center + n - right;
         var p5 = center + up;
         var p6 = center - up;
 
@@ -2004,15 +2049,19 @@ public sealed class MeshBuilder
         if (indices != null)
         {
             var index0 = this.Positions.Count;
+            var firstIndex = this.TriangleIndices.Count;
             foreach (var p in points)
             {
                 this.Positions.Add(origin + (axisX * p.X) + (axisY * p.Y));
+                this.TextureCoordinates?.Add(p);
             }
 
             foreach (var i in indices)
             {
                 this.TriangleIndices.Add(index0 + i);
             }
+
+            this.AddCalculatedNormals(index0, firstIndex);
         }
     }
 
@@ -2027,6 +2076,11 @@ public sealed class MeshBuilder
     /// </remarks>
     public void AddPolygon(IList<Vector3> points)
     {
+        if (points.Count < 3)
+        {
+            return;
+        }
+
         switch (points.Count)
         {
             case 3:
@@ -2036,7 +2090,12 @@ public sealed class MeshBuilder
                 this.AddQuad(points[0], points[1], points[2], points[3]);
                 break;
             default:
-                this.AddTriangleFan(points);
+                var polygon = new Polygon3D(points);
+                this.AddTriangleFan(
+                    points,
+                    [.. Enumerable.Repeat(polygon.GetNormal(), points.Count)],
+                    polygon.Flatten().Points
+                );
                 break;
         }
     }
@@ -2289,7 +2348,7 @@ public sealed class MeshBuilder
             var p10 = p1 - p0;
             var p30 = p3 - p0;
             var w = Vector3.Cross(p10, p30);
-            w = Vector3.Normalize(w);
+            w = NormalizeOrZero(w);
             this.Normals.Add(w);
             this.Normals.Add(w);
             this.Normals.Add(w);
@@ -2377,7 +2436,7 @@ public sealed class MeshBuilder
         }
 
         var indexEnd = this.Positions.Count;
-        for (var i = index0; i + 3 < indexEnd; i++)
+        for (var i = index0; i + 3 < indexEnd; i += 4)
         {
             this.TriangleIndices.Add(i);
             this.TriangleIndices.Add(i + 1);
@@ -2401,6 +2460,7 @@ public sealed class MeshBuilder
     public void AddRectangularMesh(IList<Vector3> points, int columns)
     {
         int index0 = this.Positions.Count;
+        int firstIndex = this.TriangleIndices.Count;
 
         foreach (Vector3 pt in points)
         {
@@ -2412,7 +2472,7 @@ public sealed class MeshBuilder
         this.AddRectangularMeshTriangleIndices(index0, rows, columns);
         if (this.Normals != null)
         {
-            this.AddRectangularMeshNormals(index0, rows, columns);
+            this.AddCalculatedNormals(index0, firstIndex);
         }
 
         if (this.TextureCoordinates != null)
@@ -2446,6 +2506,7 @@ public sealed class MeshBuilder
         int rows = points.GetUpperBound(0) + 1;
         int columns = points.GetUpperBound(1) + 1;
         int index0 = this.Positions.Count;
+        int firstIndex = this.TriangleIndices.Count;
         for (int i = 0; i < rows; i++)
         {
             for (int j = 0; j < columns; j++)
@@ -2454,11 +2515,18 @@ public sealed class MeshBuilder
             }
         }
 
-        this.AddRectangularMeshTriangleIndices(index0, rows, columns, closed0, closed1);
+        // Closed rows connect the last column to the first one, i.e. close the second dimension
+        this.AddRectangularMeshTriangleIndices(
+            index0,
+            rows,
+            columns,
+            rowsClosed: closed1,
+            columnsClosed: closed0
+        );
 
         if (this.Normals != null)
         {
-            this.AddRectangularMeshNormals(index0, rows, columns);
+            this.AddCalculatedNormals(index0, firstIndex);
         }
 
         if (this.TextureCoordinates != null)
@@ -2495,6 +2563,7 @@ public sealed class MeshBuilder
     public void AddRectangularMesh(IList<Vector3> points, int columns, bool flipTriangles = false)
     {
         int index0 = this.Positions.Count;
+        int firstIndex = this.TriangleIndices.Count;
 
         foreach (Vector3 pt in points)
         {
@@ -2514,7 +2583,7 @@ public sealed class MeshBuilder
 
         if (this.Normals != null)
         {
-            this.AddRectangularMeshNormals(index0, rows, columns);
+            this.AddCalculatedNormals(index0, firstIndex);
         }
 
         if (this.TextureCoordinates != null)
@@ -2558,6 +2627,7 @@ public sealed class MeshBuilder
 
         // index0
         int index0 = this.Positions.Count;
+        int firstIndex = this.TriangleIndices.Count;
 
         // positions
         float stepx = width / (columns - 1);
@@ -2585,7 +2655,7 @@ public sealed class MeshBuilder
         // normals
         if (this.Normals != null)
         {
-            this.AddRectangularMeshNormals(index0, rows, columns);
+            this.AddCalculatedNormals(index0, firstIndex);
         }
 
         // texcoords
@@ -2597,58 +2667,6 @@ public sealed class MeshBuilder
                 flipTexCoordsVAxis,
                 flipTexCoordsUAxis
             );
-        }
-    }
-
-    /// <summary>
-    /// Adds Normal vectors for a rectangular mesh.
-    /// </summary>
-    /// <param name="index0">
-    /// The index 0.
-    /// </param>
-    /// <param name="rows">
-    /// The number of rows.
-    /// </param>
-    /// <param name="columns">
-    /// The number of columns.
-    /// </param>
-    private void AddRectangularMeshNormals(int index0, int rows, int columns)
-    {
-        if (this.Normals is null)
-        {
-            return;
-        }
-
-        for (int i = 0; i < rows; i++)
-        {
-            int i1 = i + 1;
-            if (i1 == rows)
-            {
-                i1--;
-            }
-
-            int i0 = i1 - 1;
-            for (int j = 0; j < columns; j++)
-            {
-                int j1 = j + 1;
-                if (j1 == columns)
-                {
-                    j1--;
-                }
-
-                int j0 = j1 - 1;
-                Vector3 u = Vector3.Subtract(
-                    this.Positions[index0 + (i1 * columns) + j0],
-                    this.Positions[index0 + (i0 * columns) + j0]
-                );
-                Vector3 v = Vector3.Subtract(
-                    this.Positions[index0 + (i0 * columns) + j1],
-                    this.Positions[index0 + (i0 * columns) + j0]
-                );
-                Vector3 normal = Vector3.Cross(u, v);
-                normal = Vector3.Normalize(normal);
-                this.Normals.Add(normal);
-            }
         }
     }
 
@@ -2794,13 +2812,13 @@ public sealed class MeshBuilder
         if (columnsClosed)
         {
             m2++;
-            actualColumns++;
+            actualRows++;
         }
 
         if (rowsClosed)
         {
             n2++;
-            actualRows++;
+            actualColumns++;
         }
 
         for (int i = 0; i < m2; i++)
@@ -2973,6 +2991,8 @@ public sealed class MeshBuilder
             foreach (var v in icosahedronVertices)
             {
                 this.Positions.Add(center + (v * radius));
+                this.Normals?.Add(Vector3.Normalize(v));
+                this.TextureCoordinates?.Add(GetSphereTextureCoordinate(Vector3.Normalize(v)));
             }
 
             foreach (var i in icosahedronIndices)
@@ -3049,7 +3069,7 @@ public sealed class MeshBuilder
                 {
                     var tx = points[j + 1].X - points[j].X;
                     var ty = points[j + 1].Y - points[j].Y;
-                    var normal = Vector3.Normalize((-direction * ty) + (w * tx));
+                    var normal = NormalizeOrZero((-direction * ty) + (w * tx));
                     this.Normals.Add(normal);
                     this.Normals.Add(normal);
                 }
@@ -3123,13 +3143,68 @@ public sealed class MeshBuilder
     /// </remarks>
     public void AddSubdivisionSphere(Vector3 center, float radius, int subdivisions)
     {
-        var p0 = this.Positions.Count;
-        this.Append(GetUnitSphere(subdivisions));
-        var p1 = this.Positions.Count;
-        for (var i = p0; i < p1; i++)
+        var unitSphere = GetUnitSphere(subdivisions);
+        var normals = new Vector3Collection(unitSphere.Positions);
+        var indices = new IntCollection(unitSphere.TriangleIndices);
+        Vector2Collection? texCoords = null;
+        if (this.TextureCoordinates is not null)
         {
-            var pVec = this.Positions[i];
-            this.Positions[i] = center + (radius * pVec);
+            texCoords = new Vector2Collection(normals.Select(GetSphereTextureCoordinate));
+            SplitTextureSeam(normals, texCoords, indices);
+        }
+
+        var positions = new Vector3Collection(normals.Select(n => center + (radius * n)));
+        this.Append(positions, indices, normals, texCoords);
+    }
+
+    /// <summary>
+    /// Gets the texture coordinate of a point on the unit sphere, as used by <see cref="AddEllipsoid"/>.
+    /// </summary>
+    private static Vector2 GetSphereTextureCoordinate(Vector3 point)
+    {
+        var u = MathF.Atan2(point.Y, point.X) / (2 * MathF.PI);
+        var v = MathF.Acos(Math.Clamp(point.Z, -1f, 1f)) / MathF.PI;
+        return new Vector2(u < 0 ? u + 1 : u, v);
+    }
+
+    /// <summary>
+    /// Duplicates vertices where triangles cross from u = 1 to u = 0, so that the texture does not
+    /// run backwards over the whole width within these triangles.
+    /// </summary>
+    private static void SplitTextureSeam(
+        Vector3Collection positions,
+        Vector2Collection texCoords,
+        IntCollection indices
+    )
+    {
+        var duplicates = new Dictionary<int, int>();
+        for (var t = 0; t < indices.Count; t += 3)
+        {
+            var u0 = texCoords[indices[t]].X;
+            var u1 = texCoords[indices[t + 1]].X;
+            var u2 = texCoords[indices[t + 2]].X;
+            if (Math.Max(u0, Math.Max(u1, u2)) - Math.Min(u0, Math.Min(u1, u2)) <= 0.5f)
+            {
+                continue;
+            }
+
+            for (var i = t; i < t + 3; i++)
+            {
+                var index = indices[i];
+                if (texCoords[index].X >= 0.5f)
+                {
+                    continue;
+                }
+
+                if (!duplicates.TryGetValue(index, out var duplicate))
+                {
+                    duplicate = positions.Count;
+                    duplicates.Add(index, duplicate);
+                    positions.Add(positions[index]);
+                    texCoords.Add(texCoords[index] + Vector2.UnitX);
+                }
+                indices[i] = duplicate;
+            }
         }
     }
 
@@ -3167,11 +3242,12 @@ public sealed class MeshBuilder
         axis = Vector3.Normalize(axis);
 
         // Find two unit vectors orthogonal to the specified direction
-        var u = axis.FindAnyPerpendicular();
+        var u = Vector3.Normalize(axis.FindAnyPerpendicular());
         var v = Vector3.Cross(axis, u);
         var circle = GetCircle(thetaDiv);
         var n = section.Count;
         var index0 = this.Positions.Count;
+        var firstIndex = this.TriangleIndices.Count;
         for (var i = 0; i < thetaDiv; i++)
         {
             var w = (v * circle[i].X) + (u * circle[i].Y);
@@ -3179,15 +3255,6 @@ public sealed class MeshBuilder
             {
                 var q1 = origin + (axis * section[j].Y) + (w * section[j].X);
                 this.Positions.Add(q1);
-                if (this.Normals != null)
-                {
-                    var tx = section[j + 1].X - section[j].X;
-                    var ty = section[j + 1].Y - section[j].Y;
-                    var normal = (-axis * ty) + (w * tx);
-                    normal = Vector3.Normalize(normal);
-                    this.Normals.Add(normal);
-                }
-
                 this.TextureCoordinates?.Add(
                     new Vector2(
                         (float)i / (thetaDiv - 1),
@@ -3218,6 +3285,8 @@ public sealed class MeshBuilder
                 this.TriangleIndices.Add(i0);
             }
         }
+
+        this.AddCalculatedNormals(index0, firstIndex);
     }
 
     /// <summary>
@@ -3274,7 +3343,7 @@ public sealed class MeshBuilder
         // No Torus Diameter means we treat the Visual3D like a Sphere
         if (torusDiameter == 0.0)
         {
-            this.AddSphere(new Vector3(), tubeDiameter, thetaDiv, phiDiv);
+            this.AddSphere(new Vector3(), tubeDiameter / 2, thetaDiv, phiDiv);
         }
         // If the second Diameter is zero, we can't build out torus
         else if (tubeDiameter == 0.0)
@@ -3290,6 +3359,10 @@ public sealed class MeshBuilder
             var selfIntersecting = tubeDiameter > torusDiameter;
             if (selfIntersecting)
             {
+                if (phiDiv < 3)
+                {
+                    throw new InvalidOperationException(WrongNumberOfDivisions);
+                }
                 // Angle-Calculations for Circle Segment https://de.wikipedia.org/wiki/Gleichschenkliges_Dreieck
                 var angleIcoTriangle = (float)
                     Math.Acos(
@@ -3302,7 +3375,12 @@ public sealed class MeshBuilder
                 var circleAngle = (float)Math.PI + angleIcoTriangle;
                 var offset = -circleAngle / 2;
                 // The Cross-Section is defined by only a Segment of a Circle
-                crossSectionPoints = GetCircleSegment(phiDiv, circleAngle, offset);
+                // It starts and ends on the axis of the torus and bulges outwards
+                crossSectionPoints =
+                [
+                    .. GetCircleSegment(phiDiv - 1, circleAngle, offset)
+                        .Select(p => new Vector2(-p.X, p.Y)),
+                ];
             }
             // "Normal" Torus (with a Circle as Cross-Section of the Torus
             else
@@ -3448,10 +3526,9 @@ public sealed class MeshBuilder
                     // Determine the Index of the first Point of the next Cross-Section
                     var firstPointIdxNextCircle = phiDiv + firstPointIdx - 1;
                     firstPointIdxNextCircle -= i > 0 ? 1 : 0;
-                    if (firstPointIdxNextCircle >= this.Positions.Count)
+                    if (i == thetaDiv - 1)
                     {
-                        firstPointIdxNextCircle %= this.Positions.Count;
-                        firstPointIdxNextCircle++;
+                        firstPointIdxNextCircle = 1;
                     }
                     // Add Triangles between the "middle" Parts of the neighboring Cross-Sections
                     for (var j = 1; j < phiDiv - 2; j++)
@@ -3471,7 +3548,7 @@ public sealed class MeshBuilder
             {
                 // Add bottom Cap by creating a List of Vertex-Indices
                 // and using them to create a Triangle-Fan
-                var verts = new FastList<int> { 0 };
+                var verts = new FastList<int>();
                 for (var i = 0; i < thetaDiv; i++)
                 {
                     if (i == 0)
@@ -3484,6 +3561,7 @@ public sealed class MeshBuilder
                     }
                 }
                 verts.Add(1 + positionsCount);
+                verts.Add(positionsCount); // The center of the fan, first after reversing
                 verts.Reverse();
                 AddTriangleFan(verts);
 
@@ -3587,7 +3665,7 @@ public sealed class MeshBuilder
             Vector3 p10 = p1 - p0;
             Vector3 p20 = p2 - p0;
             Vector3 w = Vector3.Cross(p10, p20);
-            w = Vector3.Normalize(w);
+            w = NormalizeOrZero(w);
             this.Normals.Add(w);
             this.Normals.Add(w);
             this.Normals.Add(w);
@@ -4098,6 +4176,7 @@ public sealed class MeshBuilder
         }
         // Ref: https://songho.ca/opengl/gl_cylinder.html
         int index0 = this.Positions.Count;
+        int firstIndex = this.TriangleIndices.Count;
         Vector3 currentDir = Vector3.Normalize(path[1] - path[0]);
         Vector3 preDir = currentDir;
         Vector3 preXAxis = Vector3.Normalize(
@@ -4200,7 +4279,7 @@ public sealed class MeshBuilder
         //sectionLength = actualColumn;
         if (this.Normals != null)
         {
-            this.AddRectangularMeshNormals(index0, rowsPath, sectionLength);
+            this.AddCalculatedNormals(index0, firstIndex);
         }
         if (this.TextureCoordinates != null)
         {
@@ -4252,7 +4331,7 @@ public sealed class MeshBuilder
             }
             if (frontCap)
             {
-                Vector3[] circleFront = [.. Positions.Take(section.Count)];
+                Vector3[] circleFront = [.. Positions.Skip(index0).Take(section.Count)];
                 Vector3 normal = path[0] - path[1];
                 normal = Vector3.Normalize(normal);
 
@@ -4335,18 +4414,27 @@ public sealed class MeshBuilder
     }
 
     /// <summary>
-    /// Appends the specified mesh.
+    /// Appends the positions, triangle indices, normals and texture coordinates of the specified geometry.
     /// </summary>
-    /// <param name="mesh">
-    /// The mesh.
+    /// <param name="geometry">
+    /// The triangle list geometry.
     /// </param>
-    public void Append(MeshGeometry3D mesh)
+    public void Append(Geometry geometry)
     {
+        var hasProps = geometry.VertexProps.Count > 0;
+        // Geometries without normals, e.g. simplified ones, can have vertex properties with zero normals
+        var normals = hasProps && this.Normals is not null ? geometry.GetNormals() : null;
+        if (normals is not null && normals.All(n => n == Vector3.Zero))
+        {
+            normals = null;
+        }
         this.Append(
-            mesh.Positions,
-            mesh.TriangleIndices,
-            this.Normals is not null ? mesh.Normals : null,
-            this.TextureCoordinates is not null ? mesh.TextureCoordinates : null
+            geometry.GetPositions(),
+            geometry.GetTriangleIndices(),
+            normals,
+            hasProps && this.TextureCoordinates is not null
+                ? geometry.GetTextureCoordinates()
+                : null
         );
     }
 
@@ -4360,10 +4448,10 @@ public sealed class MeshBuilder
     /// The triangle indices to append.
     /// </param>
     /// <param name="normalsToAppend">
-    /// The Normal vectors to append.
+    /// The Normal vectors to append. Calculated from the triangles if missing.
     /// </param>
     /// <param name="textureCoordinatesToAppend">
-    /// The texture coordinates to append.
+    /// The texture coordinates to append. Zero if missing.
     /// </param>
     public void Append(
         IList<Vector3> positionsToAppend,
@@ -4386,6 +4474,7 @@ public sealed class MeshBuilder
         }
 
         var index0 = this.Positions.Count;
+        var firstIndex = this.TriangleIndices.Count;
         foreach (var p in positionsToAppend)
         {
             this.Positions.Add(p);
@@ -4399,17 +4488,21 @@ public sealed class MeshBuilder
             }
         }
 
-        if (this.TextureCoordinates is not null && textureCoordinatesToAppend is not null)
+        if (this.TextureCoordinates is not null)
         {
-            foreach (var t in textureCoordinatesToAppend)
-            {
-                this.TextureCoordinates.Add(t);
-            }
+            this.TextureCoordinates.AddRange(
+                textureCoordinatesToAppend ?? new Vector2[positionsToAppend.Count]
+            );
         }
 
         foreach (var i in triangleIndicesToAppend)
         {
             this.TriangleIndices.Add(index0 + i);
+        }
+
+        if (normalsToAppend is null)
+        {
+            this.AddCalculatedNormals(index0, firstIndex);
         }
     }
 
@@ -4435,6 +4528,7 @@ public sealed class MeshBuilder
         IList<Vector3>? chamferPoints = null
     )
     {
+        var hasNormals = this.HasNormals;
         this.NoSharedVertices();
 
         this.Normals = null;
@@ -4535,6 +4629,11 @@ public sealed class MeshBuilder
         }
 
         this.NoSharedVertices();
+        if (hasNormals)
+        {
+            this.Normals = [];
+            this.AddCalculatedNormals(0, 0);
+        }
     }
 
     /// <summary>
@@ -4680,6 +4779,7 @@ public sealed class MeshBuilder
         this.TriangleIndices = ti;
         this.Normals = n;
         this.TextureCoordinates = tc;
+        this.ResetTangents();
     }
 
     /// <summary>
@@ -4705,19 +4805,33 @@ public sealed class MeshBuilder
             );
         }
 
+        var mirrored = scaleX * scaleY * scaleZ < 0;
         if (this.Normals != null)
         {
+            // Normals scale with the inverse, multiplied here by the determinant to allow a zero scale
+            var normalScale = new Vector3(scaleY * scaleZ, scaleX * scaleZ, scaleX * scaleY);
+            if (mirrored)
+            {
+                normalScale = -normalScale;
+            }
             for (var i = 0; i < this.Normals.Count; i++)
             {
-                var v = new Vector3(
-                    this.Normals[i].X * scaleX,
-                    this.Normals[i].Y * scaleY,
-                    this.Normals[i].Z * scaleZ
-                );
-                v = Vector3.Normalize(v);
-                this.Normals[i] = v;
+                this.Normals[i] = NormalizeOrZero(this.Normals[i] * normalScale);
             }
         }
+
+        if (mirrored)
+        {
+            // Keep the front faces outside
+            for (var i = 0; i + 2 < this.TriangleIndices.Count; i += 3)
+            {
+                (this.TriangleIndices[i + 1], this.TriangleIndices[i + 2]) = (
+                    this.TriangleIndices[i + 2],
+                    this.TriangleIndices[i + 1]
+                );
+            }
+        }
+        this.ResetTangents();
     }
 
     /// <summary>
@@ -4753,17 +4867,19 @@ public sealed class MeshBuilder
 
             if (this.Normals != null)
             {
-                var n = this.Normals[i0];
-                this.Normals.Add(n);
-                this.Normals.Add(n);
-                this.Normals.Add(n);
+                var n0 = this.Normals[i0];
+                var n1 = this.Normals[i1];
+                var n2 = this.Normals[i2];
+                this.Normals.Add(NormalizeOrZero(n0 + n1));
+                this.Normals.Add(NormalizeOrZero(n1 + n2));
+                this.Normals.Add(NormalizeOrZero(n2 + n0));
             }
 
             if (this.TextureCoordinates != null)
             {
                 var uv0 = this.TextureCoordinates[i0];
-                var uv1 = this.TextureCoordinates[i0 + 1];
-                var uv2 = this.TextureCoordinates[i0 + 2];
+                var uv1 = this.TextureCoordinates[i1];
+                var uv2 = this.TextureCoordinates[i2];
                 var t01 = uv1 - uv0;
                 var t12 = uv2 - uv1;
                 var t20 = uv0 - uv2;
@@ -4837,25 +4953,27 @@ public sealed class MeshBuilder
 
             if (this.Normals != null)
             {
-                var n = this.Normals[i0];
-                this.Normals.Add(n);
-                this.Normals.Add(n);
-                this.Normals.Add(n);
-                this.Normals.Add(n);
+                var n0 = this.Normals[i0];
+                var n1 = this.Normals[i1];
+                var n2 = this.Normals[i2];
+                this.Normals.Add(NormalizeOrZero(n0 + n1 + n2));
+                this.Normals.Add(NormalizeOrZero(n0 + n1));
+                this.Normals.Add(NormalizeOrZero(n1 + n2));
+                this.Normals.Add(NormalizeOrZero(n2 + n0));
             }
 
             if (this.TextureCoordinates != null)
             {
                 var uv0 = this.TextureCoordinates[i0];
-                var uv1 = this.TextureCoordinates[i0 + 1];
-                var uv2 = this.TextureCoordinates[i0 + 2];
+                var uv1 = this.TextureCoordinates[i1];
+                var uv2 = this.TextureCoordinates[i2];
                 var t01 = uv1 - uv0;
                 var t12 = uv2 - uv1;
                 var t20 = uv0 - uv2;
                 var u01 = uv0 + (t01 * 0.5f);
                 var u12 = uv1 + (t12 * 0.5f);
                 var u20 = uv2 + (t20 * 0.5f);
-                var uvm = new Vector2((uv0.X + uv1.X) * 0.5f, (uv0.Y + uv1.Y) * 0.5f);
+                var uvm = (uv0 + uv1 + uv2) / 3;
                 this.TextureCoordinates.Add(uvm);
                 this.TextureCoordinates.Add(u01);
                 this.TextureCoordinates.Add(u12);
@@ -4898,6 +5016,7 @@ public sealed class MeshBuilder
     /// </param>
     public void SubdivideLinear(bool barycentric = false)
     {
+        this.ResetTangents();
         if (barycentric)
         {
             this.SubdivideBarycentric();
@@ -4922,64 +5041,79 @@ public sealed class MeshBuilder
 
     #region Exporter Functions
     /// <summary>
-    /// Converts the geometry to a <see cref="MeshGeometry3D"/>.
-    /// All internal mesh builder data are directly assigned to the <see cref="MeshGeometry3D"/> without copying.
-    /// User must call <see cref="Reset"/> to reset and reuse the mesh builder object to create new meshes.
+    /// Creates a <see cref="Geometry"/> from the mesh.
     /// </summary>
+    /// <remarks>
+    /// The data is copied, so later changes to the mesh builder do not affect the geometry. Call
+    /// <see cref="Reset"/> to reuse the mesh builder for a new mesh.
+    /// </remarks>
     /// <returns>
-    /// A mesh geometry.
+    /// A triangle list geometry with up-to-date bounds. It is empty if the mesh has no triangles.
     /// </returns>
-    public MeshGeometry3D ToMesh()
+    public Geometry ToGeometry()
     {
+        var geometry = new Geometry();
         if (this.TriangleIndices.Count == 0)
         {
-            var emptyGeometry = new MeshGeometry3D();
-            return emptyGeometry;
+            geometry.UpdateBounds();
+            return geometry;
         }
 
-        if (this.Normals is not null && this.Normals.Count != this.Positions.Count)
+        var count = this.Positions.Count;
+        if (this.Normals is not null && this.Normals.Count != count)
         {
             throw new InvalidOperationException(WrongNumberOfNormals);
         }
 
-        if (
-            this.TextureCoordinates is not null
-            && this.TextureCoordinates.Count != this.Positions.Count
-        )
+        if (this.TextureCoordinates is not null && this.TextureCoordinates.Count != count)
         {
             throw new InvalidOperationException(WrongNumberOfTextureCoordinates);
         }
 
+        // Missing or outdated tangents are generated below
+        var tangents = this.Tangents?.Count == count ? this.Tangents : null;
+        var biTangents = this.BiTangents?.Count == count ? this.BiTangents : null;
+
+        var vertices = new FastList<Vector4>(count);
+        var props = new FastList<VertexProperties>(count);
+        for (var i = 0; i < count; ++i)
+        {
+            var normal = this.Normals is not null ? this.Normals[i] : Vector3.Zero;
+            var texCoord = this.TextureCoordinates is not null
+                ? this.TextureCoordinates[i]
+                : Vector2.Zero;
+            var tangent = VertexProperties.DefaultTangent;
+            if (tangents is not null)
+            {
+                var mirrored =
+                    biTangents is not null
+                    && Vector3.Dot(Vector3.Cross(normal, tangents[i]), biTangents[i]) < 0;
+                tangent = new Vector4(tangents[i], mirrored ? -1 : 1);
+            }
+            vertices.Add(this.Positions[i].ToVector4(1));
+            props.Add(new VertexProperties(normal, texCoord, tangent));
+        }
+
+        var indices = new FastList<uint>(this.TriangleIndices.Count);
+        foreach (var index in this.TriangleIndices)
+        {
+            indices.Add((uint)index);
+        }
+
+        geometry.Vertices = vertices;
+        geometry.VertexProps = props;
+        geometry.Indices = indices;
         if (
             this.HasTangents
-            && this.Tangents!.Count == 0
+            && tangents is null
             && this.Normals is not null
             && this.TextureCoordinates is not null
         )
         {
-            ComputeTangents(
-                this.Positions,
-                this.Normals,
-                this.TextureCoordinates,
-                this.TriangleIndices,
-                out var tan,
-                out var bitan
-            );
-            Debug.Assert(tan is Vector3Collection);
-            Debug.Assert(bitan is Vector3Collection);
-            this.Tangents = tan as Vector3Collection;
-            this.BiTangents = bitan as Vector3Collection;
+            TangentGenerator.ComputeTangents(geometry);
         }
-
-        return new MeshGeometry3D()
-        {
-            TriangleIndices = this.TriangleIndices,
-            Positions = this.Positions,
-            Normals = this.HasNormals ? this.Normals : null,
-            TextureCoordinates = this.HasTexCoords ? this.TextureCoordinates : null,
-            Tangents = this.HasTangents ? this.Tangents : null,
-            BiTangents = this.HasTangents ? this.BiTangents : null,
-        };
+        geometry.UpdateBounds();
+        return geometry;
     }
 
     private static Vector3 GetPosition(float theta, float phi, float radius)
@@ -5020,8 +5154,7 @@ public sealed class MeshBuilder
     }
 
     /// <summary>
-    /// Tesselates the element and returns a MeshGeometry3D representing the
-    /// tessellation based on the parameters given
+    /// Appends a sphere tessellated with the given parameters.
     /// </summary>
     public void AppendSphere(
         Vector3 center,

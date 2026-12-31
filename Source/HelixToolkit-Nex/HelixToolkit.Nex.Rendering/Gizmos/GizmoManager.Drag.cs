@@ -151,8 +151,9 @@ public sealed partial class GizmoManager
     /// <summary>
     /// Updates an active drag, producing an incremental <paramref name="transformDelta"/> appropriate
     /// for the dragged handle's mode: a pure translation along the axis (Translate), a rotation about
-    /// the axis (Rotate), or a scale along the axis (Scale). The delta is expressed so that composing
-    /// it as <c>delta * targetWorld</c> manipulates the target about the gizmo origin.
+    /// the axis (Rotate), or a scale along the axis (Scale). The delta uses the world axes and is
+    /// relative to the gizmo origin: apply its linear part after the rotation and scale of the target,
+    /// and add its translation to that of the target.
     /// </summary>
     /// <param name="pointerRay">The current world-space pointer ray.</param>
     /// <param name="transformDelta">
@@ -327,8 +328,8 @@ public sealed partial class GizmoManager
 
     /// <summary>
     /// Builds a pure linear transform that scales space by <paramref name="factor"/> along
-    /// <paramref name="axisWorld"/> only (identity in the perpendicular directions). Composed as
-    /// <c>delta * targetWorld</c> it scales the target about the gizmo origin along the axis.
+    /// <paramref name="axisWorld"/> only (identity in the perpendicular directions). Applied after
+    /// the rotation of the target, it scales the target about the gizmo origin along the axis.
     /// </summary>
     private static Matrix4x4 BuildAxisScaleDelta(Vector3 axisWorld, float factor)
     {
@@ -380,18 +381,37 @@ public sealed partial class GizmoManager
         // World space uses the canonical axis directly; local space orients the axis by the target's
         // rotation (TransformNormal carries any target rotation/scale, which normalization collapses to
         // a direction). The captured drag frame keeps an active drag anchored to its originating gizmo.
-        Vector3 dir = _dragSpace == GizmoSpace.Local
-            ? Vector3.TransformNormal(local, _dragTargetTransform)
-            : local;
+        return TryGetAxisDirection(local, _dragSpace, in _dragTargetTransform, out axisWorld);
+    }
 
-        float length = dir.Length();
+    private static bool TryGetAxisDirection(
+        Vector3 axis,
+        GizmoSpace space,
+        in Matrix4x4 targetTransform,
+        out Vector3 direction
+    )
+    {
+        direction = space == GizmoSpace.Local ? Vector3.TransformNormal(axis, targetTransform) : axis;
+        float length = direction.Length();
         if (length <= DragParallelEpsilon)
         {
+            direction = axis;
             return false;
         }
 
-        axisWorld = dir / length;
+        direction /= length;
         return true;
+    }
+
+    /// <summary>
+    /// Gets the axes to draw the handles along. They are the same as those of a drag.
+    /// </summary>
+    private static Matrix4x4 GetOrientation(GizmoSpace space, in Matrix4x4 targetTransform)
+    {
+        TryGetAxisDirection(Vector3.UnitX, space, in targetTransform, out var x);
+        TryGetAxisDirection(Vector3.UnitY, space, in targetTransform, out var y);
+        TryGetAxisDirection(Vector3.UnitZ, space, in targetTransform, out var z);
+        return new Matrix4x4(x.X, x.Y, x.Z, 0, y.X, y.Y, y.Z, 0, z.X, z.Y, z.Z, 0, 0, 0, 0, 1);
     }
 
     /// <summary>

@@ -4,6 +4,7 @@
 #include "HxHeaders/NodeInfo.glsl"
 #include "HxHeaders/HeaderPackEntity.glsl" // packObjectInfo() (Req 6.1)
 #include "Point/PointStructs.glsl"
+#include "HxHeaders/ClipPlanes.glsl"
 #include "HxHeaders/DrawTypeCheck.glsl"    // isHitable() (Req 6.1)
 
 layout(location = 0) out vec2  v_uv;            // Quad_Corner_UV in [-1,1]
@@ -239,4 +240,5 @@ void main() {
     v_textureIndex = meshDraw.textureId;
     v_samplerIndex = meshDraw.samplerId;
     v_fragWorldPos = worldPos;
+    writeClipDistances(fpConst.clipPlanes, fpConst.clipPlaneCount, worldPos, 0u);
 }

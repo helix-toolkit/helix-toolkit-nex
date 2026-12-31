@@ -33,7 +33,10 @@ public class MeshNode : Node
         get => Entity.Get<MeshDrawInfo>().Geometry;
         set
         {
-            Entity.Update<MeshDrawInfo>((ref MeshDrawInfo comp) => comp.Geometry = value);
+            Entity.Update(
+                value,
+                static (ref MeshDrawInfo comp, Geometry? v) => comp.Geometry = v
+            );
         }
     }
 
@@ -45,7 +48,10 @@ public class MeshNode : Node
         get => Entity.Get<MeshDrawInfo>().MaterialProperties;
         set
         {
-            Entity.Update<MeshDrawInfo>((ref MeshDrawInfo comp) => comp.MaterialProperties = value);
+            Entity.Update(
+                value,
+                static (ref MeshDrawInfo comp, PBRMaterialProperties? v) => comp.MaterialProperties = v
+            );
         }
     }
 
@@ -57,7 +63,10 @@ public class MeshNode : Node
         get => Entity.Get<MeshDrawInfo>().Instancing;
         set
         {
-            Entity.Update<MeshDrawInfo>((ref MeshDrawInfo comp) => comp.Instancing = value);
+            Entity.Update(
+                value,
+                static (ref MeshDrawInfo comp, Instancing? v) => comp.Instancing = v
+            );
         }
     }
 
@@ -70,7 +79,10 @@ public class MeshNode : Node
         get => Entity.Get<MeshDrawInfo>().Skinning;
         set
         {
-            Entity.Update<MeshDrawInfo>((ref MeshDrawInfo comp) => comp.Skinning = value);
+            Entity.Update(
+                value,
+                static (ref MeshDrawInfo comp, Skinning? v) => comp.Skinning = v
+            );
         }
     }
 
@@ -83,7 +95,10 @@ public class MeshNode : Node
         get => Entity.Get<MeshDrawInfo>().Morphing;
         set
         {
-            Entity.Update<MeshDrawInfo>((ref MeshDrawInfo comp) => comp.Morphing = value);
+            Entity.Update(
+                value,
+                static (ref MeshDrawInfo comp, Morphing? v) => comp.Morphing = v
+            );
         }
     }
 
@@ -95,7 +110,10 @@ public class MeshNode : Node
         get => Entity.Get<MeshDrawInfo>().Cullable;
         set
         {
-            Entity.Update<MeshDrawInfo>((ref MeshDrawInfo comp) => comp.Cullable = value);
+            Entity.Update(
+                value,
+                static (ref MeshDrawInfo comp, bool v) => comp.Cullable = v
+            );
         }
     }
 
@@ -107,7 +125,58 @@ public class MeshNode : Node
         get => Entity.Get<MeshDrawInfo>().Hitable;
         set
         {
-            Entity.Update<MeshDrawInfo>((ref MeshDrawInfo comp) => comp.Hitable = value);
+            Entity.Update(
+                value,
+                static (ref MeshDrawInfo comp, bool v) => comp.Hitable = v
+            );
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets whether this mesh casts shadows when a <see cref="ShadowMapNode"/> is in the
+    /// pipeline. Defaults to <see langword="true"/>. The mesh still receives shadows either way.
+    /// </summary>
+    public bool CastShadow
+    {
+        get => Entity.Get<MeshDrawInfo>().CastShadow;
+        set
+        {
+            Entity.Update(
+                value,
+                static (ref MeshDrawInfo comp, bool v) => comp.CastShadow = v
+            );
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets whether the cross section planes (<see cref="RenderContext.CrossSection"/>) cut this
+    /// mesh. Defaults to <see langword="true"/>.
+    /// </summary>
+    public bool Clippable
+    {
+        get => Entity.Get<MeshDrawInfo>().Clippable;
+        set
+        {
+            Entity.Update(
+                value,
+                static (ref MeshDrawInfo comp, bool v) => comp.Clippable = v
+            );
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets whether the cuts through this mesh are filled. Defaults to <see langword="true"/>.
+    /// Turn it off for open meshes, whose caps would be wrong.
+    /// </summary>
+    public bool HasCrossSectionCap
+    {
+        get => Entity.Get<MeshDrawInfo>().HasCrossSectionCap;
+        set
+        {
+            Entity.Update(
+                value,
+                static (ref MeshDrawInfo comp, bool v) => comp.HasCrossSectionCap = v
+            );
         }
     }
 

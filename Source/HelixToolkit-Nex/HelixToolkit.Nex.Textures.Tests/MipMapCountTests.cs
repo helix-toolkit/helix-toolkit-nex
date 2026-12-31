@@ -54,7 +54,7 @@ public class MipMapCountTests
     [TestMethod]
     public void NegativeCount_ThrowsArgumentException()
     {
-        Assert.ThrowsException<ArgumentException>(() => new MipMapCount(-1));
+        Assert.ThrowsExactly<ArgumentException>(() => new MipMapCount(-1));
     }
 
     [TestMethod]

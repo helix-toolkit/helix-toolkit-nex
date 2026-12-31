@@ -156,6 +156,8 @@ public class MockVariantPreservationPropertyTests
     /// <summary>Minimal sentinel <see cref="IGeometryManager"/> (Objects/GetEnumerator throw).</summary>
     private sealed class MinimalGeometryManager : IGeometryManager
     {
+        public EventChannel Events { get; } = EventBus.CreateChannel("Mock");
+
         public IReadOnlyList<Pool<GeometryResourceType, Geometry>.PoolEntry> Objects =>
             throw new NotImplementedException();
         public int Count => 0;
@@ -554,8 +556,8 @@ public class MockVariantPreservationPropertyTests
 
         // Objects / GetEnumerator throw NotImplementedException (geometry manager edge behavior).
         using var m = new MinimalGeometryManager();
-        Assert.ThrowsException<NotImplementedException>(() => _ = m.Objects);
-        Assert.ThrowsException<NotImplementedException>(() => m.GetEnumerator());
+        Assert.ThrowsExactly<NotImplementedException>(() => _ = m.Objects);
+        Assert.ThrowsExactly<NotImplementedException>(() => m.GetEnumerator());
     }
 
     // =========================================================================

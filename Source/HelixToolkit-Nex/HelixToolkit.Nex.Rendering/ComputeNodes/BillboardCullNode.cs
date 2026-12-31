@@ -40,6 +40,12 @@ public sealed class BillboardCullNode : ComputeNode
         return false;
     }
 
+    /// <inheritdoc />
+    protected override bool OnReloadShaders()
+    {
+        return CreateExpandPipeline();
+    }
+
     protected override void OnTeardown()
     {
         _expandPipeline.Dispose();
@@ -68,8 +74,11 @@ public sealed class BillboardCullNode : ComputeNode
             "BillboardExpand_CS"
         );
 
-        _expandPipeline = Context!.CreateComputePipeline(
-            new ComputePipelineDesc { ComputeShader = cs }
+        Disposer.Replace(
+            ref _expandPipeline,
+            Context!.CreateComputePipeline(
+                new ComputePipelineDesc { ComputeShader = cs }
+            )
         );
         return _expandPipeline.Valid;
     }

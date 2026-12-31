@@ -162,7 +162,11 @@ public partial class Instancing : HxObservableObject, IDisposable
             debugName: $"{Name}_CulledInstIndices"
         );
 
-        _buffer.Advance();
+        if (IsDynamic)
+        {
+            // Static instancing keeps a single slot and rewrites it after the wait above.
+            _buffer.Advance();
+        }
         _buffer.Upload(_transforms);
         _culledIndicesBuffer.EnsureCapacity(_transforms.Count);
         _dirty = false;

@@ -51,6 +51,12 @@ internal enum InstanceReadError
 /// </remarks>
 internal sealed class InstanceTransformReader
 {
+    /// <summary>
+    /// The number of instances of an attribute that are reported individually. The others are
+    /// summarized in one diagnostic, since the instance count is controlled by the file.
+    /// </summary>
+    internal const int MaxInstanceDiagnostics = 100;
+
     private readonly AccessorReader _accessorReader;
 
     /// <summary>
@@ -352,6 +358,7 @@ internal sealed class InstanceTransformReader
 
         int byteOffset = _accessorReader.GetByteOffset(accessorIndex);
         int stride = _accessorReader.GetStride(accessorIndex);
+        int nonUniformCount = 0;
 
         for (int i = 0; i < count; i++)
         {
@@ -369,7 +376,7 @@ internal sealed class InstanceTransformReader
                 MathF.Abs(x - y),
                 MathF.Max(MathF.Abs(y - z), MathF.Abs(x - z))
             );
-            if (maxPairwiseDiff > 1e-6f)
+            if (maxPairwiseDiff > 1e-6f && ++nonUniformCount <= MaxInstanceDiagnostics)
             {
                 diagnostics.Add(
                     new ImportDiagnostic(
@@ -381,6 +388,19 @@ internal sealed class InstanceTransformReader
                     )
                 );
             }
+        }
+
+        if (nonUniformCount > MaxInstanceDiagnostics)
+        {
+            diagnostics.Add(
+                new ImportDiagnostic(
+                    DiagnosticSeverity.Information,
+                    $"Node {nodeIndex} EXT_mesh_gpu_instancing SCALE has {nonUniformCount - MaxInstanceDiagnostics} "
+                        + "more non-uniform instances; using the X component as the uniform scale.",
+                    "Node",
+                    nodeIndex
+                )
+            );
         }
 
         scales = result;
@@ -456,29 +476,36 @@ internal sealed class InstanceTransformReader
 
         var result = new Quaternion[count];
         var buffer = _accessorReader.GetBuffer(accessorIndex);
-        int byteOffset = buffer is null ? 0 : _accessorReader.GetByteOffset(accessorIndex);
-        int stride = buffer is null ? 0 : _accessorReader.GetStride(accessorIndex);
+        if (buffer is null)
+        {
+            // Accessor without a buffer view yields all-zero data per the glTF spec, so every
+            // quaternion is degenerate.
+            Array.Fill(result, Quaternion.Identity);
+            diagnostics.Add(
+                new ImportDiagnostic(
+                    DiagnosticSeverity.Warning,
+                    $"Node {nodeIndex} EXT_mesh_gpu_instancing ROTATION accessor {accessorIndex} has no "
+                        + "data, so all quaternions are degenerate (zero); using the identity rotation.",
+                    "Node",
+                    nodeIndex
+                )
+            );
+            rotations = result;
+            return true;
+        }
+
+        int byteOffset = _accessorReader.GetByteOffset(accessorIndex);
+        int stride = _accessorReader.GetStride(accessorIndex);
+        int degenerateCount = 0;
 
         for (int i = 0; i < count; i++)
         {
-            // Read the raw VEC4 components in (x, y, z, w) order, preserving component order. A
-            // buffer-less accessor yields all-zero data per the glTF spec (handled as degenerate).
-            float x,
-                y,
-                z,
-                w;
-            if (buffer is null)
-            {
-                x = y = z = w = 0f;
-            }
-            else
-            {
-                int offset = byteOffset + i * stride;
-                x = ReadRotationComponent(buffer, offset, accessor.ComponentType, 0);
-                y = ReadRotationComponent(buffer, offset, accessor.ComponentType, 1);
-                z = ReadRotationComponent(buffer, offset, accessor.ComponentType, 2);
-                w = ReadRotationComponent(buffer, offset, accessor.ComponentType, 3);
-            }
+            // Read the raw VEC4 components in (x, y, z, w) order, preserving component order.
+            int offset = byteOffset + i * stride;
+            float x = ReadRotationComponent(buffer, offset, accessor.ComponentType, 0);
+            float y = ReadRotationComponent(buffer, offset, accessor.ComponentType, 1);
+            float z = ReadRotationComponent(buffer, offset, accessor.ComponentType, 2);
+            float w = ReadRotationComponent(buffer, offset, accessor.ComponentType, 3);
 
             float magnitude = MathF.Sqrt(x * x + y * y + z * z + w * w);
 
@@ -486,6 +513,10 @@ internal sealed class InstanceTransformReader
             {
                 // Requirement 5.6: degenerate quaternion → identity, plus a per-instance Warning.
                 result[i] = Quaternion.Identity;
+                if (++degenerateCount > MaxInstanceDiagnostics)
+                {
+                    continue;
+                }
                 diagnostics.Add(
                     new ImportDiagnostic(
                         DiagnosticSeverity.Warning,
@@ -506,6 +537,19 @@ internal sealed class InstanceTransformReader
             {
                 result[i] = new Quaternion(x, y, z, w);
             }
+        }
+
+        if (degenerateCount > MaxInstanceDiagnostics)
+        {
+            diagnostics.Add(
+                new ImportDiagnostic(
+                    DiagnosticSeverity.Warning,
+                    $"Node {nodeIndex} EXT_mesh_gpu_instancing ROTATION has {degenerateCount - MaxInstanceDiagnostics} "
+                        + "more degenerate (near-zero) quaternions; using the identity rotation.",
+                    "Node",
+                    nodeIndex
+                )
+            );
         }
 
         rotations = result;
