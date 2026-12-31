@@ -9,7 +9,7 @@ Thank you for your interest in contributing to HelixToolkit Nex! This document p
 - .NET 10 SDK
 - Vulkan SDK 1.3.296.0 or later
 - Git
-- Visual Studio 2022 or your preferred IDE with .NET support
+- Visual Studio 2026 or your preferred IDE with .NET support
 
 ### Setting Up Git Hooks (Recommended)
 
