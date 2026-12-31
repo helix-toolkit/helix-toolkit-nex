@@ -206,6 +206,10 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 - `WorldDataProvider.FrameId` advances once per displayed frame, however many viewports render the world. `DeltaTime` is the time between two frames of the world, limited by `MaxDeltaTime` (default 0.1 s). A provider belongs to one engine.
 - `WorldDataProvider.Update()` is now `Update(in FrameInfo frame)`. The engine calls it; pass `default` or `engine.Frame` if you call it yourself.
 
+### Point Picking (behavior change)
+
+- `PickingResult.WorldPosition` of a picked point is now the picked point in world space. It was one of the first two points of the cloud, in local space. `PickingResult.InstanceId` is the index of the point.
+
 ### Engine-Owned Resources
 
 - Every engine owns its geometries, materials and instancings. Events about them are now published to the channel of the engine, `Engine.Events`, instead of `EventBus.Instance`, so other engines in the process do not see them (issues #182, #185).

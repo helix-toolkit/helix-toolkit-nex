@@ -487,9 +487,18 @@ public static class GpuPicking
         return true;
     }
 
+    /// <summary>
+    /// Gets a point of the point cloud of an entity, in the local space of the entity.
+    /// </summary>
+    /// <param name="entity">The entity with a <see cref="PointDrawInfo"/>.</param>
+    /// <param name="pointIndex">
+    /// The index of the point. This is the picked instance id, because each point is drawn as an instance.
+    /// </param>
+    /// <param name="position">The local position of the point.</param>
+    /// <returns><c>false</c> if the entity has no such point.</returns>
     public static bool TryGetPointFromPointCloud(
         this Entity entity,
-        uint primitiveId,
+        uint pointIndex,
         out Vector3 position
     )
     {
@@ -504,11 +513,11 @@ public static class GpuPicking
             return false;
         }
         var points = pointCloud.Vertices;
-        if (primitiveId >= points.Count)
+        if (pointIndex >= points.Count)
         {
             return false;
         }
-        position = points[(int)primitiveId].ToVector3();
+        position = points[(int)pointIndex].ToVector3();
         return true;
     }
 
@@ -677,9 +686,13 @@ public static class PickingRegistry
     {
         position = default;
         geometryType = PickedGeometryType.None;
-        if (entity.Has<PointDrawInfo>() && entity.TryGetPointFromPointCloud(primitiveId, out var point))
+        if (entity.Has<PointDrawInfo>() && entity.TryGetPointFromPointCloud(instanceId, out position))
         {
-            position = point;
+            if (entity.Has<WorldTransform>())
+            {
+                ref var transform = ref entity.Get<WorldTransform>();
+                position = Vector3.Transform(position, transform.Value);
+            }
             geometryType = PickedGeometryType.Point;
             return true;
         }
