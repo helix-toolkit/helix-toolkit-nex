@@ -169,6 +169,7 @@ public partial class Engine : Initializable
         Id = ResourceManager is ResourceManager resources
             ? resources.EngineId
             : Nex.Engine.ResourceManager.NextEngineId();
+        _tracerName = $"{nameof(Engine)}-{Id}";
         _logger.LogInformation(
             "Created engine {ID} with event channel '{CHANNEL}'.",
             Id,
@@ -453,7 +454,10 @@ public partial class Engine : Initializable
 
     private uint BeginFrameCore()
     {
+        _tracer = TracerFactory.GetTracer(_tracerName); // Tracing may be enabled at any time
+        using var scope = _tracer.BeginScope(nameof(BeginFrame));
         ++_frameIndex;
+        TraceFrame();
         var frameIndex = _frameIndex % GraphicsSettings.MaxFrameInFlight;
 
         // (a) Frame pacing: wait on the submit handle of the frame that previously occupied this
@@ -461,6 +465,7 @@ public partial class Engine : Initializable
         var currHandle = _submitHandles[frameIndex];
         if (!currHandle.Empty)
         {
+            using var wait = _tracer.BeginScope("WaitForGpu");
             Context.Wait(currHandle);
         }
 
@@ -570,6 +575,7 @@ public partial class Engine : Initializable
         ICommandBuffer? commandBuffer = null
     )
     {
+        using var scope = _tracer.BeginScope(nameof(RenderOffscreen));
         var cmd = commandBuffer;
         try
         {
@@ -587,10 +593,12 @@ public partial class Engine : Initializable
                 _pickingReqIdsPerFrame
             );
             renderContext.FrameIndex = FrameIndex;
+            TraceWorld(dataProvider);
             return cmd;
         }
         catch
         {
+            _tracer.TraceMarker("RenderFailed");
             if (cmd is not null)
             {
                 Context.Discard(cmd);
@@ -673,6 +681,8 @@ public partial class Engine : Initializable
                 "Submit called before BeginFrame. Please call BeginFrame at the start of each frame."
             );
         }
+        using var scope = _tracer.BeginScope(nameof(Submit));
+        _tracer.TraceEvent("RecordedPickings", _pickingReqIdsPerFrame.Count);
         var frameIndex = _frameIndex % GraphicsSettings.MaxFrameInFlight;
         SubmitHandle submitHandle;
         try
@@ -681,12 +691,14 @@ public partial class Engine : Initializable
         }
         catch
         {
+            _tracer.TraceMarker("SubmitFailed");
             CancelRecordedPickings();
             throw;
         }
         _submitHandles[frameIndex] = submitHandle;
         if (submitHandle.Empty)
         {
+            _tracer.TraceMarker("NothingSubmitted");
             CancelRecordedPickings(); // Nothing was submitted, for example without a swapchain image
         }
 
