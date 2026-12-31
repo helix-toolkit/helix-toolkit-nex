@@ -60,6 +60,11 @@ public sealed class ResourceManager : Initializable, IResourceManager
     /// <inheritdoc />
     public IPointMaterialManager PointMaterialManager { get; }
 
+    /// <inheritdoc/>
+    public IPointComputeManager PointComputeManager { get; }
+
+    IPointComputeManager? IResourceManager.PointComputeManager => PointComputeManager;
+
     /// <inheritdoc />
     public IBillboardMaterialManager BillboardMaterialManager { get; }
 
@@ -111,6 +116,8 @@ public sealed class ResourceManager : Initializable, IResourceManager
         PointMaterialManager =
             services.GetService<IPointMaterialManager>()
             ?? new PointMaterialManager(Context, ShaderRepository, RenderTargetFormats);
+        PointComputeManager =
+            services.GetService<IPointComputeManager>() ?? new PointComputeManager(Context);
         BillboardMaterialManager =
             services.GetService<IBillboardMaterialManager>()
             ?? new BillboardMaterialManager(Context, ShaderRepository, RenderTargetFormats);
@@ -183,6 +190,7 @@ public sealed class ResourceManager : Initializable, IResourceManager
         PBRPropertyManager.Clear();
         PBRMaterialManager.Clear();
         PointMaterialManager.Clear();
+        PointComputeManager.Clear();
         BillboardMaterialManager.Clear();
         LineMaterialManager.Clear();
         ShaderRepository.Clear();

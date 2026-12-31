@@ -34,6 +34,12 @@ public static class SystemBufferNames
     public const string BufferSkinnedVertices = "BufSkinnedVertices";
 
     /// <summary>
+    /// Logical placeholder for the points written by <see cref="ComputeNodes.PointComputeNode"/>. The buffers
+    /// are owned by each <see cref="PointCompute"/> and referenced by address from the point draw commands.
+    /// </summary>
+    public const string BufferComputedPoints = "BufComputedPoints";
+
+    /// <summary>
     /// Depth atlas (<see cref="Format.Z_F32"/>) written by <see cref="RenderNodes.ShadowMapNode"/>:
     /// the directional shadow cascades side by side horizontally, each
     /// <see cref="ShadowMapConfig.TileResolution"/> texels square (at most

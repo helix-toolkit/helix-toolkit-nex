@@ -77,6 +77,22 @@ public class PointCloudNode : Node
     }
 
     /// <summary>
+    /// Gets or sets the compute shader that moves and recolors the points on the GPU, or <c>null</c>.
+    /// The node does not dispose it.
+    /// </summary>
+    public PointCompute? Compute
+    {
+        get => Entity.Get<PointDrawInfo>().Compute;
+        set
+        {
+            Entity.Update(
+                value,
+                static (ref PointDrawInfo comp, PointCompute? v) => comp.Compute = v
+            );
+        }
+    }
+
+    /// <summary>
     /// Gets or sets whether the point size is a fixed screen-space pixel size or a world-space
     /// diameter projected to screen space.
     /// </summary>

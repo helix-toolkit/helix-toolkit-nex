@@ -16,6 +16,8 @@ This package is integral to the HelixToolkit-Nex engine, facilitating the creati
 | `BuildFlags`                  | Contains constants for shader build options, such as excluding mesh properties, enabling depth pre-pass, alpha masked rendering, and new options for transparent pass and Forward+ transparent light list. |
 | `ForwardPlusLightCulling`     | Generates compute shaders for Forward+ light culling, now supporting separate opaque and transparent light lists. |
 | `GpuFrustumCulling`           | Provides methods for generating compute shaders for GPU-based frustum culling, now includes support for multi-line and multi-point culling. |
+| `GpuPointCompute`             | Generates the compute shader that runs custom code for every point of a point cloud. |
+| `PointComputePC`              | Struct for push constants of the custom point compute shader.               |
 | `Helpers`                     | Utility methods for creating and updating culling constants.                |
 | `BloomMode`                   | Enum for selecting the active stage of the bloom shader.                    |
 | `HighlightMode`               | Enum for selecting the active stage of the border-highlight shader.         |

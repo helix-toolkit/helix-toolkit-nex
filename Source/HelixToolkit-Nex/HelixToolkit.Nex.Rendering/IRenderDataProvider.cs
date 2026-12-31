@@ -111,6 +111,30 @@ public interface ISkinningData : IRenderData
     ReadOnlySpan<SkinningDispatch> Dispatches { get; }
 }
 
+/// <summary>
+/// Provides the work of the <see cref="ComputeNodes.PointComputeNode"/>.
+/// </summary>
+public interface IPointComputeData
+{
+    /// <summary>
+    /// Gets the compute shaders to run for the current viewport. Those that another viewport of the frame has
+    /// already recorded are not included.
+    /// </summary>
+    ReadOnlySpan<PointComputeDispatch> Dispatches { get; }
+
+    /// <summary>
+    /// Gets or sets whether the renderer has an enabled <see cref="ComputeNodes.PointComputeNode"/>. The
+    /// renderer sets it before each update. The original points are drawn if it is <c>false</c>.
+    /// </summary>
+    bool IsNodeEnabled { get; set; }
+
+    /// <summary>
+    /// Called by the renderer when it has discarded the command buffer of the current viewport. The next
+    /// viewport must run the <see cref="Dispatches"/> again.
+    /// </summary>
+    void OnCommandsDiscarded();
+}
+
 public interface IRenderDataProvider
 {
     World World { get; }
@@ -176,6 +200,11 @@ public interface IRenderDataProvider
     /// Returns <see langword="null"/> if no skinning data provider is registered.
     /// </summary>
     ISkinningData? SkinningData { get; }
+
+    /// <summary>
+    /// Gets the point clouds with a compute shader, or <c>null</c> if they are not supported.
+    /// </summary>
+    IPointComputeData? PointComputeData => null;
 
     /// <summary>
     /// Gets the gizmo data provider that collects all <see cref="GizmoDrawInfo"/> entities each frame for rendering gizmos in the scene.

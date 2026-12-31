@@ -20,6 +20,26 @@ struct PointDraw {
     uint textureId;
     uint samplerId;
     uint renderSpace; // 0 = Screen (fixed pixel diameter), 1 = World (world-space diameter, distance-scaled)
+
+    uint64_t computedVertexBufferAddress; // Positions written by PointCompute. 0 = use the geometry.
+    uint64_t computedColorBufferAddress; // Colors written by PointCompute. Only used with computed positions.
+};
+
+/// Push constants of the custom point compute shader. At most 128 bytes, which every device supports.
+@code_gen
+struct PointComputePC {
+    vec4 parameter0;
+    vec4 parameter1;
+    vec4 parameter2;
+    vec4 parameter3;
+    uint64_t srcVertexAddress; // Original positions (vec4[]).
+    uint64_t srcColorAddress;  // Original colors (vec4[]), 0 if the geometry has none.
+    uint64_t dstVertexAddress; // Resulting positions (vec4[]).
+    uint64_t dstColorAddress;  // Resulting colors (vec4[]).
+    uint firstPoint;           // First point of this dispatch.
+    uint pointCount;           // Number of points of the whole cloud.
+    float time;                // Seconds since the first frame.
+    float deltaTime;           // Seconds since the previous frame.
 };
 
 /// Push constants for the point render vertex/fragment shaders.

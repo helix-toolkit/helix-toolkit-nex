@@ -24,7 +24,7 @@ public class NodePropertyTests
     [TestMethod]
     [DataRow(typeof(MeshNode), 8)]
     [DataRow(typeof(LineNode), 12)]
-    [DataRow(typeof(PointCloudNode), 9)]
+    [DataRow(typeof(PointCloudNode), 10)]
     [DataRow(typeof(DirectionalLightNode), 3)]
     [DataRow(typeof(SpotLightNode), 6)]
     public void Setter_ChangesOnlyItsProperty(Type nodeType, int minimumCount)

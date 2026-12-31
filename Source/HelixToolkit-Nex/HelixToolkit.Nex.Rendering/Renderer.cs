@@ -1,3 +1,5 @@
+using HelixToolkit.Nex.Rendering.ComputeNodes;
+
 namespace HelixToolkit.Nex.Rendering;
 
 public class Renderer(IServiceProvider serviceProvider) : Initializable
@@ -136,8 +138,16 @@ public class Renderer(IServiceProvider serviceProvider) : Initializable
             );
             return cmdBuf;
         }
+        IPointComputeData? pointCompute = null;
         try
         {
+            pointCompute = context.Data?.PointComputeData;
+            if (pointCompute is not null)
+            {
+                pointCompute.IsNodeEnabled =
+                    _renderers.TryGetValue(nameof(PointComputeNode), out var node)
+                    && node is { Enabled: true, IsAttached: true };
+            }
             context.BeginFrame();
             foreach (var stage in _renderSequence)
             {
@@ -161,6 +171,7 @@ public class Renderer(IServiceProvider serviceProvider) : Initializable
         {
             // Nobody else can submit it, and an open command buffer blocks all other threads
             context.Context.Discard(cmdBuf);
+            pointCompute?.OnCommandsDiscarded();
             throw;
         }
         return cmdBuf;

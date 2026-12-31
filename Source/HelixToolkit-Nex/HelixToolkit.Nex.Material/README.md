@@ -23,7 +23,7 @@ This package plays a crucial role in the rendering pipeline, providing the neces
 | `CustomMaterialBuffer<T>` | Manages GPU-side storage buffers for custom material properties. |
 | `ICustomMaterialBuffer` | Interface for managing custom material buffers. |
 | `IPBRMaterialManager` | Interface for managing PBR materials and their pipelines. |
-| `IShaderReloadable` | Interface for managers that rebuild their render pipelines when shader files change. Implemented by the PBR, point, line, and billboard material managers. |
+| `IShaderReloadable` | Interface for managers that rebuild their render pipelines when shader files change. Implemented by the PBR, point, line, and billboard material managers, and by `PointComputeManager`. |
 | `PBRMaterialManager` | Implements `IPBRMaterialManager` for managing PBR materials. |
 | `PBRMaterialProperties` | Manages PBR material properties for a single material instance. |
 | `PBRTextureSlot` | Flags enum selecting which PBR texture slots are sampled with the second UV set (`TEXCOORD_1`). |
@@ -31,6 +31,8 @@ This package plays a crucial role in the rendering pipeline, providing the neces
 | `PBRMaterialTypeRegistry` | Global registry for material types and their shader implementations. |
 | `PointMaterialManager` | Manages point cloud render pipelines. |
 | `PointMaterialRegistry` | Registry for point material types and their shader implementations. |
+| `PointComputeShader` | Custom GLSL code that moves and recolors the points of a point cloud. |
+| `IPointComputeManager` / `PointComputeManager` | Compiles and caches the compute pipelines of `PointComputeShader`s. |
 | `BillboardMaterialManager` | Manages billboard render pipelines. |
 | `BillboardMaterialRegistry` | Registry for billboard material types and their shader implementations. |
 | `LineMaterialManager` | Manages line render pipelines. |

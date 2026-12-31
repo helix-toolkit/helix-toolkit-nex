@@ -59,6 +59,21 @@ public class ShadowMapPipelineTests
     }
 
     [TestMethod]
+    public void Graph_PointComputeNode_RunsBeforeTheCameraPasses()
+    {
+        var order = CompileOrder(
+            new DepthPassNode(),
+            new FrustumCullNode(),
+            new PointComputeNode(),
+            new PrepareNode(),
+            new PointRenderNode()
+        );
+
+        AssertPrecedes(order, nameof(PointComputeNode), nameof(DepthPassNode));
+        AssertPrecedes(order, nameof(PointComputeNode), nameof(PointRenderNode));
+    }
+
+    [TestMethod]
     public void Graph_WithoutShadowMapNode_StillCompiles()
     {
         var order = CompileOrder(new PrepareNode(), new FrustumCullNode(), new DepthPassNode());

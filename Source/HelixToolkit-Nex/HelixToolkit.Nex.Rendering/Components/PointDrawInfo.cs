@@ -80,6 +80,13 @@ public struct PointDrawInfo(
     public bool Cullable { set; get; } = cullable;
 
     /// <summary>
+    /// Gets or sets the compute shader that moves and recolors the points on the GPU, or <c>null</c> to draw
+    /// the points of the <see cref="Geometry"/>. The points are never culled while it is set. Dispose it
+    /// yourself when it is no longer used.
+    /// </summary>
+    public PointCompute? Compute { set; get; }
+
+    /// <summary>
     /// Gets the draw stream variants for this point object based on its properties.
     /// </summary>
     public readonly DrawStreamVariants Variants
