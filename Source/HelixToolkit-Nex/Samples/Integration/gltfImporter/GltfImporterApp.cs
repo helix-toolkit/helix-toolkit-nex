@@ -23,6 +23,7 @@ using ApplicationConfig = HelixToolkit.Nex.Sample.Application.ApplicationConfig;
 using EngineBuilder = HelixToolkit.Nex.Engine.EngineBuilder;
 using Gui = ImGuiNET.ImGui;
 using NexEngine = HelixToolkit.Nex.Engine.Engine;
+using TextureHandle = HelixToolkit.Nex.Handle<HelixToolkit.Nex.Graphics.Texture>;
 using WorldDataProvider = HelixToolkit.Nex.Engine.WorldDataProvider;
 
 namespace HelixToolkit.Nex.Sample.GltfImporter;
@@ -846,6 +847,12 @@ internal class GltfImporterApp : ApplicationBase
 
         // --- Step 2: ImGui composite pass — renders to swapchain ---
         var swapchainTex = _context.GetCurrentSwapchainTexture();
+        if (swapchainTex.Empty)
+        {
+            // The window is minimized: finish the recorded work without presenting it
+            _engine.Submit(cmdBuf, TextureHandle.Null);
+            return;
+        }
         _imGuiFramebuffer.Colors[0].Texture = swapchainTex;
         _imGuiDeps.PushTexture(_renderContext.FinalOutputTexture);
         _imGuiRenderer.Render(cmdBuf, _imGuiPass, _imGuiFramebuffer, _imGuiDeps);

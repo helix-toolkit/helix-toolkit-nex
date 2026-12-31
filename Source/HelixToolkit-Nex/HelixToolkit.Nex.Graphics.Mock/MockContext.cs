@@ -133,9 +133,10 @@ public class MockContext : IContext
     public uint CurrentSwapchainImageIndex { get; set; } = 0;
 
     /// <summary>
-    /// Gets the current swapchain texture handle.
+    /// Gets or sets the current swapchain texture handle. Set it to <see cref="TextureHandle.Null"/> to
+    /// simulate a minimized window.
     /// </summary>
-    public TextureHandle CurrentSwapchainTexture { get; private set; }
+    public TextureHandle CurrentSwapchainTexture { get; set; }
 
     /// <summary>
     /// Gets or sets the maximum storage buffer range.

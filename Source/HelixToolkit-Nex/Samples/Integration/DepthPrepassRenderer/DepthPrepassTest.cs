@@ -158,10 +158,15 @@ internal class DepthPrepassTest(IContext context) : IDisposable
     public void Render(int width, int height)
     {
         _resourceManager!.ProcessEvents();
+        var target = _context.GetCurrentSwapchainTexture();
+        if (target.Empty)
+        {
+            return; // The window is minimized
+        }
         var aspectRatio = (float)width / height;
         RotateCamera();
         _renderContext!.Update(new Size(width, height), _camera);
-        _renderContext.FinalOutputTexture = _context.GetCurrentSwapchainTexture();
+        _renderContext.FinalOutputTexture = target;
         _renderGraph!.EnsureResources(_renderContext);
         var cmd = _renderer!.Render(_renderContext!, _renderGraph!);
         _context.Submit(cmd, _renderContext.FinalOutputTexture);

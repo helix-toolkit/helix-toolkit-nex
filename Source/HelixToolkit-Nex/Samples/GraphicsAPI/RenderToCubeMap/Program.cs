@@ -8,6 +8,7 @@ using HelixToolkit.Nex.Maths;
 using HelixToolkit.Nex.Sample.Application;
 using Microsoft.Extensions.Logging;
 using Vortice.Vulkan;
+using TextureHandle = HelixToolkit.Nex.Handle<HelixToolkit.Nex.Graphics.Texture>;
 
 Console.WriteLine("Hello, World!");
 using var app = new App();
@@ -290,7 +291,11 @@ internal class App : Application
         );
         Matrix4x4 mvp = model * view * proj;
 
-        var cmdBuffer = _ctx!.AcquireCommandBuffer();
+        if (_ctx is null)
+        {
+            return;
+        }
+        var cmdBuffer = _ctx.AcquireCommandBuffer();
         for (int i = 0; i < 6; i++)
         {
             _genCubeMapRenderPass.Colors[0] = new RenderPass.AttachmentDesc
@@ -320,7 +325,14 @@ internal class App : Application
             LoadOp = LoadOp.Clear,
             StoreOp = StoreOp.Store,
         };
-        _renderCubeFramebuffer.Colors[0].Texture = _ctx.GetCurrentSwapchainTexture();
+        var target = _ctx.GetCurrentSwapchainTexture();
+        if (target.Empty)
+        {
+            // The window is minimized: finish the recorded work without presenting it
+            _ctx.Submit(cmdBuffer, TextureHandle.Null);
+            return;
+        }
+        _renderCubeFramebuffer.Colors[0].Texture = target;
 
         Size size = MainWindow.Size;
         cmdBuffer.BeginRendering(_renderCubeRenderPass, _renderCubeFramebuffer, _dependencies);
@@ -333,7 +345,7 @@ internal class App : Application
         cmdBuffer.DrawIndexed((uint)indexData.Length);
         cmdBuffer.EndRendering();
 
-        _ctx.Submit(cmdBuffer, _ctx.GetCurrentSwapchainTexture());
+        _ctx.Submit(cmdBuffer, target);
     }
 
     protected override void HandleResize(int width, int height)

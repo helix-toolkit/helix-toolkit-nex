@@ -167,6 +167,12 @@ internal sealed partial class VulkanContext
     private VkPhysicalDeviceVulkan11Properties _vkPhysicalDeviceVulkan11Properties = new();
     private VkPhysicalDeviceProperties2 _vkPhysicalDeviceProperties2 = new();
     private VulkanSwapchain? _swapchain = null;
+
+    /// <summary>
+    /// The requested size of a swapchain that could not be created yet, for example because the window
+    /// is minimized. It is created when the next image is acquired.
+    /// </summary>
+    private VkExtent2D? _pendingSwapchainSize;
     private VulkanStagingDevice? _stagingDevice = null;
     private VulkanImmediateCommands? _immediate = null;
 
@@ -1516,15 +1522,25 @@ internal sealed partial class VulkanContext
             return ResultCode.RuntimeError;
         }
         using var t = _tracer.BeginScope(nameof(InitSwapchain), nameof(VulkanContext));
+        // Stays set if this returns early or throws
+        _pendingSwapchainSize = width == 0 || height == 0 ? null : new VkExtent2D(width, height);
         unsafe
         {
             if (Swapchain is not null && Swapchain.Valid)
             {
+                if (
+                    _pendingSwapchainSize is not null
+                    && GetSurfaceExtent() is { width: 0 } or { height: 0 }
+                )
+                {
+                    return ResultCode.Ok; // Minimized in the meantime
+                }
                 WaitDeviceIdle();
                 Disposer.DisposeAndRemove(ref _swapchain);
                 // A discarded frame leaves the semaphore of its acquired image configured
                 Immediate.ClearSemaphores();
                 DeviceApi.vkDestroySemaphore(TimelineSemaphore, null);
+                TimelineSemaphore = VkSemaphore.Null;
             }
 
             if (width == 0 || height == 0)
@@ -1533,14 +1549,61 @@ internal sealed partial class VulkanContext
             }
 
             _swapchain = new(this, width, height);
+            if (!_swapchain.Valid)
+            {
+                Disposer.DisposeAndRemove(ref _swapchain);
+                return ResultCode.Ok; // Minimized in the meantime
+            }
 
             TimelineSemaphore = this.CreateSemaphoreTimeline(
                 _swapchain.NumSwapchainImages - 1,
                 "Semaphore: timelineSemaphore"
             );
+            _pendingSwapchainSize = null;
 
-            return Swapchain is not null ? ResultCode.Ok : ResultCode.RuntimeError;
+            return ResultCode.Ok;
         }
+    }
+
+    /// <summary>
+    /// Recreates the swapchain with the current size of the surface if it is out of date, or if an
+    /// earlier attempt could not create it. The application may not get a resize event for this, for
+    /// example when a window is restored to its old size.
+    /// </summary>
+    /// <returns>
+    /// Whether there is a new swapchain. There is none while the surface has no area, which is the case
+    /// for a minimized window.
+    /// </returns>
+    private bool RecreateSwapchainIfNeeded()
+    {
+        var needed = _pendingSwapchainSize is not null || (HasSwapchain && Swapchain!.OutOfDate);
+        if (!needed || (HasSwapchain && Swapchain!.HasAcquiredImage))
+        {
+            return false;
+        }
+        var extent = GetSurfaceExtent();
+        var width = extent.width;
+        var height = extent.height;
+        if (width == 0 || height == 0)
+        {
+            return false;
+        }
+        if (width == uint.MaxValue)
+        {
+            // The surface takes the size of the swapchain (Wayland)
+            width = _pendingSwapchainSize?.width ?? Swapchain!.Width;
+            height = _pendingSwapchainSize?.height ?? Swapchain!.Height;
+        }
+        return InitSwapchain(width, height) == ResultCode.Ok && HasSwapchain;
+    }
+
+    private unsafe VkExtent2D GetSurfaceExtent()
+    {
+        VkSurfaceCapabilitiesKHR caps = new();
+        InstanceApi
+            .vkGetPhysicalDeviceSurfaceCapabilitiesKHR(_vkPhysicalDevice, _vkSurface, &caps)
+            .CheckResult();
+        return caps.currentExtent;
     }
 
     private unsafe void QuerySurfaceCapabilities()

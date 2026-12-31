@@ -13,6 +13,7 @@ using HelixToolkit.Nex.Maths;
 using HelixToolkit.Nex.Rendering;
 using HelixToolkit.Nex.Rendering.Gizmos;
 using HelixToolkit.Nex.Scene;
+using TextureHandle = HelixToolkit.Nex.Handle<HelixToolkit.Nex.Graphics.Texture>;
 using Viewport = HelixToolkit.Nex.ImGui.Viewport;
 
 namespace CrossSection;
@@ -196,6 +197,12 @@ internal sealed partial class CrossSectionDemo(IContext context) : IDisposable
             ViewportTextureName
         );
         var swapchainTexture = context.GetCurrentSwapchainTexture();
+        if (swapchainTexture.Empty)
+        {
+            // The window is minimized: finish the recorded work without presenting it
+            _engine.Submit(commands, TextureHandle.Null);
+            return;
+        }
         _imGuiFramebuffer.Colors[0].Texture = swapchainTexture;
         using (_imGuiDeps.PushTextureScoped(_renderContext.FinalOutputTexture))
         {

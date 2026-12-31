@@ -15,6 +15,7 @@ using HelixToolkit.Nex.Rendering.Components;
 using HelixToolkit.Nex.Scene;
 using HelixToolkit.Nex.Shaders.Frag;
 using Microsoft.Extensions.Logging;
+using TextureHandle = HelixToolkit.Nex.Handle<HelixToolkit.Nex.Graphics.Texture>;
 using Viewport = HelixToolkit.Nex.ImGui.Viewport;
 
 namespace Transparent;
@@ -358,6 +359,12 @@ internal partial class TransparentDemo : IDisposable
 
         // --- Step 2: ImGui composite pass ---
         var swapchainTex = _context.GetCurrentSwapchainTexture();
+        if (swapchainTex.Empty)
+        {
+            // The window is minimized: finish the recorded work without presenting it
+            _engine.Submit(cmdBuf, TextureHandle.Null);
+            return;
+        }
         _imGuiFramebuffer.Colors[0].Texture = swapchainTex;
         using var s1 = _imGuiDeps.PushTextureScoped(_renderContext.FinalOutputTexture);
 

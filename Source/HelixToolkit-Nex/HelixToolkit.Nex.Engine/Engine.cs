@@ -487,7 +487,8 @@ public partial class Engine : Initializable
 
     /// <summary>
     /// Executes a full render frame: acquires the swapchain texture, executes the render
-    /// graph, and presents.
+    /// graph, and presents. Does nothing if there is no swapchain texture, for example while the
+    /// window is minimized.
     /// </summary>
     /// <param name="renderContext">
     /// The per-viewport render context (camera, window size, resource set). Created via
@@ -500,12 +501,12 @@ public partial class Engine : Initializable
     /// </param>
     public void Render(RenderContext renderContext, IRenderDataProvider dataProvider)
     {
-        var cmdBuf = RenderOffscreen(
-            renderContext,
-            dataProvider,
-            Context.GetCurrentSwapchainTexture(),
-            null
-        );
+        var target = Context.GetCurrentSwapchainTexture();
+        if (target.Empty)
+        {
+            return;
+        }
+        var cmdBuf = RenderOffscreen(renderContext, dataProvider, target, null);
         Submit(cmdBuf, renderContext.FinalOutputTexture);
     }
 

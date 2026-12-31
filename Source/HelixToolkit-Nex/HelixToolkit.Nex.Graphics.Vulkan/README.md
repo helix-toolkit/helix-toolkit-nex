@@ -253,6 +253,11 @@ commandBuffer.EndRendering();
 
 ## Architecture Notes
 
+Swapchain:
+- `GetCurrentSwapchainTexture()` recreates a swapchain that is out of date, for example after a window was resized, or minimized and restored. Pipelines and other resources stay valid. Still call `RecreateSwapchain()` when the window is resized, since some drivers keep the old size usable.
+- `RecreateSwapchain()` is postponed while the window is minimized. If creating a swapchain fails, the next `GetCurrentSwapchainTexture()` tries again.
+- It returns `TextureHandle.Null` while the window is minimized. Skip the frame, or submit commands that were already recorded with `TextureHandle.Null` instead of presenting them.
+
 Transfers through `VulkanStagingDevice`:
 - The staging buffer is at most 128 MiB. Larger buffer transfers and texture uploads are split automatically, except multi-planar (YUV) texture uploads, which return `ResultCode.OutOfMemory` when they exceed the staging limit. A single texture download is limited to that size, so read larger textures in regions; otherwise `ResultCode.OutOfMemory` is returned.
 - Texture uploads and downloads return `ResultCode.ArgumentOutOfRange` when the data size is smaller than the requested range. Texture uploads also return `ResultCode.ArgumentOutOfRange` when the requested mip levels or layers exceed the texture's.
