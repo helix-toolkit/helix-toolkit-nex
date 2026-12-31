@@ -239,6 +239,10 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 
 - `PickingResult.WorldPosition` of a picked point is now the picked point in world space. It was one of the first two points of the cloud, in local space. `PickingResult.InstanceId` is the index of the point.
 
+### Line Picking (behavior change)
+
+- `PickingResult.WorldPosition` of a picked line is now the point of the segment that is nearest to the ray, in world space. It was a point of the ray, and the world transform of the node was ignored.
+
 ### Engine-Owned Resources
 
 - Every engine owns its geometries, materials and instancings. Events about them are now published to the channel of the engine, `Engine.Events`, instead of `EventBus.Instance`, so other engines in the process do not see them (issues #182, #185).
