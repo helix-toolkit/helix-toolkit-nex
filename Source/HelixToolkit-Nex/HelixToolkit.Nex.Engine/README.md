@@ -200,6 +200,12 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 
 ## Recent Additions
 
+### Frame Shared by Several Viewports (breaking)
+
+- `Engine.Frame` identifies the displayed frame. `BeginFrame()` always starts a new one. `BeginFrame(TimeSpan)` only does so if the composition time is newer, so viewports that a UI host renders separately share a frame.
+- `WorldDataProvider.FrameId` advances once per displayed frame, however many viewports render the world. `DeltaTime` is the time between two frames of the world, limited by `MaxDeltaTime` (default 0.1 s). A provider belongs to one engine.
+- `WorldDataProvider.Update()` is now `Update(in FrameInfo frame)`. The engine calls it; pass `default` or `engine.Frame` if you call it yourself.
+
 ### Engine-Owned Resources
 
 - Every engine owns its geometries, materials and instancings. Events about them are now published to the channel of the engine, `Engine.Events`, instead of `EventBus.Instance`, so other engines in the process do not see them (issues #182, #185).
@@ -246,6 +252,8 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 ### New Methods in `Engine`
 
 - `ProcessEvents()`: Processes pending events in the engine's event bus.
+- `BeginFrame(TimeSpan compositionTime)`: For hosts that render and submit each viewport separately. Calls with the same time belong to the same displayed frame.
+- `Frame`: The current displayed frame (`FrameInfo`). `FrameIndex` counts `BeginFrame` calls instead.
 - `BeginFrame()`: Prepares the engine for a new frame (frame pacing and picking readback). Must be called once per frame before rendering; `Submit` throws if it was not called.
 - `Submit(ICommandBuffer commandBuffer, in TextureHandle present)`: Submits a command buffer for execution on the GPU.
 - `Submit(ICommandBuffer commandBuffer, in TextureHandle present, KeyedMutexSyncInfo syncInfo)`: Submits a command buffer with synchronization information.

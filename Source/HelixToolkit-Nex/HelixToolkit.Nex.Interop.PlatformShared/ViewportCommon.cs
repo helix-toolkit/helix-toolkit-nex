@@ -178,7 +178,14 @@ public partial class HelixViewport
         _cameraController!.ViewportHeight = height;
     }
 
-    private bool Render(float width, float height, TextureHandle target)
+    /// <summary>
+    /// Renders and submits this viewport.
+    /// </summary>
+    /// <param name="compositionTime">
+    /// The time the UI framework passes to all viewports of a display refresh, so they share
+    /// <c>Engine.Frame</c>. If <c>null</c>, this viewport starts a frame of its own.
+    /// </param>
+    private bool Render(float width, float height, TextureHandle target, TimeSpan? compositionTime)
     {
         // Pull per-frame data from the viewport client
         if (!IsContextValid || _renderArgs is null || _viewportClient is null)
@@ -188,6 +195,17 @@ public partial class HelixViewport
 
         if (dataProvider is null)
             return false;
+
+        // Before the client update, which can use Engine.Frame to update a shared scene once per frame
+        if (compositionTime is { } time)
+        {
+            Engine!.BeginFrame(time);
+        }
+        else
+        {
+            Engine!.BeginFrame();
+        }
+
         // Compute delta time
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
         float delta =
@@ -206,8 +224,10 @@ public partial class HelixViewport
         _renderContext!.Update(camera);
         _renderContext!.SetPointer(_pointerLocation);
 
+        // The callbacks may have changed resources. Without this, the changes would be applied a frame late.
+        Engine!.ProcessEvents();
+
         // Render offscreen
-        Engine!.BeginFrame();
         var cmdBuf = Engine!.RenderOffscreen(_renderContext, dataProvider, target);
 #if HxWPF
         Engine!.Submit(cmdBuf, TextureHandle.Null);

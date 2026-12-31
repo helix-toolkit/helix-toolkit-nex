@@ -240,7 +240,7 @@ public partial class HelixViewport
         _fallbackTimer ??= new DispatcherTimer(
             TimeSpan.FromMilliseconds(1000.0 / 60.0),
             DispatcherPriority.Render,
-            (_, _) => _ = TickAsync()
+            (_, _) => _ = TickAsync(null)
         );
         _fallbackTimer.Start();
     }
@@ -269,7 +269,7 @@ public partial class HelixViewport
     }
 
     /// <summary>Compositor animation-frame callback: runs a tick then schedules the next frame.</summary>
-    private async void OnAnimationFrame(TimeSpan _)
+    private async void OnAnimationFrame(TimeSpan compositionTime)
     {
         _frameRequested = false;
 
@@ -281,7 +281,7 @@ public partial class HelixViewport
 
         try
         {
-            await TickAsync();
+            await TickAsync(compositionTime);
         }
         catch (Exception ex)
         {
@@ -294,7 +294,10 @@ public partial class HelixViewport
     /// output is sized, renders the offscreen frame into the bridge target, and presents it through
     /// the composition surface (Requirement 4.3).
     /// </summary>
-    private async Task TickAsync()
+    /// <param name="compositionTime">
+    /// The time of the animation frame, or <c>null</c> for a tick of the fallback timer.
+    /// </param>
+    private async Task TickAsync(TimeSpan? compositionTime)
     {
         if (_topLevel is null && (_fallbackTimer?.IsEnabled != true))
         {
@@ -409,7 +412,7 @@ public partial class HelixViewport
 
                 try
                 {
-                    rendered = Render(width, height, _bridge.EngineTarget);
+                    rendered = Render(width, height, _bridge.EngineTarget, compositionTime);
                 }
                 catch (Exception ex) when (VulkanFault.IsFatal(ex))
                 {

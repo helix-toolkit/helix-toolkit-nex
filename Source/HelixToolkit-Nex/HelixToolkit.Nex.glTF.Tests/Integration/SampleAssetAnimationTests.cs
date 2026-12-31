@@ -58,7 +58,7 @@ public class SampleAssetAnimationTests
             for (int frame = 0; frame < 12; frame++)
             {
                 player.Update(clip.Duration / 10f);
-                Assert.IsTrue(worldData.Update());
+                Assert.IsTrue(worldData.Update(default));
                 foreach (var channel in clip.Channels)
                 {
                     if (channel.Path == AnimationPath.Weights)
@@ -119,7 +119,7 @@ public class SampleAssetAnimationTests
             Assert.IsTrue(clip.Channels.All(c => ReferenceEquals(c.Weights, weights)), clip.ToString());
         }
 
-        Assert.IsTrue(worldData.Update());
+        Assert.IsTrue(worldData.Update(default));
         Assert.AreEqual(2, worldData.SkinningData!.Dispatches.Length, "Morph-only meshes are dispatched.");
         Assert.IsTrue(morphed.All(m => m.Morphing!.MorphedVertexBuffer.Valid));
 
@@ -135,7 +135,7 @@ public class SampleAssetAnimationTests
         }
         Assert.IsTrue(changed, "The clip animates the weights.");
         var version = weights.Version;
-        Assert.IsTrue(worldData.Update());
+        Assert.IsTrue(worldData.Update(default));
         Assert.IsTrue(morphed[0].Morphing!.ActiveWeightCount > 0);
         Assert.AreEqual(version, weights.Version);
 

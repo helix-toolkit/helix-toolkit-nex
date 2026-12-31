@@ -16,10 +16,11 @@ namespace HelixToolkit.Nex.Engine.Data;
 /// </para>
 /// <para>
 /// Joint matrices are only re-uploaded when a world transform changed since a skinning's last
-/// upload, and morph weights only when they changed (<see cref="MorphWeights.Version"/>). Each
-/// upload advances a ring buffer, and the engine paces frames once per engine frame, so the rings
-/// must advance at most once per frame even though every viewport rendering the world calls
-/// <see cref="Update"/>.
+/// upload, and morph weights only when they changed (<see cref="MorphWeights.Version"/>). Every
+/// viewport rendering the world calls <see cref="Update"/>, and the application may move joints between
+/// two viewports of a frame, so do not skip the calls that follow the first one of a frame. Each upload
+/// advances a ring buffer, which is safe any number of times per submit
+/// (see <see cref="RingElementBuffer{T}"/>).
 /// </para>
 /// </remarks>
 internal sealed class SkinningData(IContext context, World world) : Initializable, ISkinningData

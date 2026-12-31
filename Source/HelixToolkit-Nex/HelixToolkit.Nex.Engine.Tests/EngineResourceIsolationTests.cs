@@ -83,7 +83,7 @@ public sealed class EngineResourceIsolationTests
         public void Frame()
         {
             Resources.ProcessEvents();
-            Assert.IsTrue(Scene.Update());
+            Assert.IsTrue(Scene.Update(default));
         }
 
         public IDrawStream<MeshDraw> GetStream(Node node)

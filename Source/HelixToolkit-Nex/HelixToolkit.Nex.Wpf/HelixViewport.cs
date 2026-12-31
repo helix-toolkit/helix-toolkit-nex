@@ -347,7 +347,14 @@ public partial class HelixViewport : FrameworkElement, IDisposable
             return;
         try
         {
-            if (!Render((float)ActualWidth, (float)ActualHeight, session.ImportedTexture.Handle))
+            if (
+                !Render(
+                    (float)ActualWidth,
+                    (float)ActualHeight,
+                    session.ImportedTexture.Handle,
+                    args.RenderingTime
+                )
+            )
                 return;
         }
         catch (Exception error) when (VulkanFault.IsFatal(error))

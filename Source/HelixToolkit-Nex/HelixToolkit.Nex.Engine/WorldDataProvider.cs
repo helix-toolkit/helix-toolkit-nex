@@ -18,7 +18,23 @@ public sealed class WorldDataProvider : IRenderDataProvider, IDisposable
     private readonly SceneState _sceneState;
     private readonly GizmoDataProvider _gizmoDataProvider;
 
+    private ulong _engineFrameId;
+    private TimeSpan _frameTime;
+
     public World World { get; } = World.CreateWorld();
+
+    /// <inheritdoc />
+    public ulong FrameId { get; private set; }
+
+    /// <inheritdoc />
+    public float DeltaTime { get; private set; }
+
+    /// <summary>
+    /// Gets or sets the upper limit of <see cref="DeltaTime"/> in seconds, so a simulation does not make a
+    /// huge step after the world was not rendered for a while.
+    /// </summary>
+    public float MaxDeltaTime { get; set; } = 0.1f;
+
     public IResourceManager ResourceManager { get; }
 
     public IContext Context => ResourceManager.Context;
@@ -95,9 +111,11 @@ public sealed class WorldDataProvider : IRenderDataProvider, IDisposable
         return true;
     }
 
-    public bool Update()
+    /// <inheritdoc />
+    public bool Update(in FrameInfo frame)
     {
         using var t = _tracer.BeginScope(nameof(Update));
+        AdvanceFrame(in frame);
         ResourceManager.Update();
         _sceneState.Update();
         // Joint matrices depend on the updated transforms; skinned buffer addresses must be
@@ -123,6 +141,19 @@ public sealed class WorldDataProvider : IRenderDataProvider, IDisposable
         }
         _gizmoDataProvider.Update();
         return true;
+    }
+
+    private void AdvanceFrame(in FrameInfo frame)
+    {
+        if (FrameId != 0 && frame.Id == _engineFrameId)
+        {
+            return; // Another viewport of the same frame
+        }
+        var elapsed = FrameId == 0 ? 0 : (float)(frame.Time - _frameTime).TotalSeconds;
+        DeltaTime = Math.Max(0, Math.Min(elapsed, MaxDeltaTime));
+        ++FrameId;
+        _engineFrameId = frame.Id;
+        _frameTime = frame.Time;
     }
 
     public PBRMaterial? GetMaterial(MaterialTypeId materialType)

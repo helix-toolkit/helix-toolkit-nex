@@ -18,6 +18,8 @@ The `IViewportClient` interface provides per-frame data and updates for a `Helix
 
 - `ICameraParamsProvider Update(RenderContext context, float deltaTime)`: Called once per frame before rendering. Use this to update the camera, tick animations, or perform any other per-frame work.
 
+The viewports call `Engine.BeginFrame` before `Update`. If several viewports share a scene, update it only when `Engine.Frame.Id` has changed, since `Update` is called for each viewport.
+
 ### ImportedVulkanTexture
 
 The `ImportedVulkanTexture` class represents the result of importing a shared DirectX texture into Vulkan. It owns the `VkImage`, `VkDeviceMemory`, `VkImageView`, and `TextureHandle`.

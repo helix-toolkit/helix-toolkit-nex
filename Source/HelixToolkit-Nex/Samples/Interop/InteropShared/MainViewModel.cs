@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Numerics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -88,7 +87,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private Node? _root;
 
     // Scene tick guard — only tick once per frame even though two viewports fire Rendering
-    private long _lastTickFrame;
+    private ulong _lastTickFrame;
     private bool _disposedValue;
 
     public MainViewModel(EngineInteropTarget target)
@@ -174,7 +173,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     internal void TickSceneOnce(float deltaTime)
     {
-        long frame = Stopwatch.GetTimestamp();
+        var frame = _engine!.Frame.Id;
         if (frame == _lastTickFrame)
             return;
         _lastTickFrame = frame;
