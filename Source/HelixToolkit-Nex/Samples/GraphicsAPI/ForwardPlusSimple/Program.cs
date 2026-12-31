@@ -43,8 +43,16 @@ internal class App : Application
 
     protected override void OnTick()
     {
-        var cmdBuffer = _ctx!.AcquireCommandBuffer();
+        if (_ctx is null)
+        {
+            return;
+        }
         var target = _ctx.GetCurrentSwapchainTexture();
+        if (target.Empty)
+        {
+            return; // The window is minimized
+        }
+        var cmdBuffer = _ctx.AcquireCommandBuffer();
         _example?.Render(cmdBuffer, target, _camera, MainWindow.Size.Width, MainWindow.Size.Height);
         _ctx.Submit(cmdBuffer, target);
     }

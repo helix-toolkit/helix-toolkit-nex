@@ -526,9 +526,15 @@ public interface IContext : IInitializable
     Format GetFormat(in TextureHandle handle);
 
     /// <summary>
-    /// Gets the current swapchain texture for presentation.
+    /// Gets the current swapchain texture for presentation. A swapchain that the driver reports as out
+    /// of date is recreated first. The driver may also keep a swapchain whose size differs from the
+    /// window usable, so still call <see cref="RecreateSwapchain"/> when the window is resized.
     /// </summary>
-    /// <returns>A handle to the current swapchain texture.</returns>
+    /// <returns>
+    /// A handle to the current swapchain texture, or <see cref="TextureHandle.Null"/> if there is
+    /// nothing to present to, for example while the window is minimized. Skip the frame in this case, or
+    /// submit commands that were already recorded with <see cref="TextureHandle.Null"/>.
+    /// </returns>
     TextureHandle GetCurrentSwapchainTexture();
 
     /// <summary>
@@ -556,7 +562,8 @@ public interface IContext : IInitializable
     uint32_t GetNumSwapchainImages();
 
     /// <summary>
-    /// Recreates the swapchain with new dimensions.
+    /// Recreates the swapchain with new dimensions. While the window is minimized, this is postponed
+    /// until <see cref="GetCurrentSwapchainTexture"/> is called after the window was restored.
     /// </summary>
     /// <param name="newWidth">The new width in pixels.</param>
     /// <param name="newHeight">The new height in pixels.</param>

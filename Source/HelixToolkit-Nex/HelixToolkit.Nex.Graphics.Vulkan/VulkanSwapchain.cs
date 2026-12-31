@@ -31,9 +31,25 @@ internal sealed class VulkanSwapchain : IDisposable
     ];
     public readonly VkFence[] PresentFence = new VkFence[GraphicsSettings.MaxNumSwapChains];
     public readonly uint64_t[] TimelineWaitValues = new uint64_t[GraphicsSettings.MaxNumSwapChains];
+
+    /// <summary>
+    /// Whether the surface changed so that this swapchain has no more images to acquire. It has to be
+    /// recreated.
+    /// </summary>
+    public bool OutOfDate { get; private set; }
+
+    /// <summary>
+    /// Whether an image was acquired that is not presented yet. Commands may refer to it.
+    /// </summary>
+    public bool HasAcquiredImage => !_getNextImage;
+
     public bool Valid =>
         _swapchain != VkSwapchainKHR.Null && SurfaceFormat.format != VK.VK_FORMAT_UNDEFINED;
 
+    /// <summary>
+    /// Creates the swapchain. It is not <see cref="Valid"/> if the surface has no area, which is the
+    /// case for a minimized window.
+    /// </summary>
     public VulkanSwapchain(VulkanContext ctx, uint32_t width, uint32_t height)
     {
         this._ctx = ctx;
@@ -57,7 +73,15 @@ internal sealed class VulkanSwapchain : IDisposable
             TimelineWaitValues[i] = 0;
         }
 
-        CreateSwapchain(ctx.Config.PreferredPresentMode).CheckResult();
+        try
+        {
+            CreateSwapchain(ctx.Config.PreferredPresentMode).CheckResult();
+        }
+        catch
+        {
+            Dispose(); // A surface can only have one swapchain, so a leaked one blocks the next attempt
+            throw;
+        }
     }
 
     private VkResult CreateSwapchain(VkPresentModeKHR? forcedPresentMode = null)
@@ -163,6 +187,10 @@ internal sealed class VulkanSwapchain : IDisposable
 
             Width = Math.Min(Width, caps.currentExtent.width);
             Height = Math.Min(Height, caps.currentExtent.height);
+            if (Width == 0 || Height == 0)
+            {
+                return VkResult.Success; // Minimized: Vulkan does not allow a swapchain without area
+            }
 
             var chooseUsageFlags = new Func<
                 VkSurfaceCapabilitiesKHR,
@@ -550,8 +578,18 @@ internal sealed class VulkanSwapchain : IDisposable
         return formats[0];
     }
 
+    /// <summary>
+    /// Acquires the next image, unless the current one was not presented yet.
+    /// </summary>
+    /// <returns>
+    /// The image, or <see cref="TextureHandle.Null"/> if none was acquired. See <see cref="OutOfDate"/>.
+    /// </returns>
     public TextureHandle GetCurrentTexture()
     {
+        if (OutOfDate)
+        {
+            return TextureHandle.Null;
+        }
         unsafe
         {
             if (_getNextImage)
@@ -591,20 +629,17 @@ internal sealed class VulkanSwapchain : IDisposable
                     {
                         VulkanWait.ThrowIfFailed(r);
                     }
+                    if (r != VkResult.Success && r != VkResult.SuboptimalKHR)
+                    {
+                        // No image was acquired and the semaphore is not signaled. Rendering to any
+                        // image now would reuse the semaphores of one that is still being presented.
+                        OutOfDate = r == VkResult.ErrorOutOfDateKHR;
+                        HxDebug.Assert(OutOfDate, $"Failed to acquire a swapchain image: {r}");
+                        return TextureHandle.Null;
+                    }
                     _currentImageIndex = imageIndex;
-                    if (
-                        r != VkResult.Success
-                        && r != VkResult.SuboptimalKHR
-                        && r != VkResult.ErrorOutOfDateKHR
-                    )
-                    {
-                        HxDebug.Assert(false);
-                    }
-                    if (r == VkResult.Success || r == VkResult.SuboptimalKHR)
-                    {
-                        _getNextImage = false;
-                        _ctx.Immediate!.WaitSemaphore(acquireSemaphore);
-                    }
+                    _getNextImage = false;
+                    _ctx.Immediate!.WaitSemaphore(acquireSemaphore);
                 }
             }
         }

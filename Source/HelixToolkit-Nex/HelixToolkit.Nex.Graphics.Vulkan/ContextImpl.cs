@@ -1261,6 +1261,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
 
     public TextureHandle GetCurrentSwapchainTexture()
     {
+        RecreateSwapchainIfNeeded();
         if (!HasSwapchain)
         {
             return TextureHandle.Null;
@@ -1268,10 +1269,14 @@ internal sealed partial class VulkanContext : Initializable, IContext
 
         TextureHandle tex = Swapchain!.GetCurrentTexture();
 
+        if (tex.Empty && RecreateSwapchainIfNeeded())
+        {
+            tex = Swapchain!.GetCurrentTexture();
+        }
+
         if (tex.Empty)
         {
-            HxDebug.Assert(false, "Swapchain has no valid texture");
-            return TextureHandle.Null;
+            return TextureHandle.Null; // For example while the window is minimized
         }
 
         HxDebug.Assert(
@@ -1389,7 +1394,7 @@ internal sealed partial class VulkanContext : Initializable, IContext
         if (HasSwapchain)
         {
             // make sure we do not use a stale image
-            Swapchain!.GetCurrentTexture();
+            GetCurrentSwapchainTexture();
         }
 
         return HasSwapchain ? Swapchain!.CurrentImageIndex : 0;

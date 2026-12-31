@@ -7,6 +7,7 @@ using HelixToolkit.Nex.Material;
 using HelixToolkit.Nex.Maths;
 using HelixToolkit.Nex.Shaders;
 using HelixToolkit.Nex.Shaders.Frag;
+using TextureHandle = HelixToolkit.Nex.Handle<HelixToolkit.Nex.Graphics.Texture>;
 
 namespace InstancingMeshCulling;
 
@@ -357,6 +358,12 @@ internal class InstancingMeshCullingExample : IDisposable
         // 3.4 Render Visible Objects
         // Uses the output from step 3.3 as input for drawing.
         var target = _context.GetCurrentSwapchainTexture();
+        if (target.Empty)
+        {
+            // The window is minimized: finish the recorded work without presenting it
+            _context.Submit(cmdBuffer, TextureHandle.Null);
+            return;
+        }
         var invView = MatrixHelper.PsudoInvert(view);
         var invPersp = _camera.CreateInversePerspective(aspect);
         var invViewProj = invPersp * invView;

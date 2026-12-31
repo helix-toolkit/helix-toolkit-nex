@@ -20,6 +20,7 @@ using HelixToolkit.Nex.Repository;
 using HelixToolkit.Nex.Sample.Application;
 using HelixToolkit.Nex.Scene;
 using Microsoft.Extensions.Logging;
+using TextureHandle = HelixToolkit.Nex.Handle<HelixToolkit.Nex.Graphics.Texture>;
 using Viewport = HelixToolkit.Nex.ImGui.Viewport;
 
 /// <summary>
@@ -825,6 +826,12 @@ internal sealed partial class GizmoDemo : IDisposable
         );
         // --- ImGui composite pass ---
         var swapchain = _context.GetCurrentSwapchainTexture();
+        if (swapchain.Empty)
+        {
+            // The window is minimized: finish the recorded work without presenting it
+            _engine.Submit(cmdBuf, TextureHandle.Null);
+            return;
+        }
         _imGuiFramebuffer.Colors[0].Texture = swapchain;
         _imGuiDeps.PushTexture(_renderContext.FinalOutputTexture);
         _imGuiRenderer.Render(cmdBuf, _imGuiPass, _imGuiFramebuffer, _imGuiDeps);

@@ -14,6 +14,7 @@ using HelixToolkit.Nex.Rendering;
 using HelixToolkit.Nex.Scene;
 using HelixToolkit.Nex.Shaders;
 using HelixToolkit.Nex.Shaders.Frag;
+using TextureHandle = HelixToolkit.Nex.Handle<HelixToolkit.Nex.Graphics.Texture>;
 using Viewport = HelixToolkit.Nex.ImGui.Viewport;
 
 namespace ShaderEditor;
@@ -218,6 +219,12 @@ internal sealed partial class ShaderEditorDemo(IContext context, ErrorLog log, s
         );
 
         var swapchainTexture = _context.GetCurrentSwapchainTexture();
+        if (swapchainTexture.Empty)
+        {
+            // The window is minimized: finish the recorded work without presenting it
+            _engine.Submit(cmdBuf, TextureHandle.Null);
+            return;
+        }
         _imGuiFramebuffer.Colors[0].Texture = swapchainTexture;
         using var scope = _imGuiDeps.PushTextureScoped(_renderContext.FinalOutputTexture);
         _imGuiRenderer.Render(cmdBuf, _imGuiPass, _imGuiFramebuffer, _imGuiDeps);
