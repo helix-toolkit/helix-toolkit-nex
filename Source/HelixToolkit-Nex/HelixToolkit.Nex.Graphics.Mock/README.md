@@ -37,6 +37,7 @@ The `HelixToolkit.Nex.Graphics.Mock` package is designed to fit seamlessly into 
   - **MarkDirty**: Method to mark a buffer as dirty, though no-op in mock context.
   - **MarkHostWrite**: Method to simulate marking a buffer range as written by the host.
   - **Discard**: Method to discard a `MockCommandBuffer` that has not been submitted. Sets `IsDiscarded` to `true`. Throws `ArgumentException` if the command buffer is not a `MockCommandBuffer`.
+  - **FailBufferCreation**: Settable `Predicate<BufferDesc>?` that makes `CreateBuffer` return `ResultCode.OutOfMemory` (with `BufferResource.Null`) when it returns `true`, to simulate memory exhaustion. Buffer creation succeeds when it is `null` (the default).
 
 ## Usage Examples
 
@@ -176,6 +177,8 @@ Assert.True(mockCommandBuffer.IsDiscarded);
 
 ## Recent Changes
 
+- **FailBufferCreation**: Added `MockContext.FailBufferCreation` (`Predicate<BufferDesc>?`). When it returns `true` for a `BufferDesc`, `CreateBuffer` returns `ResultCode.OutOfMemory` and a `BufferResource.Null` buffer; when `null` (the default), buffer creation succeeds.
+
 - **TextureUploadResult**: Added `MockContext.TextureUploadResult` to simulate texture upload failures. When set, texture `Upload` returns the result of the delegate; when `null` (the default), uploads succeed.
 
 - **Discard**: Added `MockContext.Discard(ICommandBuffer)` and `MockCommandBuffer.IsDiscarded`. Discarding marks an unsubmitted command buffer as discarded; submitted command buffers are not affected.
@@ -193,6 +196,8 @@ Assert.True(mockCommandBuffer.IsDiscarded);
 - **Barrier Overloads**: Added overloads to `MockCommandBuffer` for barrier operations on multiple buffers, with `BarrierPreset`, `BarrierDescriptor`, `PipelineStageFlags`, and `AccessFlags`.
 - **ImageBarrier Methods**: Added methods to `MockCommandBuffer` for image barrier operations with `ImageTransition` and `BarrierDescriptor`.
 - **CurrentSwapchainTexture**: `MockContext.CurrentSwapchainTexture` now has a public setter (previously private). Set it to `TextureHandle.Null` to simulate a minimized window.
+
+```
 
 ```
 
