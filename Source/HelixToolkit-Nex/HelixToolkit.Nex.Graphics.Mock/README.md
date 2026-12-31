@@ -192,5 +192,8 @@ Assert.True(mockCommandBuffer.IsDiscarded);
 - **MarkHostWrite**: Added method to `MockContext` to simulate marking a buffer range as written by the host.
 - **Barrier Overloads**: Added overloads to `MockCommandBuffer` for barrier operations on multiple buffers, with `BarrierPreset`, `BarrierDescriptor`, `PipelineStageFlags`, and `AccessFlags`.
 - **ImageBarrier Methods**: Added methods to `MockCommandBuffer` for image barrier operations with `ImageTransition` and `BarrierDescriptor`.
+- **CurrentSwapchainTexture**: `MockContext.CurrentSwapchainTexture` now has a public setter (previously private). Set it to `TextureHandle.Null` to simulate a minimized window.
+
+```
 
 ```
