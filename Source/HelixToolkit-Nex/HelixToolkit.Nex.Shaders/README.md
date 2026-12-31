@@ -73,6 +73,23 @@ string shaderSource = ForwardPlusLightCulling.GenerateComputeShader(config);
 Console.WriteLine(shaderSource);
 ```
 
+### Generating a Point Compute Shader
+
+`GpuPointCompute.GenerateComputeShader` inserts your code into the body of `void computePoint(uint index, inout vec3 position, inout vec4 color)`. The helper functions `getPointCount()`, `getTime()`, `getDeltaTime()`, `getParameter(uint)`, `getSourcePosition(uint)`, and `getSourceColor(uint)` are available inside the code.
+
+```csharp
+string code = """
+    position.y += sin(getTime() + float(index)) * getParameter(0u).x;
+    """;
+string shaderSource = GpuPointCompute.GenerateComputeShader(code);
+
+// One work group per 64 points. Clouds larger than GpuPointCompute.MaxPointsPerDispatch
+// need several dispatches with increasing PointComputePC.FirstPoint.
+uint groupCount = GpuPointCompute.GetGroupSize(pointCount);
+```
+
+The point compute shader is built with `ShaderBuildOptions.UnescapeBraces = false`, so GLSL double braces in custom code are kept. Set this option to `false` when you build custom GLSL with `ShaderBuilder` yourself.
+
 ### Compiling a Shader with Custom Options
 
 ```csharp
@@ -139,5 +156,3 @@ if (cache.TryGet(cacheKey, out var cached))
 ## Compatibility
 
 - **Target Framework**: Updated to .NET 10.0 to leverage the latest language features and performance improvements.
-
-```
