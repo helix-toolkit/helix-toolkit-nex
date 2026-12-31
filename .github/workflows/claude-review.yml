@@ -2,7 +2,8 @@ name: Claude PR Review
 
 # Manual only, to avoid spending tokens on every push. Two ways to start a review:
 #   1. Actions tab -> "Claude PR Review" -> Run workflow -> enter the PR number
-#      (or: gh workflow run claude-review.yml -f pr_number=123)
+#      and optionally pick a model (default claude-opus-5-6)
+#      (or: gh workflow run claude-review.yml -f pr_number=123 [-f model=claude-sonnet-5-6])
 #   2. Comment "@claude review" on a same-repo pull request (users with write access only)
 on:
   workflow_dispatch:
@@ -11,6 +12,15 @@ on:
         description: 'Pull request number to review'
         required: true
         type: string
+      model:
+        description: 'Claude model to run the review with'
+        required: false
+        type: choice
+        default: claude-opus-5-6
+        options:
+          - claude-opus-5-6
+          - claude-sonnet-5-6
+          - claude-sonnet-5-5
   issue_comment:
     types: [created]
 
@@ -63,6 +73,8 @@ jobs:
       actions: read
     env:
       PR_NUMBER: ${{ inputs.pr_number || github.event.issue.number }}
+      # "@claude review" comments have no inputs, so they fall back to the default model.
+      REVIEW_MODEL: ${{ inputs.model || 'claude-opus-5-6' }}
     steps:
       # Fork PRs get no secrets and are not reviewed; same-repo PRs only.
       - name: Check PR is from this repository
@@ -119,6 +131,6 @@ jobs:
 
             Post line-anchored findings as inline review comments and finish with one summary comment.
           claude_args: |
-            --model claude-sonnet-5-5
+            --model ${{ env.REVIEW_MODEL }}
             --permission-mode dontAsk
             --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),Bash(gh pr comment:*),Bash(gh api repos/${{ github.repository }}/pulls/${{ env.PR_NUMBER }}/reviews:*),Bash(git -C pr-head diff:*),Bash(git -C pr-head log:*),Read,Grep,Glob"
