@@ -78,6 +78,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial bool IsPointerRingEnabled { set; get; }
 
+    /// <summary>
+    /// The displayed frames per second, and how many viewport renders share each of them. The latter is the
+    /// number of viewports if they all render at the refresh rate.
+    /// </summary>
+    [ObservableProperty]
+    public partial string FrameSharing { private set; get; } = string.Empty;
+
     internal IRenderDataProvider? WorldDataProvider => _worldDataProvider;
 
     private IContext? _vulkanContext;
@@ -88,6 +95,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     // Scene tick guard — only tick once per frame even though two viewports fire Rendering
     private ulong _lastTickFrame;
+
+    // Start of the current measurement of FrameSharing
+    private FrameInfo _sharingFrame;
+    private uint _sharingRenders;
     private bool _disposedValue;
 
     public MainViewModel(EngineInteropTarget target)
@@ -177,7 +188,29 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (frame == _lastTickFrame)
             return;
         _lastTickFrame = frame;
+        UpdateFrameSharing();
         _scene!.Tick(deltaTime);
+    }
+
+    /// <summary>
+    /// Updates <see cref="FrameSharing"/> once per second. Called on the first render of a frame.
+    /// </summary>
+    private void UpdateFrameSharing()
+    {
+        var frame = _engine!.Frame;
+        var seconds = (frame.Time - _sharingFrame.Time).TotalSeconds;
+        if (_sharingFrame.Id != 0 && seconds < 1)
+        {
+            return;
+        }
+        if (_sharingFrame.Id != 0)
+        {
+            var frames = frame.Id - _sharingFrame.Id;
+            var renders = _engine.FrameIndex - _sharingRenders;
+            FrameSharing = $"{frames / seconds:F0} frames/s, {(double)renders / frames:F2} viewport renders per frame";
+        }
+        _sharingFrame = frame;
+        _sharingRenders = _engine.FrameIndex;
     }
 
     protected virtual void Dispose(bool disposing)

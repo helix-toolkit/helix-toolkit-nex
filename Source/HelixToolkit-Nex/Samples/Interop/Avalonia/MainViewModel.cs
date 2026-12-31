@@ -68,8 +68,8 @@ internal sealed class DelegateViewportClient : IViewportClient
 /// View model for the Avalonia interop sample. Builds an externally-owned <see cref="Engine"/> on a
 /// headless Vulkan context configured for the current platform (Windows: D3D11 shared-texture external
 /// memory; Linux: external-memory-fd), a <see cref="SceneSamples"/> scene, an
-/// <see cref="OrbitCameraController"/>, and a <see cref="DelegateViewportClient"/>. These are bound
-/// onto the <c>HelixViewport</c> in <c>MainWindow.axaml</c>.
+/// <see cref="OrbitCameraController"/>, and a <see cref="DelegateViewportClient"/> for each of the two
+/// viewports. These are bound onto the <c>HelixViewport</c>s in <c>MainWindow.axaml</c>.
 /// </summary>
 /// <remarks>
 /// This mirrors the <c>InteropShared</c> <c>MainViewModel</c> but is a local, cross-platform copy:
@@ -85,11 +85,35 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>The externally-owned engine. Never disposed by the viewport control.</summary>
     public Engine? Engine => _engine;
 
-    /// <summary>Viewport client that supplies per-frame camera and scene data.</summary>
+    /// <summary>Viewport client for the orbiting fly-through camera.</summary>
     public IViewportClient FlyClient { get; }
 
-    /// <summary>Camera controller that translates pointer input into camera movement.</summary>
+    /// <summary>Viewport client for the overhead camera.</summary>
+    public IViewportClient OverheadClient { get; }
+
+    /// <summary>Camera controller for the fly-through viewport.</summary>
     public ICameraController FlyCameraController { get; }
+
+    /// <summary>Camera controller for the overhead viewport.</summary>
+    public ICameraController OverheadCameraController { get; }
+
+    /// <summary>
+    /// The displayed frames per second, and how many viewport renders share each of them. The latter is the
+    /// number of viewports if they all render at the refresh rate.
+    /// </summary>
+    public string FrameSharing
+    {
+        get => _frameSharing;
+        private set
+        {
+            if (_frameSharing == value)
+            {
+                return;
+            }
+            _frameSharing = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FrameSharing)));
+        }
+    }
 
     /// <summary>
     /// Whether the on-screen pointer ring overlay is enabled. Bound two-way to the overlay checkbox
@@ -111,6 +135,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     }
 
     private bool _isPointerRingEnabled;
+    private string _frameSharing = string.Empty;
 
     internal IRenderDataProvider? WorldDataProvider => _worldDataProvider;
 
@@ -120,8 +145,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private readonly IScene? _scene;
     private readonly Node? _root;
 
-    // Scene tick guard — only tick once per frame even though the viewport may fire repeatedly.
+    // Scene tick guard — only tick once per frame even though each viewport updates its client.
     private ulong _lastTickFrame;
+
+    // Start of the current measurement of FrameSharing
+    private FrameInfo _sharingFrame;
+    private uint _sharingRenders;
     private bool _disposedValue;
 
     public MainViewModel()
@@ -187,7 +216,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _worldDataProvider.Initialize();
         _root = _scene.Build(_vulkanContext, _engine.ResourceManager, _worldDataProvider);
 
-        // Camera + orbit controller.
+        // Cameras + orbit controllers.
         var center = new Vector3(_scene.WorldSizeX / 2f, 0, _scene.WorldSizeZ / 2f);
         var flyCamera = new PerspectiveCamera
         {
@@ -196,8 +225,18 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             FarPlane = 1000,
         };
 
+        var overheadCamera = new PerspectiveCamera
+        {
+            Position = new Vector3(center.X, 50, center.Z),
+            Target = center,
+            Up = -Vector3.UnitZ,
+            FarPlane = 1000,
+        };
+
         FlyCameraController = new OrbitCameraController(flyCamera);
+        OverheadCameraController = new OrbitCameraController(overheadCamera);
         FlyClient = new DelegateViewportClient(this, flyCamera);
+        OverheadClient = new DelegateViewportClient(this, overheadCamera);
     }
 
     internal void TickSceneOnce(float deltaTime)
@@ -208,7 +247,29 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             return;
         }
         _lastTickFrame = frame;
+        UpdateFrameSharing();
         _scene!.Tick(deltaTime);
+    }
+
+    /// <summary>
+    /// Updates <see cref="FrameSharing"/> once per second. Called on the first render of a frame.
+    /// </summary>
+    private void UpdateFrameSharing()
+    {
+        var frame = _engine!.Frame;
+        var seconds = (frame.Time - _sharingFrame.Time).TotalSeconds;
+        if (_sharingFrame.Id != 0 && seconds < 1)
+        {
+            return;
+        }
+        if (_sharingFrame.Id != 0)
+        {
+            var frames = frame.Id - _sharingFrame.Id;
+            var renders = _engine.FrameIndex - _sharingRenders;
+            FrameSharing = $"{frames / seconds:F0} frames/s, {(double)renders / frames:F2} viewport renders per frame";
+        }
+        _sharingFrame = frame;
+        _sharingRenders = _engine.FrameIndex;
     }
 
     private void Dispose(bool disposing)
