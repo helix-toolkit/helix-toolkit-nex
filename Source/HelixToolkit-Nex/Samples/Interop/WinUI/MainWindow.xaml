@@ -62,6 +62,13 @@
           Content="Enable Pointer Ring"
           IsChecked="{Binding IsPointerRingEnabled, Mode=TwoWay}"
         />
+        <TextBlock
+          Margin="10"
+          MinWidth="240"
+          VerticalAlignment="Center"
+          Foreground="White"
+          Text="{Binding FrameSharing}"
+        />
       </StackPanel>
     </Grid>
   </Grid>

@@ -7,7 +7,7 @@ using HelixToolkit.Nex.Avalonia;
 namespace AvaloniaInterop;
 
 /// <summary>
-/// Main application window that hosts the <c>HelixToolkit.Nex.Avalonia.HelixViewport</c>.
+/// Main application window that hosts two <c>HelixToolkit.Nex.Avalonia.HelixViewport</c>s of the same world.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -34,7 +34,8 @@ namespace AvaloniaInterop;
 public partial class MainWindow : Window
 {
     private MainViewModel? _viewModel;
-    private HelixViewport? _viewport;
+    private readonly HelixViewport? _viewportFly;
+    private readonly HelixViewport? _viewportOverhead;
     private TextBlock? _fpsText;
     private TextBlock? _frameTimeText;
 
@@ -47,13 +48,14 @@ public partial class MainWindow : Window
         // compiled-XAML field-population step is not active, so the runtime XAML loader builds the tree
         // and registers the name scope but leaves the code-behind fields null). FindControl reads the
         // registered name scope and works regardless.
-        _viewport = this.FindControl<HelixViewport>("ViewportFly");
+        _viewportFly = this.FindControl<HelixViewport>("ViewportFly");
+        _viewportOverhead = this.FindControl<HelixViewport>("ViewportOverhead");
         _fpsText = this.FindControl<TextBlock>("FpsText");
         _frameTimeText = this.FindControl<TextBlock>("FrameTimeText");
 
-        if (_viewport is not null)
+        if (_viewportFly is not null)
         {
-            _viewport.FrameStatisticsUpdated += OnFrameStatisticsUpdated;
+            _viewportFly.FrameStatisticsUpdated += OnFrameStatisticsUpdated;
         }
 
         Closed += OnClosed;
@@ -91,14 +93,25 @@ public partial class MainWindow : Window
         });
     }
 
-    private void OnClosed(object? sender, EventArgs e) => _viewModel?.Dispose();
+    /// <summary>
+    /// Releases the viewports before their externally owned engine.
+    /// </summary>
+    private void OnClosed(object? sender, EventArgs e)
+    {
+        _viewportFly?.Dispose();
+        _viewportOverhead?.Dispose();
+        _viewModel?.Dispose();
+    }
 
     /// <summary>
-    /// Resets the fly camera to its initial framing. Demonstrates that overlay controls receive input
+    /// Resets both cameras to their initial framing. Demonstrates that overlay controls receive input
     /// (hit-testing) over the 3D viewport without the drag being forwarded to the camera controller.
     /// </summary>
-    private void OnResetCamera(object? sender, RoutedEventArgs e)
-        => _viewModel?.FlyCameraController.Reset();
+    private void OnResetCameras(object? sender, RoutedEventArgs e)
+    {
+        _viewModel?.FlyCameraController.Reset();
+        _viewModel?.OverheadCameraController.Reset();
+    }
 
     private void InitializeComponent() => AvaloniaXamlLoader.Load(this);
 }

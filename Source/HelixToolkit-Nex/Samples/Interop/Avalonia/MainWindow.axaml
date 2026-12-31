@@ -13,25 +13,37 @@
     x:DataType="local:MainViewModel"
 >
     <!--
-        The MainViewModel is assigned as the DataContext in the code-behind. The HelixViewport binds
-        the engine, viewport client, camera controller, and pointer-ring flag.
+        The MainViewModel is assigned as the DataContext in the code-behind. Each HelixViewport
+        binds the engine, viewport client, camera controller, and pointer-ring flag. Both viewports show
+        the same world with their own camera.
 
-        The overlay controls below sit as later siblings in the same Grid cell, so Avalonia composites
-        the normal UI layer on top of the HelixViewport's GPU composition surface. This exercises
+        The overlay controls below are later siblings that span all columns, so Avalonia composites
+        the normal UI layer on top of the GPU composition surfaces of the viewports. This exercises
         z-ordering, transparency (you can see the 3D scene through the translucent cards), and
         hit-testing (interacting with a control must not rotate/pan the camera underneath).
     -->
-    <Grid Name="MainGrid">
+    <Grid Name="MainGrid" ColumnDefinitions="*,Auto,*">
         <hx:HelixViewport
             x:Name="ViewportFly"
+            Grid.Column="0"
             Engine="{Binding Engine}"
             ViewportClient="{Binding FlyClient}"
             CameraController="{Binding FlyCameraController}"
             PointerRingEnabled="{Binding IsPointerRingEnabled, Mode=OneWay}"
         />
+        <GridSplitter Grid.Column="1" Width="5" ResizeDirection="Columns" />
+        <hx:HelixViewport
+            x:Name="ViewportOverhead"
+            Grid.Column="2"
+            Engine="{Binding Engine}"
+            ViewportClient="{Binding OverheadClient}"
+            CameraController="{Binding OverheadCameraController}"
+            PointerRingEnabled="{Binding IsPointerRingEnabled, Mode=OneWay}"
+        />
 
         <!-- Top-left: title + interactive controls over the 3D viewport. -->
         <Border
+            Grid.ColumnSpan="3"
             HorizontalAlignment="Left"
             VerticalAlignment="Top"
             Margin="16"
@@ -65,10 +77,10 @@
                 />
 
                 <Button
-                    Content="Reset camera"
+                    Content="Reset cameras"
                     HorizontalAlignment="Stretch"
                     HorizontalContentAlignment="Center"
-                    Click="OnResetCamera"
+                    Click="OnResetCameras"
                 />
 
                 <TextBlock
@@ -82,6 +94,7 @@
 
         <!-- Top-right: live indicator proving the UI layer stays responsive while the 3D renders. -->
         <Border
+            Grid.ColumnSpan="3"
             HorizontalAlignment="Right"
             VerticalAlignment="Top"
             Margin="16"
@@ -113,11 +126,19 @@
                     FontSize="12"
                     Foreground="#CCFFFFFF"
                 />
+                <TextBlock
+                    Text="{Binding FrameSharing}"
+                    TextWrapping="Wrap"
+                    FontFamily="Consolas,monospace"
+                    FontSize="12"
+                    Foreground="#CCFFFFFF"
+                />
             </StackPanel>
         </Border>
 
         <!-- Bottom: translucent status strip. -->
         <Border
+            Grid.ColumnSpan="3"
             HorizontalAlignment="Stretch"
             VerticalAlignment="Bottom"
             Padding="16,10"
