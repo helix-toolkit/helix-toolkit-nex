@@ -162,6 +162,31 @@ engine.CreatePickingRequest(renderContext, new Vector2(mouseX, mouseY), response
 });
 ```
 
+### Tracing the Engine State
+
+Each engine records its state to its own tracer while tracing is enabled, which can happen at any time. The
+next `BeginFrame` picks it up.
+
+```csharp
+TracerFactory.Configuration.MaxEntries = 10_000; // Unlimited by default, set before the first trace
+TracerFactory.Enable();
+// ... render some frames ...
+foreach (var entry in TracerFactory.GetTracer($"Engine-{engine.Id}").GetTraceEntries())
+{
+    Console.WriteLine(entry);
+}
+```
+
+| Kind | Names |
+|---|---|
+| Scopes | `BeginFrame`, `WaitForGpu`, `RenderOffscreen`, `Submit` |
+| Values, each `BeginFrame` | `FrameIndex`, `Frame.Id`, `Frame.Time` (ms), `PendingPickings` |
+| Values, each `RenderOffscreen` | `World.FrameId`, `World.DeltaTime` (ms) |
+| Values, each `Submit` | `RecordedPickings` |
+| Markers | `RenderFailed`, `SubmitFailed`, `NothingSubmitted` |
+
+A `Frame.Id` that repeats while `FrameIndex` advances means that several viewports share a displayed frame.
+
 ### Creating Billboards
 
 ```csharp
@@ -205,6 +230,10 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 - `Engine.Frame` identifies the displayed frame. `BeginFrame()` always starts a new one. `BeginFrame(TimeSpan)` only does so if the composition time is newer, so viewports that a UI host renders separately share a frame.
 - `WorldDataProvider.FrameId` advances once per displayed frame, however many viewports render the world. `DeltaTime` is the time between two frames of the world, limited by `MaxDeltaTime` (default 0.1 s). A provider belongs to one engine.
 - `WorldDataProvider.Update()` is now `Update(in FrameInfo frame)`. The engine calls it; pass `default` or `engine.Frame` if you call it yourself.
+
+### Engine State Tracing
+
+- While tracing is enabled, every engine records its state to the tracer `Engine-{Id}`. See [Tracing the Engine State](#tracing-the-engine-state).
 
 ### Point Picking (behavior change)
 
