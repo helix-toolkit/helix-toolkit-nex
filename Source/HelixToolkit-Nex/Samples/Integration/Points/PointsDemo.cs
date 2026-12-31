@@ -23,7 +23,8 @@ using Viewport = HelixToolkit.Nex.ImGui.Viewport;
 
 /// <summary>
 /// Comprehensive point cloud rendering demo with:
-/// - Multiple point cloud entities (sphere, helix, random cluster, animated wave)
+/// - Multiple point cloud entities
+/// - Compute shaders that animate the points on the GPU (see <see cref="PointEffects"/>)
 /// - GPU picking (click a point to select its entity)
 /// - ImGui controls for point size, colour, min screen size, add/remove clouds
 /// - Orbit camera with keyboard (WASD) fallback
@@ -60,7 +61,6 @@ internal sealed class PointsDemo : IDisposable
 
     // Global tunables
     private float _globalPointSize = 0.1f;
-    private float _animTime;
     private bool _fixedSize = false;
 
     // Custom point material types registered by this demo
@@ -81,8 +81,8 @@ internal sealed class PointsDemo : IDisposable
     {
         _camera = new PerspectiveCamera
         {
-            Position = new Vector3(0, 12, -25),
-            Target = Vector3.Zero,
+            Position = new Vector3(0, 10, -52),
+            Target = new Vector3(0, 1, 0),
             FarPlane = 500,
         };
         _orbitController = new OrbitCameraController(_camera);
@@ -286,82 +286,46 @@ internal sealed class PointsDemo : IDisposable
         );
         _root.AddChild(lightNode);
 
-        // 1. Sphere point cloud — default circle SDF
-        AddPointCloud(
-            "Sphere",
-            GenerateSphere(5_000, 5f, Vector3.Zero),
-            new Color4(0.2f, 0.7f, 1.0f, 1.0f)
-        );
-
-        // 2. Helix point cloud — Diamond shader
+        // The points of the first clouds keep their shape and color. The other effects compute both, so they
+        // only need the number, center and radius of the points.
+        AddPointCloud("Sphere", GenerateSphere(10_000, 4f, Vector3.Zero), new Color4(0.2f, 0.7f, 1.0f, 1.0f), "Dissolve");
         AddPointCloud(
             "Helix",
-            GenerateHelix(3_000, 4f, 10f, 3, new Vector3(15, 0, 0)),
-            new Color4(1.0f, 0.4f, 0.2f, 1.0f),
-            "Diamond"
+            GenerateHelix(6_000, 4f, 9f, 3, new Vector3(12, -9, 0)),
+            Color4.White,
+            "Light Stream"
         );
-
-        // 3. Random cluster — Ring shader
         AddPointCloud(
             "Random Cluster",
-            GenerateRandomCluster(8_000, 6f, new Vector3(-15, 3, 0)),
+            GenerateRandomCluster(8_000, 5f, new Vector3(-12, -9, 0)),
             new Color4(0.3f, 1.0f, 0.3f, 1.0f),
-            "Ring"
+            "Swarm"
         );
-
-        // 4. Animated wave — Pulsing shader
-        AddPointCloud(
-            "Animated Wave",
-            GenerateWave(4_000, 10f, 10f, 0f, new Vector3(0, -5, 15)),
-            new Color4(1.0f, 0.9f, 0.2f, 1.0f),
-            "Pulsing"
-        );
+        AddPointCloud("Ocean", GenerateGrid(22_500, 13f, 13f, new Vector3(0, -10, 0)), Color4.White, "Ocean");
+        AddPointCloud("Fireworks", GenerateSphere(18_000, 9f, new Vector3(0, 13, 0)), Color4.White, "Fireworks");
+        AddPointCloud("Galaxy", GenerateSphere(20_000, 7f, new Vector3(-11.5f, 4, 0)), Color4.White, "Galaxy");
+        AddPointCloud("Shapes", GenerateSphere(16_000, 6f, new Vector3(12, 4, 0)), Color4.White, "Shape Morph");
     }
 
     private void AddPointCloud(
         string name,
         Geometry geo,
         Color4 tint,
-        string materialName = "Default"
+        string effectName
     )
     {
         var world = _worldDataProvider!.World;
         var node = world.CreatePointCloudNode(name);
         _root!.AddChild(node);
 
-        // Snapshot the original (untinted) colors
-        var originalColors = new List<Vector4>(geo.VertexColors.Count);
-        for (int i = 0; i < geo.VertexColors.Count; i++)
-            originalColors.Add(geo.VertexColors[i]);
-
-        // Apply tint to all points
-        for (int i = 0; i < geo.VertexColors.Count; i++)
-        {
-            var c = originalColors[i];
-            geo.VertexColors[i] = new Vector4(
-                c.X * tint.Red,
-                c.Y * tint.Green,
-                c.Z * tint.Blue,
-                c.W * tint.Alpha
-            );
-        }
-
         node.Geometry = geo;
-        node.Color = Color4.White;
+        node.Color = tint;
         node.RenderSpace = _fixedSize ? RenderSpace.Screen : RenderSpace.World;
-        node.PointMaterialName = materialName;
         node.Size = _globalPointSize;
 
-        _pointClouds.Add(
-            new PointCloudEntry(
-                name,
-                node,
-                geo,
-                tint,
-                originalColors,
-                Array.IndexOf(_materialTypes, materialName)
-            )
-        );
+        var entry = new PointCloudEntry(name, node, geo);
+        entry.SetEffect(PointEffects.IndexOf(effectName));
+        _pointClouds.Add(entry);
         _engine!.Add(geo);
     }
 
@@ -432,39 +396,20 @@ internal sealed class PointsDemo : IDisposable
         return geo;
     }
 
-    private Geometry GenerateWave(
-        int countSqrt,
-        float width,
-        float depth,
-        float time,
-        Vector3 center,
-        Geometry? cache = null
-    )
+    private static Geometry GenerateGrid(int count, float width, float depth, Vector3 center)
     {
-        int count = countSqrt;
-        // Generate as a grid, sqrt(count) x sqrt(count)
         int side = (int)MathF.Sqrt(count);
-        var geo = cache ?? new Geometry(isDynamic: true);
-        geo.Vertices.Resize(side * side);
-        geo.VertexColors.Resize(side * side);
+        var geo = new Geometry();
+        geo.Vertices.Capacity = side * side;
         for (int iz = 0; iz < side; iz++)
         {
             for (int ix = 0; ix < side; ix++)
             {
                 float u = (float)ix / (side - 1) - 0.5f;
                 float v = (float)iz / (side - 1) - 0.5f;
-                float x = u * width;
-                float z = v * depth;
-                float dist = MathF.Sqrt(x * x + z * z);
-                float y = MathF.Sin(dist * 2f - time * 3f) * 1.5f * MathF.Exp(-dist * 0.15f);
-                float hue = (MathF.Sin(dist * 0.5f - time) + 1f) * 0.5f;
-                geo.Vertices[iz * side + ix] = ((center + new Vector3(x, y, z)).ToVector4(1));
-                geo.VertexColors[iz * side + ix] = (
-                    new Vector4(hue, 0.6f + 0.4f * (1f - hue), 1f - hue * 0.5f, 1f)
-                );
+                geo.Vertices.Add((center + new Vector3(u * width, 0, v * depth)).ToVector4(1));
             }
         }
-        geo.MarkDirty(GeometryBufferType.Vertex | GeometryBufferType.VertexColor);
         return geo;
     }
 
@@ -484,7 +429,6 @@ internal sealed class PointsDemo : IDisposable
             _lastTimestamp = Stopwatch.GetTimestamp();
         float dt = (float)(Stopwatch.GetTimestamp() - _lastTimestamp) / Stopwatch.Frequency;
         _lastTimestamp = Stopwatch.GetTimestamp();
-        _animTime += dt;
 
         _imGuiRenderer.BeginFrame(new Vector2(width, height));
         DrawUI(
@@ -496,8 +440,11 @@ internal sealed class PointsDemo : IDisposable
 
         _orbitController?.Update(dt);
 
-        // Animate the wave point cloud
-        UpdateWave();
+        // Only a few parameters change on the CPU. The points stay on the GPU
+        foreach (var entry in _pointClouds)
+        {
+            entry.Animate(dt);
+        }
 
         // Render context setup
         _renderContext!.Update(_viewportSize, _camera);
@@ -524,50 +471,6 @@ internal sealed class PointsDemo : IDisposable
         _imGuiRenderer.Render(cmdBuf, _imGuiPass, _imGuiFramebuffer, _imGuiDeps);
 
         _engine.Submit(cmdBuf, swapchainTex);
-    }
-
-    private void UpdateWave()
-    {
-        // The "Animated Wave" is the 4th point cloud (index 3)
-        if (_pointClouds.Count < 4)
-            return;
-        var entry = _pointClouds[3];
-        var newPts = GenerateWave(
-            entry.Points.Vertices.Count,
-            10f,
-            10f,
-            _animTime,
-            new Vector3(0, -5, 15),
-            entry.Points
-        );
-
-        // Update the stored original colors from the freshly generated wave
-        var origColors = entry.OriginalColors;
-        if (origColors.Count != newPts.VertexColors.Count)
-        {
-            origColors.Clear();
-            origColors.Capacity = newPts.VertexColors.Count;
-            for (int i = 0; i < newPts.VertexColors.Count; i++)
-                origColors.Add(newPts.VertexColors[i]);
-        }
-        else
-        {
-            for (int i = 0; i < newPts.VertexColors.Count; i++)
-                origColors[i] = newPts.VertexColors[i];
-        }
-
-        // Apply tint from the original colors
-        for (int i = 0; i < newPts.VertexColors.Count; i++)
-        {
-            var orig = origColors[i];
-            newPts.VertexColors[i] = new Vector4(
-                orig.X * entry.Tint.Red,
-                orig.Y * entry.Tint.Green,
-                orig.Z * entry.Tint.Blue,
-                orig.W * entry.Tint.Alpha
-            );
-        }
-        entry.Points = newPts;
     }
 
     // ------------------------------------------------------------------
@@ -736,11 +639,24 @@ internal sealed class PointsDemo : IDisposable
                 if (open)
                 {
                     Gui.Text($"Points: {entry.Points.Vertices.Count}");
-                    var tint = new Vector3(entry.Tint.Red, entry.Tint.Green, entry.Tint.Blue);
+                    var color = entry.Node.Color;
+                    var tint = new Vector3(color.Red, color.Green, color.Blue);
                     if (Gui.ColorEdit3("Tint", ref tint))
                     {
-                        entry.Tint = new Color4(tint.X, tint.Y, tint.Z, 1f);
-                        ApplyTint(entry);
+                        entry.Node.Color = new Color4(tint.X, tint.Y, tint.Z, 1f);
+                    }
+
+                    // Compute shader
+                    int effect = entry.EffectIndex;
+                    if (Gui.Combo("Effect", ref effect, PointEffects.Names, PointEffects.Names.Length))
+                    {
+                        entry.SetEffect(effect);
+                    }
+                    Gui.TextWrapped(PointEffects.All[entry.EffectIndex].Description);
+                    if (entry.Node.Compute is not null)
+                    {
+                        Gui.SliderFloat("Speed", ref entry.Speed, 0f, 3f);
+                        Gui.SliderFloat("Strength", ref entry.Strength, 0f, 2f);
                     }
 
                     // Material type combo
@@ -809,22 +725,6 @@ internal sealed class PointsDemo : IDisposable
         }
     }
 
-    private void ApplyTint(PointCloudEntry entry)
-    {
-        // Re-derive tinted colors from the stored originals
-        for (int i = 0; i < entry.Points.VertexColors.Count; i++)
-        {
-            var orig = entry.OriginalColors[i];
-            entry.Points.VertexColors[i] = new Vector4(
-                orig.X * entry.Tint.Red,
-                orig.Y * entry.Tint.Green,
-                orig.Z * entry.Tint.Blue,
-                orig.W * entry.Tint.Alpha
-            );
-        }
-        entry.Points.MarkDirty(GeometryBufferType.VertexColor);
-    }
-
     // ------------------------------------------------------------------
     // Camera input forwarding
     // ------------------------------------------------------------------
@@ -847,6 +747,10 @@ internal sealed class PointsDemo : IDisposable
             _imGuiRenderer?.Dispose();
             _worldDataProvider?.Dispose();
             _renderContext?.Teardown();
+            foreach (var entry in _pointClouds)
+            {
+                entry.Dispose();
+            }
             _engine?.Dispose();
             _disposed = true;
         }
@@ -862,35 +766,73 @@ internal sealed class PointsDemo : IDisposable
 /// <summary>
 /// Tracks a single point cloud entity for the demo UI.
 /// </summary>
-internal sealed class PointCloudEntry
+internal sealed class PointCloudEntry : IDisposable
 {
+    private readonly Vector4 _bounds;
+    private PointCompute? _compute;
+    private float _phase;
+
     public string Name { get; }
-    public Node Node { get; }
-    public Geometry Points { get; set; }
-    public Color4 Tint { get; set; }
+    public PointCloudNode Node { get; }
+    public Geometry Points { get; }
 
-    public int MaterialNameIndex;
+    /// <summary>Gets the index in <see cref="PointEffects.All"/>.</summary>
+    public int EffectIndex { get; private set; }
 
-    /// <summary>
-    /// Stores the untinted (original) vertex colors so that tint can be
-    /// re-applied non-destructively any number of times.
-    /// </summary>
-    public List<Vector4> OriginalColors { get; set; }
+    // Fields, since ImGui changes them by reference
+    public int MaterialNameIndex; // Starts with "Default"
+    public float Speed;
+    public float Strength;
 
-    public PointCloudEntry(
-        string name,
-        Node node,
-        Geometry points,
-        Color4 tint,
-        List<Vector4> originalColors,
-        int materialNameIndex
-    )
+    public PointCloudEntry(string name, PointCloudNode node, Geometry points)
     {
         Name = name;
         Node = node;
         Points = points;
-        Tint = tint;
-        OriginalColors = originalColors;
-        MaterialNameIndex = materialNameIndex;
+
+        var min = new Vector3(float.MaxValue);
+        var max = new Vector3(float.MinValue);
+        for (int i = 0; i < points.Vertices.Count; i++)
+        {
+            var p = points.Vertices[i].AsVector3();
+            min = Vector3.Min(min, p);
+            max = Vector3.Max(max, p);
+        }
+        var size = max - min;
+        _bounds = new Vector4((min + max) / 2, MathF.Max(size.X, MathF.Max(size.Y, size.Z)) / 2);
+    }
+
+    /// <summary>
+    /// Selects the compute shader. All clouds share the shaders, but each one has its own
+    /// <see cref="PointCompute"/>, since their geometries differ.
+    /// </summary>
+    public void SetEffect(int index)
+    {
+        var effect = PointEffects.All[index];
+        EffectIndex = index;
+        Speed = effect.Speed;
+        Strength = effect.Strength;
+        if (effect.Shader is null)
+        {
+            Node.Compute = null;
+            return;
+        }
+        _compute ??= new PointCompute(effect.Shader) { Parameter0 = _bounds };
+        _compute.Shader = effect.Shader;
+        Node.Compute = _compute;
+    }
+
+    public void Animate(float deltaTime)
+    {
+        _phase += deltaTime * Speed; // Changing the speed must not make the points jump
+        if (_compute is not null)
+        {
+            _compute.Parameter1 = new Vector4(_phase, Strength, 0, 0);
+        }
+    }
+
+    public void Dispose()
+    {
+        _compute?.Dispose();
     }
 }

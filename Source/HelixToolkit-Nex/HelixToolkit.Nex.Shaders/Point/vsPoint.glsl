@@ -111,7 +111,10 @@ void main() {
     // therefore equals pointCount (one quad instance per point), and firstInstance = 0
     // (the point index is surfaced via gl_InstanceIndex, not firstInstance).
     uint s = uint(gl_InstanceIndex);   // point index within the draw
-    VertexBuffer vertices = VertexBuffer(meshInfo.vertexBufferAddress);
+    // A compute shader may have moved and recolored the points.
+    bool computed = meshDraw.computedVertexBufferAddress != 0;
+    VertexBuffer vertices = VertexBuffer(
+        computed ? meshDraw.computedVertexBufferAddress : meshInfo.vertexBufferAddress);
     vec4 P = vertices.value[s];         // single point position (vec4)
 
     // Task 2.9: color resolution and uniform corner color (Req 3.1, 3.2, 3.3).
@@ -126,8 +129,11 @@ void main() {
     // a point has ONE color emitted identically to all four corners, so v_color is constant across
     // the quad with no interpolation (Req 3.3).
     vec4 color = unpackUnorm4x8(meshDraw.pointColor);  // packed uniform point color
-    if (meshInfo.vertexColorBufferAddress != 0) {
-        VertexColorBuffer vcolors = VertexColorBuffer(meshInfo.vertexColorBufferAddress);
+    uint64_t colorAddress = computed
+        ? meshDraw.computedColorBufferAddress
+        : meshInfo.vertexColorBufferAddress;
+    if (colorAddress != 0) {
+        VertexColorBuffer vcolors = VertexColorBuffer(colorAddress);
         color *= vcolors.colors[s];                  // per-vertex point color
     }
 

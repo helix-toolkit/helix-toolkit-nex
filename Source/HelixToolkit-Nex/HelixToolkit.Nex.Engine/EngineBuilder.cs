@@ -533,6 +533,8 @@ public sealed class EngineBuilder
         AddNode(new PrepareNode());
         // Skins meshes on the GPU ahead of all geometry passes. No-op when nothing is skinned.
         AddNode(new SkinningNode());
+        // Runs the custom compute shaders of point clouds. No-op when there are none.
+        AddNode(new PointComputeNode());
         if (_withShadowMap)
         {
             // Culls and draws the shadow cascades after skinning and before the camera cull, which

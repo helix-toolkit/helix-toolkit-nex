@@ -12,4 +12,5 @@ global using HelixToolkit.Nex.Trace;
 global using Microsoft.Extensions.Logging;
 global using ZLinq;
 global using BufferHandle = HelixToolkit.Nex.Handle<HelixToolkit.Nex.Graphics.Buffer>;
+global using ComputePipelineHandle = HelixToolkit.Nex.Handle<HelixToolkit.Nex.Graphics.ComputePipeline>;
 global using TextureHandle = HelixToolkit.Nex.Handle<HelixToolkit.Nex.Graphics.Texture>;

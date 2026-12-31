@@ -115,6 +115,7 @@ public sealed class ShaderHotReload : IDisposable
         var resources = _engine.ResourceManager;
         Reload(resources.PBRMaterialManager, nameof(resources.PBRMaterialManager));
         Reload(resources.PointMaterialManager, nameof(resources.PointMaterialManager));
+        Reload(resources.PointComputeManager, nameof(resources.PointComputeManager));
         Reload(resources.BillboardMaterialManager, nameof(resources.BillboardMaterialManager));
         Reload(resources.LineMaterialManager, nameof(resources.LineMaterialManager));
         foreach (var node in _engine.Renderer.RenderNodes)
@@ -144,7 +145,7 @@ public sealed class ShaderHotReload : IDisposable
         NotifyReloaded(report);
         return report;
 
-        void Reload(object target, string name)
+        void Reload(object? target, string name)
         {
             // A custom material manager may not support it
             switch ((target as IShaderReloadable)?.ReloadShaders(changedFiles))

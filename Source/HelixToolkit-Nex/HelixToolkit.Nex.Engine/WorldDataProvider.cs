@@ -15,6 +15,7 @@ public sealed class WorldDataProvider : IRenderDataProvider, IDisposable
     private readonly PointDrawStreamRegistry _pointDrawStreamRegistry;
     private readonly BillboardData _billboardData;
     private readonly SkinningData _skinningData;
+    private readonly PointComputeData _pointComputeData;
     private readonly SceneState _sceneState;
     private readonly GizmoDataProvider _gizmoDataProvider;
 
@@ -59,6 +60,9 @@ public sealed class WorldDataProvider : IRenderDataProvider, IDisposable
 
     public ISkinningData? SkinningData => _skinningData;
 
+    /// <inheritdoc />
+    public IPointComputeData? PointComputeData => _pointComputeData;
+
     public IRenderData MeshInfos => ResourceManager.MeshInfoData;
 
     public IGizmoDataProvider GizmoData => _gizmoDataProvider;
@@ -74,6 +78,7 @@ public sealed class WorldDataProvider : IRenderDataProvider, IDisposable
         _billboardData = new BillboardData(Context, World);
         _sceneState = new SceneState(Context, World);
         _skinningData = new SkinningData(Context, World);
+        _pointComputeData = new PointComputeData(ResourceManager, World);
         _gizmoDataProvider = new GizmoDataProvider(World);
         _renderDataList.Add(_lightData);
         _renderDataList.Add(_directionalLightData);
@@ -86,6 +91,10 @@ public sealed class WorldDataProvider : IRenderDataProvider, IDisposable
         using var t = _tracer.BeginScope(nameof(Initialize));
         _sceneState.Initialize();
         if (_skinningData.Initialize().CheckResult() != ResultCode.Ok)
+        {
+            return false;
+        }
+        if (_pointComputeData.Initialize().CheckResult() != ResultCode.Ok)
         {
             return false;
         }
@@ -124,6 +133,8 @@ public sealed class WorldDataProvider : IRenderDataProvider, IDisposable
         {
             return false;
         }
+        // Also before the draw streams, which use the addresses of its buffers
+        _pointComputeData.Update(in frame, DeltaTime);
         foreach (var item in _renderDataList)
         {
             if (!item.Update())
@@ -180,6 +191,7 @@ public sealed class WorldDataProvider : IRenderDataProvider, IDisposable
                 _pointDrawStreamRegistry.Dispose();
                 _sceneState.Dispose();
                 _skinningData.Dispose();
+                _pointComputeData.Dispose();
                 foreach (var data in _renderDataList)
                 {
                     data.Dispose();

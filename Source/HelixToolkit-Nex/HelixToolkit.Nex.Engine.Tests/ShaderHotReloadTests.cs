@@ -104,6 +104,8 @@ public sealed class ShaderHotReloadTests
         using var context = new MockContext();
         context.Initialize();
         using var engine = CreateFullBuilder(context, TransparentMode.WBOIT).Build();
+        // Compiled on first use
+        engine.ResourceManager.PointComputeManager!.GetPipeline(new("Test", "position.y += getTime();"));
 
         var unused = new List<string>();
         foreach (var file in GetAllFiles())

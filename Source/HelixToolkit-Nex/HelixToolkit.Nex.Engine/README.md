@@ -217,6 +217,10 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
   dispatches morphed meshes through the same `SkinningNode` pass (morph targets, then skinning), and
   CPU pick positions are resolved against the morphed triangle.
 
+- **Point compute**: `PointCloudNode.Compute` assigns a `PointCompute`. `WorldDataProvider` prepares its
+  work before the point draw streams, and `PointComputeNode` (always in the pipeline) runs it once per
+  displayed frame, however many viewports show the points.
+
 - **Entity Component System (ECS):** The engine uses the custom `HelixToolkit.Nex.ECS` framework, allowing for flexible and efficient scene management.
 - **Render Graph:** The engine employs a Render Graph to manage the execution order of rendering nodes, ensuring optimal performance and resource management.
 - **Reverse-Z Projection:** The engine uses reverse-Z projection matrices to improve depth buffer precision, reducing artifacts in large scenes.
@@ -224,6 +228,11 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 - **Integration with Vulkan:** The engine is built on top of the Vulkan API, providing low-level access to GPU resources and enabling high-performance rendering.
 
 ## Recent Additions
+
+### Compute Shaders for Point Clouds
+
+- `PointCloudNode.Compute` moves and recolors the points of a cloud on the GPU with custom GLSL code. See the README of HelixToolkit.Nex.Rendering and the effects of the sample `Samples/Integration/Points` (`PointEffects.cs`).
+- `ResourceManager.PointComputeManager` caches the pipelines. Register your own `IPointComputeManager` as a service to replace it.
 
 ### Frame Shared by Several Viewports (breaking)
 

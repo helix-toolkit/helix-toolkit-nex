@@ -36,6 +36,11 @@ public interface IResourceManager : IInitializable
     IPointMaterialManager PointMaterialManager { get; }
 
     /// <summary>
+    /// Gets the manager of the compute shaders for point clouds, or <c>null</c> if they are not supported.
+    /// </summary>
+    IPointComputeManager? PointComputeManager => null;
+
+    /// <summary>
     /// Gets the manager responsible for handling billboard materials in the system.
     /// </summary>
     IBillboardMaterialManager BillboardMaterialManager { get; }

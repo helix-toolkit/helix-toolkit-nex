@@ -61,6 +61,11 @@ public class MockContext : IContext
     public bool CompleteSubmitsImmediately { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a predicate that makes <see cref="CreateBuffer"/> fail as if the memory was exhausted.
+    /// </summary>
+    public Predicate<BufferDesc>? FailBufferCreation { get; set; }
+
+    /// <summary>
     /// Gets the number of submits that are still in flight.
     /// </summary>
     public int PendingSubmitCount
@@ -295,6 +300,11 @@ public class MockContext : IContext
         string? debugName = null
     )
     {
+        if (FailBufferCreation?.Invoke(desc) == true)
+        {
+            buffer = BufferResource.Null;
+            return ResultCode.OutOfMemory;
+        }
         var handle = AllocateHandle<Buffer>();
         var mockData = new MockBufferData
         {

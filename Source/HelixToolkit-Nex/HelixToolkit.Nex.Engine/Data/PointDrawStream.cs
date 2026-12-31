@@ -27,6 +27,8 @@ internal sealed class PointDrawStream : DrawStreamBase<PointDraw, PointDrawInfo>
 
         ref var renderable = ref _renderables[entity];
         var pointCount = (uint)pointComp.Geometry!.Vertices.Count;
+        var compute = pointComp.Compute;
+        var computed = compute is not null && compute.HasOutput(pointComp.Geometry);
         return new PointDraw
         {
             MeshId = pointComp.Geometry!.Id,
@@ -39,13 +41,16 @@ internal sealed class PointDrawStream : DrawStreamBase<PointDraw, PointDrawInfo>
             PointCount = pointCount,
             // One Point_Quad instance per point; PointFrustumCull rewrites this to 0 when culled.
             InstanceCount = pointCount,
-            Cullable = pointComp.Cullable ? 1u : 0u,
+            // The bounds of computed points are unknown.
+            Cullable = pointComp.Cullable && !computed ? 1u : 0u,
             PointColor = pointComp.PointColor.EncodeToUInt(),
             PointSize = pointComp.PointSize,
             RenderSpace = (uint)pointComp.RenderSpace,
             DrawType = (uint)pointComp.Variants,
             TextureId = pointComp.Texture,
             SamplerId = pointComp.Sampler,
+            ComputedVertexBufferAddress = computed ? compute!.VertexBuffer.GpuAddress : 0,
+            ComputedColorBufferAddress = computed ? compute!.ColorBuffer.GpuAddress : 0,
         };
     }
 

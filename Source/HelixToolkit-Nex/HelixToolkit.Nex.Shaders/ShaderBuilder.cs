@@ -35,6 +35,12 @@ public sealed class ShaderBuildOptions
     public string DefaultVersion { set; get; } = GlslHeaders.DEFAULT_VERSION;
 
     /// <summary>
+    /// Whether to replace <c>{{</c> and <c>}}</c> with single braces, for sources written as C# format
+    /// strings. Turn it off for custom code, where double braces are valid GLSL.
+    /// </summary>
+    public bool UnescapeBraces { get; set; } = true;
+
+    /// <summary>
     /// Custom include source provider.
     /// Return null if the include file is not found.
     /// </summary>
@@ -143,10 +149,11 @@ internal sealed class ShaderBuilder
                 result.Errors = new List<string>(_errors);
             }
 
-            processedSource = processedSource
-                .Replace("{{", "{")
-                .Replace("}}", "}")
-                .Replace("@code_gen", "");
+            if (_options.UnescapeBraces)
+            {
+                processedSource = processedSource.Replace("{{", "{").Replace("}}", "}");
+            }
+            processedSource = processedSource.Replace("@code_gen", "");
 
             result.Source = processedSource;
             result.Warnings = [.. _warnings];

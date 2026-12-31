@@ -67,12 +67,16 @@ HelixToolkit.Nex.Rendering is responsible for managing the rendering pipeline of
 | `Morphing`                       | Binds a mesh with morph targets to its `MorphWeights` and owns the weight buffer (and the output buffers when the mesh is not skinned). |
 | `SkinningNode`                   | Deforms all skinned and morphed meshes on the GPU (palette + vertex compute passes; morph targets, then skinning) in `RenderStage.Prepare`. |
 | `ISkinningData`                  | Provides the per-frame deformation dispatches (`SkinningDispatch`) to `SkinningNode`. |
+| `PointCompute`                   | Moves and recolors the points of a point cloud with a `PointComputeShader` and owns the output buffers. |
+| `PointComputeNode`               | Runs the compute shaders of all point clouds in `RenderStage.Prepare`.      |
+| `IPointComputeData`              | Provides the work of the current viewport (`PointComputeDispatch`) to `PointComputeNode`. |
 | `SkinningDispatch`               | Record struct pairing a `Skinning` and/or `Morphing` with its bind-pose `Geometry` for one deformation dispatch. |
 
 ## Recent Changes
 
 ### New Features
 
+- **Compute shaders for point clouds**: `PointDrawInfo.Compute` moves and recolors points on the GPU. See [Animating a Point Cloud on the GPU](#animating-a-point-cloud-on-the-gpu). `IRenderDataProvider.PointComputeData` and `IResourceManager.PointComputeManager` are new optional members that return `null` by default.
 - **Frame identity (breaking)**: `RenderContext.Frame` (`FrameInfo`) identifies the displayed frame while the render graph runs. `IRenderDataProvider` gained `FrameId` and `DeltaTime`, and `Update()` became `Update(in FrameInfo frame)`. Compare `FrameId` to run work once per frame when several viewports render the same world. Custom implementations must add these members.
 - **Cross sections**: `CrossSectionCapNode` (`EngineBuilder.WithCrossSection()`) and `RenderContext.CrossSection` cut the scene with up to 4 planes per viewport. Only opaque closed meshes are filled. While a plane is active, back-face culling is off for all opaque meshes, including those with `MeshDrawInfo.Clippable = false`.
 - **Stencil on demand (breaking)**: nodes and post effects return `true` from `RequiresStencil` to get a depth buffer with a stencil aspect. `IResourceManager.RenderTargetFormats` (new member) and `Renderer.RenderTargetFormats` hold the formats of the engine. Pipelines that draw into the scene depth buffer must use its `DepthFormat`, not `GraphicsSettings.DepthBufferFormat`. `GizmoSolidHandlePipeline.Create` and `GizmoRenderNodeResilience.TrySetup` take the depth format.
@@ -252,6 +256,38 @@ weights[0] = 1f;                                              // re-uploaded on 
   primitives of a glTF mesh do). `Morphing` owns GPU buffers and must be disposed by its owner.
 - `Morphing.MorphPosition` applies the uploaded weights on the CPU; picking uses it so pick positions
   match the morphed (and skinned) triangle.
+
+### Animating a Point Cloud on the GPU
+
+```csharp
+var shader = new PointComputeShader(
+    "Wave",
+    """
+        float dist = length(position.xz);
+        position.y += sin(dist * 2.0 - getTime() * 3.0) * getParameter(0).x;
+        color.rgb *= 0.5 + 0.5 * position.y;
+    """
+);
+var compute = new PointCompute(shader) { Parameter0 = new Vector4(1.5f, 0, 0, 0) };
+pointCloudNode.Compute = compute; // Dispose it when it is no longer used, before the context
+```
+
+The code is the body of `void computePoint(uint index, inout vec3 position, inout vec4 color)`. It can call
+`getPointCount()`, `getTime()`, `getDeltaTime()`, `getParameter(i)`, `getSourcePosition(i)` and
+`getSourceColor(i)`. Pass functions of your own as `additionalCode`.
+
+- Every frame starts with the original points of the geometry, in the local space of the node. The number of
+  points does not change.
+- The shader runs once per displayed frame. All viewports show the same points, so it cannot depend on the
+  camera.
+- Point clouds that share a `PointCompute` must have the same geometry. Others draw their original points.
+  Do not share one between worlds with different geometries: it works, but recreates the buffers for every viewport.
+- If the shader does not compile, the error is logged and the original points are drawn.
+- The CPU does not know the new positions. These point clouds are never culled, their bounds stay those of
+  the original points, and `PickingResult.WorldPosition` is the original position of the picked point.
+  `PickingResult.InstanceId` is correct.
+- Custom pipelines must include `PointComputeNode`. The original points are drawn if it is missing or
+  disabled, or if there is not enough GPU memory for the results.
 
 ### Adding a Billboard Component
 
