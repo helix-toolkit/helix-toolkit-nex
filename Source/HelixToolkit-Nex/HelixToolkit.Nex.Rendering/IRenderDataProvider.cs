@@ -198,11 +198,28 @@ public interface IRenderDataProvider
     bool Initialize();
 
     /// <summary>
-    /// Updates the current entity using the specified context.
+    /// Gets the number of the current frame of this world. It advances at most once per displayed frame,
+    /// however many viewports render the world, and is 0 before the first <see cref="Update"/>. Use it to
+    /// run work once per frame, such as a simulation step.
     /// </summary>
-    /// <param name="context">The context to use for the update operation. Cannot be <c>null</c>.</param>
+    ulong FrameId { get; }
+
+    /// <summary>
+    /// Gets the time in seconds between the previous and the current frame of this world. It is the same
+    /// for all viewports of a frame, 0 in the first frame, and limited after a long pause.
+    /// </summary>
+    float DeltaTime { get; }
+
+    /// <summary>
+    /// Updates the render data. Called for every viewport that renders the world, so it can run several
+    /// times per displayed frame.
+    /// </summary>
+    /// <param name="frame">
+    /// The displayed frame the viewport belongs to. <see cref="FrameId"/> advances if its
+    /// <see cref="FrameInfo.Id"/> differs from the one of the previous call.
+    /// </param>
     /// <returns><see langword="true"/> if the update was successful; otherwise, <see langword="false"/>.</returns>
-    bool Update();
+    bool Update(in FrameInfo frame);
 
     /// <summary>
     /// Retrieves the <see cref="Geometry"/> instance associated with the specified geometry identifier.

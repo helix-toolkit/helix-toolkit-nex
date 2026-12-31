@@ -8,7 +8,7 @@ namespace HelixToolkit.Nex.Engine.Tests;
 /// Unit test for callback exception isolation during picking readback delivery.
 /// <para>
 /// Feature: multi-request-picking. Verifies Requirement 4.7: when a picking request's callback
-/// throws during <see cref="Engine.BeginFrame"/> delivery, the engine catches and logs the
+/// throws during <see cref="Engine.BeginFrame()"/> delivery, the engine catches and logs the
 /// exception and still delivers the remaining pending picking results in the same frame.
 /// </para>
 /// </summary>
@@ -20,7 +20,7 @@ public class PickingCallbackExceptionIsolationTests
     /// satisfies the GPU-facing calls the picking pipeline needs: <c>Submit</c> returns a handle,
     /// <c>IsReady</c> reports completion immediately, and <c>GetBufferSubData</c> returns
     /// <see cref="ResultCode.Ok"/>, so a recorded + submitted picking copy is deliverable on the
-    /// next <see cref="Engine.BeginFrame"/>.
+    /// next <see cref="Engine.BeginFrame()"/>.
     /// </summary>
     private static Engine CreateEngine(MockContext mock)
     {

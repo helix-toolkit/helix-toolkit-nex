@@ -309,7 +309,14 @@ public partial class HelixViewport : UserControl, IDisposable
         }
         try
         {
-            if (!Render((float)ActualWidth, (float)ActualHeight, session.ImportedTexture.Handle))
+            if (
+                !Render(
+                    (float)ActualWidth,
+                    (float)ActualHeight,
+                    session.ImportedTexture.Handle,
+                    (e as RenderingEventArgs)?.RenderingTime
+                )
+            )
             {
                 return;
             }

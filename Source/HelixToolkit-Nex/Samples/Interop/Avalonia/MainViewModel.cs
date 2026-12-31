@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using HelixToolkit.Nex.Engine;
@@ -122,7 +121,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private readonly Node? _root;
 
     // Scene tick guard — only tick once per frame even though the viewport may fire repeatedly.
-    private long _lastTickFrame;
+    private ulong _lastTickFrame;
     private bool _disposedValue;
 
     public MainViewModel()
@@ -203,7 +202,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     internal void TickSceneOnce(float deltaTime)
     {
-        long frame = Stopwatch.GetTimestamp();
+        var frame = _engine!.Frame.Id;
         if (frame == _lastTickFrame)
         {
             return;

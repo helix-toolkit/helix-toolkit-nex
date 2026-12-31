@@ -290,7 +290,18 @@ public sealed class RenderContext(IServiceProvider services) : Initializable
 
     private CameraParams _cameraParams = CameraParams.Identity;
 
+    /// <summary>
+    /// Gets the engine frame index of the last completed render of this viewport. While the render graph
+    /// runs, it still has the value of the previous render. Use <see cref="Frame"/> to identify the
+    /// current frame.
+    /// </summary>
     public uint FrameIndex { internal set; get; } = 0;
+
+    /// <summary>
+    /// Gets the displayed frame that this viewport renders. The engine sets it before the render graph
+    /// runs. To run work once per frame and world, use <see cref="IRenderDataProvider.FrameId"/>.
+    /// </summary>
+    public FrameInfo Frame { get; internal set; }
 
     /// <summary>
     /// Gets the current camera parameters applied to the view.
@@ -397,7 +408,7 @@ public sealed class RenderContext(IServiceProvider services) : Initializable
     {
         Statistics.LogFPS = RenderParams.LogFPSInDebug;
         Statistics.BeginFrame();
-        if (Data?.Update() == false)
+        if (Data?.Update(Frame) == false)
         {
             _logger.LogWarning("Failed to update render data.");
             return;

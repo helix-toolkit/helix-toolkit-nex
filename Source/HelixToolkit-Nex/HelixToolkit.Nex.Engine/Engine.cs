@@ -75,7 +75,7 @@ public partial class Engine : Initializable
     /// Outstanding picking readbacks keyed by Request Id. An entry is inserted when a request is
     /// accepted (<see cref="CreatePickingRequest"/>), updated with its copy's submit handle in
     /// <see cref="Submit(ICommandBuffer, in TextureHandle)"/>, and removed once its result has
-    /// been delivered in <see cref="BeginFrame"/>. Keying by Request Id avoids the modular-arithmetic
+    /// been delivered in <see cref="BeginFrame()"/>. Keying by Request Id avoids the modular-arithmetic
     /// collisions of the old fixed-size ring and lets multiple requests be in flight concurrently.
     /// </summary>
     private readonly Dictionary<uint, PendingPicking> _pendingPickings = [];
@@ -92,7 +92,19 @@ public partial class Engine : Initializable
     private uint _frameIndex = 0;
     private bool _frameBegun = false;
 
+    private readonly FrameClock _frameClock = new();
+
+    /// <summary>
+    /// Gets the number of <see cref="BeginFrame()"/> calls. If a UI host renders each viewport separately,
+    /// it advances once per viewport. Use <see cref="Frame"/> to identify the displayed frame.
+    /// </summary>
     public uint FrameIndex => _frameIndex;
+
+    /// <summary>
+    /// Gets the current displayed frame, which all viewports of the same display refresh share. Compare
+    /// its <see cref="FrameInfo.Id"/> to update a scene once per frame.
+    /// </summary>
+    public FrameInfo Frame => _frameClock.Current;
 
     /// <summary>
     /// Gets the id of this engine, which is unique within the process unless engines share a
@@ -118,7 +130,7 @@ public partial class Engine : Initializable
 
     /// <summary>
     /// Gets the event channel of this engine. No other engine sees or dispatches its events. They are
-    /// dispatched by <see cref="ProcessEvents"/>, which <see cref="BeginFrame"/> calls.
+    /// dispatched by <see cref="ProcessEvents"/>, which <see cref="BeginFrame()"/> calls.
     /// </summary>
     public EventChannel Events => ResourceManager.Events;
 
@@ -413,10 +425,33 @@ public partial class Engine : Initializable
     }
 
     /// <summary>
-    /// Prepares the engine for a new frame. This should be called once per frame before any rendering
+    /// Prepares the engine for a new frame. This should be called once per frame before any rendering.
+    /// Every call starts a new displayed <see cref="Frame"/>.
     /// </summary>
     /// <returns>The current frame index, which can be used for frame-synced operations like picking.</returns>
     public uint BeginFrame()
+    {
+        _frameClock.Advance();
+        return BeginFrameCore();
+    }
+
+    /// <summary>
+    /// Prepares the engine to render and submit one of several viewports that a UI host draws separately.
+    /// Calls with the same composition time belong to the same displayed <see cref="Frame"/>. A slightly
+    /// older time, from a viewport that renders late, belongs to the current one.
+    /// </summary>
+    /// <param name="compositionTime">
+    /// The time that the UI framework passes to all viewports of a display refresh, for example
+    /// <c>RenderingEventArgs.RenderingTime</c>.
+    /// </param>
+    /// <returns>The current frame index, which can be used for frame-synced operations like picking.</returns>
+    public uint BeginFrame(TimeSpan compositionTime)
+    {
+        _frameClock.Advance(compositionTime);
+        return BeginFrameCore();
+    }
+
+    private uint BeginFrameCore()
     {
         ++_frameIndex;
         var frameIndex = _frameIndex % GraphicsSettings.MaxFrameInFlight;
@@ -541,6 +576,7 @@ public partial class Engine : Initializable
             EnsureResources(renderContext);
             renderContext.Data = dataProvider;
             renderContext.FinalOutputTexture = target;
+            renderContext.Frame = Frame;
             cmd = Renderer.Render(renderContext, RenderGraph, cmd);
             CreateHoverHighlightRequest(renderContext);
             var frameSlot = (int)(FrameIndex % GraphicsSettings.MaxFrameInFlight);

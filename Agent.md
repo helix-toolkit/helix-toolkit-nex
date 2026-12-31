@@ -84,7 +84,7 @@ When adding a dependency between packages, respect the layering — e.g. `Render
 - **Bindless resources:** Textures/samplers are referenced by integer indices in push constants / storage buffers, not per-draw descriptor binds.
 - **Barriers:** Use backend-agnostic `BarrierPreset` / `BarrierDescriptor`, `ImageTransition`, `PipelineStageFlags`, `AccessFlags` on `ICommandBuffer` rather than raw Vulkan barriers.
 - **Async upload:** GPU uploads go through the transfer queue / staging device; `context.UploadAsync(...)` returns a handle you can await.
-- **Frame loop:** `engine.BeginFrame()` must be called once per frame before rendering (`Submit` throws otherwise), then set viewport size + camera params and call `engine.Render(viewport, worldData)`.
+- **Frame loop:** `engine.BeginFrame()` must be called once per frame before rendering (`Submit` throws otherwise), then set viewport size + camera params and call `engine.Render(viewport, worldData)`. To run work once per displayed frame when several viewports render a world, compare `IRenderDataProvider.FrameId`; `Engine.FrameIndex` advances per viewport in the UI hosts.
 
 ## Conventions that matter for shaders
 
