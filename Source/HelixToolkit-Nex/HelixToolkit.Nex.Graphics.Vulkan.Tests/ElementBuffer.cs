@@ -275,6 +275,47 @@ public class ElementBufferTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Timeout(60000)]
+    public unsafe void StaticBuffer_UploadAsync_OffsetIsInElements(bool fastList)
+    {
+        using var buffer = new ElementBuffer<int>(_vkContext!, 8, BufferUsageBits.Storage, false);
+        int[] data = [0, 1, 2, 3, 4, 5, 6, 7];
+        Assert.AreEqual(ResultCode.Ok, buffer.UploadAsync(data, 8).Task.Result.Result);
+
+        data = [10, 11];
+        var upload = fastList
+            ? buffer.UploadAsync(new FastList<int>(data), 3)
+            : buffer.UploadAsync(data, 2, 3);
+        Assert.AreEqual(ResultCode.Ok, upload.Task.Result.Result);
+
+        var result = new int[8];
+        fixed (int* p = result)
+        {
+            Assert.AreEqual(ResultCode.Ok, _vkContext!.Download(buffer.Buffer.Handle, (nint)p, 8 * sizeof(int)));
+        }
+        CollectionAssert.AreEqual(new[] { 0, 1, 2, 10, 11, 5, 6, 7 }, result);
+    }
+
+    [TestMethod]
+    [DataRow(-1, false)]
+    [DataRow(-1, true)]
+    [DataRow(1 << 30, false)] // 0 as a 32-bit byte offset
+    [DataRow(1 << 30, true)]
+    [Timeout(60000)]
+    public void UploadAsync_OffsetOutOfRange_Fails(int offset, bool hostVisible)
+    {
+        using var buffer = new ElementBuffer<int>(_vkContext!, 8, BufferUsageBits.Storage, hostVisible);
+        int[] data = [1, 2];
+        Assert.AreEqual(ResultCode.ArgumentOutOfRange, buffer.UploadAsync(data, 2, offset).Task.Result.Result);
+        Assert.AreEqual(
+            ResultCode.ArgumentOutOfRange,
+            buffer.UploadAsync(new FastList<int>(data), offset).Task.Result.Result
+        );
+    }
+
+    [TestMethod]
     public void StaticBuffer_UploadCausesResize()
     {
         // Arrange

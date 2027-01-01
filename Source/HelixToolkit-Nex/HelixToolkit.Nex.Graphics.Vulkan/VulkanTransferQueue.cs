@@ -18,7 +18,9 @@ namespace HelixToolkit.Nex.Graphics.Vulkan;
 /// <list type="bullet">
 /// <item>A background thread processes queued upload requests</item>
 /// <item>Each upload copies data to a staging buffer, records a transfer command, and submits it</item>
-/// <item>When a dedicated transfer queue family is used, queue family ownership transfers are performed</item>
+/// <item>Each transfer signals a timeline semaphore. Submits to the graphics queue wait for the completed transfers
+/// (<see cref="CompletedTransfers"/>), which makes the data visible to them. Buffers are shared between the queue
+/// families, so they need no ownership transfer</item>
 /// <item>Callers receive an <see cref="AsyncUploadHandle"/> to track completion</item>
 /// </list>
 /// </para>
@@ -37,8 +39,11 @@ internal sealed class VulkanTransferQueue : IDisposable
     private readonly VkQueue _transferQueue;
     private readonly VkCommandPool _commandPool;
     private readonly uint32_t _transferQueueFamilyIndex;
-    private readonly uint32_t _graphicsQueueFamilyIndex;
-    private readonly bool _needsOwnershipTransfer;
+
+    // Signaled by each transfer with the next value
+    private readonly VkSemaphore _semaphore;
+    private ulong _submittedValue;
+    private ulong _completedValue;
 
     /// <summary>
     /// Guards submits to the queue. This is <see cref="VulkanContext.GraphicsQueueLock"/> when uploads
@@ -66,6 +71,15 @@ internal sealed class VulkanTransferQueue : IDisposable
 
     /// <summary>Size of the staging buffer, 0 before the first buffer upload.</summary>
     internal ulong StagingBufferSize => _ctx.BuffersPool.Get(_stagingBuffer.Handle)?.BufferSize ?? 0;
+
+    /// <summary>The semaphore and its value for the last completed transfer, 0 if there is none.</summary>
+    internal VkSemaphoreSubmitInfo CompletedTransfers =>
+        new()
+        {
+            semaphore = _semaphore,
+            value = Volatile.Read(ref _completedValue),
+            stageMask = VkPipelineStageFlags2.AllCommands,
+        };
 
     private struct TransferSlot
     {
@@ -150,14 +164,12 @@ internal sealed class VulkanTransferQueue : IDisposable
     {
         _ctx = ctx;
         _deviceApi = ctx.DeviceApi;
-        _graphicsQueueFamilyIndex = ctx.DeviceQueues.GraphicsQueueFamilyIndex;
 
         // Use dedicated transfer queue if available, otherwise fall back to graphics queue
         if (ctx.DeviceQueues.HasDedicatedTransferQueue)
         {
             _transferQueueFamilyIndex = ctx.DeviceQueues.TransferQueueFamilyIndex;
             _transferQueue = ctx.DeviceQueues.TransferQueue;
-            _needsOwnershipTransfer = true;
             _queueSubmitLock = new();
             _logger.LogInformation(
                 "Using dedicated transfer queue (family {INDEX})",
@@ -166,14 +178,15 @@ internal sealed class VulkanTransferQueue : IDisposable
         }
         else
         {
-            _transferQueueFamilyIndex = _graphicsQueueFamilyIndex;
+            _transferQueueFamilyIndex = ctx.DeviceQueues.GraphicsQueueFamilyIndex;
             _transferQueue = ctx.DeviceQueues.GraphicsQueue;
-            _needsOwnershipTransfer = false;
             _queueSubmitLock = ctx.GraphicsQueueLock;
             _logger.LogInformation(
                 "Using graphics queue for async transfers (no dedicated transfer queue)"
             );
         }
+
+        _semaphore = ctx.CreateSemaphoreTimeline(0, "Semaphore: async transfers");
 
         // Create command pool for the transfer queue family
         unsafe
@@ -232,7 +245,7 @@ internal sealed class VulkanTransferQueue : IDisposable
 
     /// <summary>
     /// Enqueues an asynchronous buffer upload.
-    /// Data is copied immediately so the caller's memory can be freed.
+    /// The data is read later, so it must not change until the upload is complete.
     /// </summary>
     public AsyncUploadHandle<BufferHandle> EnqueueBufferUpload<T>(
         in BufferHandle destBuffer,
@@ -262,7 +275,7 @@ internal sealed class VulkanTransferQueue : IDisposable
 
     /// <summary>
     /// Enqueues an asynchronous texture upload.
-    /// Data is copied immediately so the caller's memory can be freed.
+    /// The data is read later, so it must not change until the upload is complete.
     /// </summary>
     public AsyncUploadHandle<TextureHandle> EnqueueTextureUpload<T>(
         in TextureHandle destTexture,
@@ -407,6 +420,17 @@ internal sealed class VulkanTransferQueue : IDisposable
             request.Complete(ResultCode.InvalidState);
             return;
         }
+        if ((ulong)request.Offset + request.DataSize > destBuffer.BufferSize)
+        {
+            _logger.LogError(
+                "Async buffer upload out of range: offset {OFFSET}, size {SIZE}, buffer size {BUFFER_SIZE}",
+                request.Offset,
+                request.DataSize,
+                destBuffer.BufferSize
+            );
+            request.Complete(ResultCode.ArgumentOutOfRange);
+            return;
+        }
         // Before the transfer begins: the GPU does not use the destination if this times out
         var stagingResult = EnsureStagingBuffer(request.DataSize, out var stagingBuf);
         if (stagingBuf is null)
@@ -506,9 +530,10 @@ internal sealed class VulkanTransferQueue : IDisposable
         stagingBuf.BufferSubData(stagingOffset, dataSize, data);
 
         ref var slot = ref _slots[AcquireSlot()];
+        ulong transfer;
         try
         {
-            RecordAndSubmitCopy(ref slot, stagingBuf, stagingOffset, destBuffer, destOffset, dataSize);
+            transfer = RecordAndSubmitCopy(ref slot, stagingBuf, stagingOffset, destBuffer, destOffset, dataSize);
         }
         catch
         {
@@ -525,6 +550,8 @@ internal sealed class VulkanTransferQueue : IDisposable
         {
             var fence = slot.Fence;
             VulkanWait.ForFences(_deviceApi, 1, &fence);
+            // Before the upload is reported as completed. Only the worker thread writes it, in ascending order
+            Volatile.Write(ref _completedValue, transfer);
             // Inside the lock, RunWhileIdle may be waiting for the same fence
             lock (_lock)
             {
@@ -536,7 +563,8 @@ internal sealed class VulkanTransferQueue : IDisposable
         }
     }
 
-    private void RecordAndSubmitCopy(
+    /// <returns>The value that <see cref="_semaphore"/> has once the copy has completed.</returns>
+    private ulong RecordAndSubmitCopy(
         ref TransferSlot slot,
         VulkanBuffer stagingBuf,
         uint stagingOffset,
@@ -567,69 +595,53 @@ internal sealed class VulkanTransferQueue : IDisposable
                 &copy
             );
 
-            // If using a dedicated transfer queue, release ownership to graphics queue
-            if (_needsOwnershipTransfer)
+            // For later work on the same queue. The semaphore is for the other one.
+            VkBufferMemoryBarrier2 barrier = new()
             {
-                VkBufferMemoryBarrier2 releaseBarrier = new()
-                {
-                    srcStageMask = VkPipelineStageFlags2.Transfer,
-                    srcAccessMask = VkAccessFlags2.TransferWrite,
-                    dstStageMask = VkPipelineStageFlags2.None,
-                    dstAccessMask = VkAccessFlags2.None,
-                    srcQueueFamilyIndex = _transferQueueFamilyIndex,
-                    dstQueueFamilyIndex = _graphicsQueueFamilyIndex,
-                    buffer = destBuffer.VkBuffer,
-                    offset = destOffset,
-                    size = dataSize,
-                };
-                VkDependencyInfo depInfo = new()
-                {
-                    bufferMemoryBarrierCount = 1,
-                    pBufferMemoryBarriers = &releaseBarrier,
-                };
-                _deviceApi.vkCmdPipelineBarrier2(slot.CommandBuffer, &depInfo);
-            }
-            else
+                srcStageMask = VkPipelineStageFlags2.Transfer,
+                srcAccessMask = VkAccessFlags2.TransferWrite,
+                dstStageMask = VkPipelineStageFlags2.AllCommands,
+                dstAccessMask = VkAccessFlags2.MemoryRead | VkAccessFlags2.MemoryWrite,
+                srcQueueFamilyIndex = VK.VK_QUEUE_FAMILY_IGNORED,
+                dstQueueFamilyIndex = VK.VK_QUEUE_FAMILY_IGNORED,
+                buffer = destBuffer.VkBuffer,
+                offset = destOffset,
+                size = dataSize,
+            };
+            VkDependencyInfo depInfo = new()
             {
-                // Same queue family - just a regular barrier
-                VkBufferMemoryBarrier2 barrier = new()
-                {
-                    srcStageMask = VkPipelineStageFlags2.Transfer,
-                    srcAccessMask = VkAccessFlags2.TransferWrite,
-                    dstStageMask = VkPipelineStageFlags2.AllCommands,
-                    dstAccessMask = VkAccessFlags2.MemoryRead | VkAccessFlags2.MemoryWrite,
-                    srcQueueFamilyIndex = VK.VK_QUEUE_FAMILY_IGNORED,
-                    dstQueueFamilyIndex = VK.VK_QUEUE_FAMILY_IGNORED,
-                    buffer = destBuffer.VkBuffer,
-                    offset = destOffset,
-                    size = dataSize,
-                };
-                VkDependencyInfo depInfo = new()
-                {
-                    bufferMemoryBarrierCount = 1,
-                    pBufferMemoryBarriers = &barrier,
-                };
-                _deviceApi.vkCmdPipelineBarrier2(slot.CommandBuffer, &depInfo);
-            }
+                bufferMemoryBarrierCount = 1,
+                pBufferMemoryBarriers = &barrier,
+            };
+            _deviceApi.vkCmdPipelineBarrier2(slot.CommandBuffer, &depInfo);
 
             _deviceApi.vkEndCommandBuffer(slot.CommandBuffer).CheckResult();
 
             // Submit
             VkCommandBufferSubmitInfo bufferSI = new() { commandBuffer = slot.CommandBuffer };
+            VkSemaphoreSubmitInfo signal = new()
+            {
+                semaphore = _semaphore,
+                stageMask = VkPipelineStageFlags2.AllCommands,
+            };
             VkSubmitInfo2 si = new()
             {
                 commandBufferInfoCount = 1,
                 pCommandBufferInfos = &bufferSI,
+                signalSemaphoreInfoCount = 1,
+                pSignalSemaphoreInfos = &signal,
             };
 
             lock (_lock)
             {
+                signal.value = ++_submittedValue;
                 lock (_queueSubmitLock)
                 {
                     _deviceApi.vkQueueSubmit2(_transferQueue, 1, &si, slot.Fence).CheckResult();
                 }
                 slot.Submitted = true;
             }
+            return signal.value;
         }
     }
 
@@ -843,6 +855,14 @@ internal sealed class VulkanTransferQueue : IDisposable
 
                     _deviceApi.vkDestroyCommandPool(_commandPool, null);
                 }
+                // Submits to the graphics queue that wait for it may not have completed
+                _ctx.DeferredTask(() =>
+                {
+                    unsafe
+                    {
+                        _deviceApi.vkDestroySemaphore(_semaphore, null);
+                    }
+                });
 
                 _stagingBuffer.Dispose();
                 _stagingBuffer = BufferResource.Null;

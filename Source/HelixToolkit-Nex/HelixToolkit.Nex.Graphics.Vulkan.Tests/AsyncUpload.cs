@@ -168,6 +168,54 @@ public class AsyncUpload
         Assert.IsTrue(downloaded.AsSpan().SequenceEqual(data));
     }
 
+    [TestMethod]
+    [Timeout(60000)]
+    public void BufferUploadAsync_PastTheEnd_ReturnsArgumentOutOfRange()
+    {
+        using var buf = CreateStorageBuffer(64, "AsyncBuf_OutOfRange");
+        var upload = Context.UploadAsync(buf.Handle, 32u, new uint[9], 9u);
+        Assert.AreEqual(ResultCode.ArgumentOutOfRange, upload.Task.Result.Result);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)] // The submit for keyed mutexes
+    [Timeout(60000)]
+    public unsafe void BufferUploadAsync_GraphicsQueueWaitsForTheUpload(bool legacySubmit)
+    {
+        var context = (VulkanContext)Context;
+        if (!context.HasDedicatedTransferQueue)
+        {
+            Assert.Inconclusive("The device has no dedicated transfer queue.");
+        }
+        const int count = 1024;
+        var byteSize = (uint)(count * NativeHelper.SizeOf<Payload>());
+        using var uploaded = CreateStorageBuffer(byteSize, "AsyncBuf_Uploaded");
+        using var copied = CreateStorageBuffer(byteSize, "AsyncBuf_Copied");
+        for (var i = 0; i < 20; ++i)
+        {
+            var data = RandomPayloads(count);
+            // Completes while the commands are being recorded
+            var commands = context.Immediate!.Acquire();
+            var upload = Context.UploadAsync(uploaded.Handle, 0u, data, (uint)count);
+            Assert.AreEqual(ResultCode.Ok, upload.Task.Result.Result);
+            var transfers = context.CompletedTransfers.value;
+            Assert.IsGreaterThan(context.Immediate.LastWaitedTransfer, transfers);
+
+            commands.CopyBuffer(uploaded.Handle, 0, copied.Handle, 0, byteSize);
+            var submit = legacySubmit
+                ? context.Immediate.SubmitV1(commands)
+                : context.Immediate.Submit(commands);
+            Assert.AreEqual(transfers, context.Immediate.LastWaitedTransfer);
+
+            context.Immediate.Wait(submit);
+            var result = new Payload[count];
+            using var pin = result.Pin();
+            Assert.AreEqual(ResultCode.Ok, Context.Download(copied.Handle, (nint)pin.Pointer, byteSize));
+            Assert.IsTrue(result.SequenceEqual(data), $"Wrong data after upload {i}.");
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Buffer async upload — zero-count fast path (pre-completed)
     // -------------------------------------------------------------------------

@@ -368,13 +368,30 @@ public sealed class ElementBuffer<T> : IDisposable
     /// <returns>An <see cref="AsyncUploadHandle{THandle}"/> representing the asynchronous upload operation.</returns>
     public AsyncUploadHandle<BufferHandle> UploadAsync(T[] data, int count, int dstOffset = 0)
     {
+        if (!TryGetByteOffset(dstOffset, out var byteOffset))
+        {
+            _logger.LogError("Cannot upload data: destination offset {DST_OFFSET} is out of range.", dstOffset);
+            return AsyncUploadHandle<BufferHandle>.CreateCompleted(ResultCode.ArgumentOutOfRange, Buffer.Handle);
+        }
         // Handle resizing based on IsDynamic flag
         if (count > Capacity)
         {
             EnsureCapacity(count);
         }
 
-        return Context.UploadAsync(Buffer.Handle, (uint)dstOffset, data, (uint)count);
+        return Context.UploadAsync(
+            Buffer.Handle,
+            byteOffset,
+            data,
+            (uint)count
+        );
+    }
+
+    private static bool TryGetByteOffset(int offset, out uint byteOffset)
+    {
+        var bytes = (long)offset * NativeHelper.SizeOf<T>();
+        byteOffset = (uint)bytes;
+        return bytes is >= 0 and <= uint.MaxValue;
     }
 
     /// <summary>
@@ -388,6 +405,11 @@ public sealed class ElementBuffer<T> : IDisposable
     /// <returns>An <see cref="AsyncUploadHandle{THandle}"/> that represents the asynchronous upload operation.</returns>
     public AsyncUploadHandle<BufferHandle> UploadAsync(FastList<T> data, int dstOffset = 0)
     {
+        if (!TryGetByteOffset(dstOffset, out var byteOffset))
+        {
+            _logger.LogError("Cannot upload data: destination offset {DST_OFFSET} is out of range.", dstOffset);
+            return AsyncUploadHandle<BufferHandle>.CreateCompleted(ResultCode.ArgumentOutOfRange, Buffer.Handle);
+        }
         if (HostVisible)
         { // Host-visible: copy through the interface (into mapped memory) so the write is recorded;
             // this completes synchronously.
@@ -397,7 +419,7 @@ public sealed class ElementBuffer<T> : IDisposable
                 var srcPtr = (nint)pinnedData.Pointer;
                 var uploadResult = Context.Upload(
                     Buffer.Handle,
-                    (uint)(dstOffset * sizeof(T)),
+                    byteOffset,
                     srcPtr,
                     (uint)(data.Count * sizeof(T))
                 );
@@ -412,7 +434,7 @@ public sealed class ElementBuffer<T> : IDisposable
         }
         return Context.UploadAsync(
             Buffer.Handle,
-            (uint)dstOffset,
+            byteOffset,
             data.GetInternalArray(),
             (uint)requiredCapacity
         );

@@ -71,15 +71,25 @@ internal sealed class VulkanBuffer : IDisposable
         VkMemFlags = memFlags;
     }
 
-    public ResultCode Create(string? debugName = null)
+    public unsafe ResultCode Create(string? debugName = null)
     {
         HxDebug.Assert(_ctx is not null);
+        // Asynchronous uploads write on the transfer queue and everything else runs on the graphics queue. Sharing the
+        // buffers needs no transfer of the ownership after each upload.
+        var queues = _ctx!.DeviceQueues;
+        var isShared = queues.HasDedicatedTransferQueue;
+        var families = stackalloc uint32_t[]
+        {
+            queues.GraphicsQueueFamilyIndex,
+            queues.TransferQueueFamilyIndex,
+        };
         VkBufferCreateInfo ci = new()
         {
             size = BufferSize,
             usage = VkUsageFlags,
-            sharingMode = VK.VK_SHARING_MODE_EXCLUSIVE,
-            queueFamilyIndexCount = 0,
+            sharingMode = isShared ? VK.VK_SHARING_MODE_CONCURRENT : VK.VK_SHARING_MODE_EXCLUSIVE,
+            queueFamilyIndexCount = isShared ? 2u : 0u,
+            pQueueFamilyIndices = isShared ? families : null,
         };
         if (_ctx!.UseVmaAllocator)
         {

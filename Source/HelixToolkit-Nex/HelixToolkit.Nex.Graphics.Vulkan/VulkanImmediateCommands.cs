@@ -104,6 +104,9 @@ internal sealed class VulkanImmediateCommands : IDisposable
     };
     private uint16_t _submitCounter = 1;
 
+    /// <summary>The last of <see cref="VulkanContext.CompletedTransfers"/> that a submit has waited for.</summary>
+    internal ulong LastWaitedTransfer { get; private set; }
+
     /// <param name="queueSubmitLock">
     /// Lock shared by every instance targeting the same <see cref="VkQueue"/>, guarding
     /// <c>vkQueueSubmit2</c> (see <see cref="_queueSubmitLock"/>). Pass <see langword="null"/> to use
@@ -306,7 +309,7 @@ internal sealed class VulkanImmediateCommands : IDisposable
             cmdBuf.EndEncoding();
             unsafe
             {
-                var waitSemaphores = stackalloc VkSemaphoreSubmitInfo[2];
+                var waitSemaphores = stackalloc VkSemaphoreSubmitInfo[3];
                 uint32_t numWaitSemaphores = 0;
                 if (_waitSemaphore.semaphore != VkSemaphore.Null)
                 {
@@ -315,6 +318,12 @@ internal sealed class VulkanImmediateCommands : IDisposable
                 if (_lastSubmitSemaphore.semaphore != VkSemaphore.Null)
                 {
                     waitSemaphores[numWaitSemaphores++] = _lastSubmitSemaphore;
+                }
+                var transfers = _context.CompletedTransfers;
+                var waitForTransfers = transfers.value > LastWaitedTransfer;
+                if (waitForTransfers)
+                {
+                    waitSemaphores[numWaitSemaphores++] = transfers;
                 }
 
                 var signalSemaphores = stackalloc VkSemaphoreSubmitInfo[3];
@@ -368,6 +377,10 @@ internal sealed class VulkanImmediateCommands : IDisposable
 
                 ThrowIfSubmitFailed(result);
 
+                if (waitForTransfers)
+                {
+                    LastWaitedTransfer = transfers.value;
+                }
                 _lastSubmitSemaphore.semaphore = cmdBuf.Semaphore;
                 _lastSubmitHandle = cmdBuf.Handle;
                 ClearOneShotSemaphores(
@@ -425,7 +438,7 @@ internal sealed class VulkanImmediateCommands : IDisposable
             HxDebug.Assert(cmdBuf.IsEncoding);
             cmdBuf.EndEncoding();
 
-            var waitSemaphores = stackalloc VkSemaphore[2];
+            var waitSemaphores = stackalloc VkSemaphore[3];
             uint numWaitSemaphores = 0;
             if (_waitSemaphore.semaphore != VkSemaphore.Null)
             {
@@ -435,8 +448,14 @@ internal sealed class VulkanImmediateCommands : IDisposable
             {
                 waitSemaphores[numWaitSemaphores++] = _lastSubmitSemaphore.semaphore;
             }
+            var transfers = _context.CompletedTransfers;
+            var waitForTransfers = transfers.value > LastWaitedTransfer;
+            if (waitForTransfers)
+            {
+                waitSemaphores[numWaitSemaphores++] = transfers.semaphore;
+            }
 
-            var waitStages = stackalloc VkPipelineStageFlags[2];
+            var waitStages = stackalloc VkPipelineStageFlags[3];
             for (uint i = 0; i < numWaitSemaphores; ++i)
             {
                 waitStages[i] = VkPipelineStageFlags.AllCommands;
@@ -455,12 +474,12 @@ internal sealed class VulkanImmediateCommands : IDisposable
             }
 
             // VkSubmitInfo has no per-semaphore value, so chain a timeline info struct when
-            // either of the optional semaphores is a timeline semaphore.
+            // one of the optional semaphores is a timeline semaphore.
             VkTimelineSemaphoreSubmitInfo timelineInfo = default;
-            ulong* waitValues = stackalloc ulong[2];
+            ulong* waitValues = stackalloc ulong[3];
             ulong* signalValues = stackalloc ulong[3];
             bool hasTimelineSemaphore =
-                _waitSemaphore.value != 0 || _signalSemaphore.value != 0;
+                _waitSemaphore.value != 0 || _signalSemaphore.value != 0 || waitForTransfers;
             if (hasTimelineSemaphore)
             {
                 uint waitValueIndex = 0;
@@ -471,6 +490,10 @@ internal sealed class VulkanImmediateCommands : IDisposable
                 if (_lastSubmitSemaphore.semaphore != VkSemaphore.Null)
                 {
                     waitValues[waitValueIndex++] = 0;
+                }
+                if (waitForTransfers)
+                {
+                    waitValues[waitValueIndex++] = transfers.value;
                 }
 
                 uint signalValueIndex = 0;
@@ -528,6 +551,10 @@ internal sealed class VulkanImmediateCommands : IDisposable
 
             ThrowIfSubmitFailed(result);
 
+            if (waitForTransfers)
+            {
+                LastWaitedTransfer = transfers.value;
+            }
             _lastSubmitSemaphore.semaphore = cmdBuf.Semaphore;
             _lastSubmitHandle = cmdBuf.Handle;
             ClearOneShotSemaphores(

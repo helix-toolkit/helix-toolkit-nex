@@ -68,7 +68,7 @@ public sealed class TransferQueueStagingTests
             }
             if (context.HasDedicatedTransferQueue)
             {
-                return; // Reading the buffer back would need an ownership transfer
+                return; // The graphics queue does not wait for the transfers of this second queue
             }
             var downloaded = new byte[data.Length];
             fixed (byte* p = downloaded)

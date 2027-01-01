@@ -266,6 +266,7 @@ Transfers through `VulkanStagingDevice`:
 Asynchronous uploads on GPUs with a dedicated transfer queue:
 - Buffer uploads use a separate staging buffer. It is created by the first upload, grows with larger ones to at most 64 MiB and is kept until the context is disposed. Larger uploads are split automatically.
 - Texture uploads run on the same background thread but go through `VulkanStagingDevice`.
+- Buffers are shared between the graphics and the transfer queue family (`VK_SHARING_MODE_CONCURRENT`). Submits to the graphics queue wait for a semaphore of the completed uploads, so commands that are submitted after an upload has completed see its data.
 
 Cube textures:
 - `TextureDesc.NumLayers` is the number of cubes, while `TextureViewDesc.Layer` and `NumLayers` count faces: use 6 layers for a view of a single cube.
