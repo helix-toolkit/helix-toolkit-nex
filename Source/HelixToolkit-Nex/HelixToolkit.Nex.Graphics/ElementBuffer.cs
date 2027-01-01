@@ -240,7 +240,6 @@ public sealed class ElementBuffer<T> : IDisposable
     {
         ArgumentOutOfRangeException.ThrowIfNegative(capacity, nameof(capacity));
         Context = context;
-        Capacity = capacity;
         HostVisible = isDynamic;
         Usage = usage;
         DebugName = debugName;

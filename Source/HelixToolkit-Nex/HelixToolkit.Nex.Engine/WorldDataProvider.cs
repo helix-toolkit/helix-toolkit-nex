@@ -125,7 +125,10 @@ public sealed class WorldDataProvider : IRenderDataProvider, IDisposable
     {
         using var t = _tracer.BeginScope(nameof(Update));
         AdvanceFrame(in frame);
-        ResourceManager.Update();
+        if (!ResourceManager.Update())
+        {
+            return false;
+        }
         _sceneState.Update();
         // Joint matrices depend on the updated transforms; skinned buffer addresses must be
         // known before the mesh draw streams rebuild their draw commands.

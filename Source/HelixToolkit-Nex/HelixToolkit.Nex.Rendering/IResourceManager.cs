@@ -104,6 +104,6 @@ public interface IResourceManager : IInitializable
     /// <summary>
     /// Update the resource manager, performing necessary updates to GPU resources based on changes in the underlying data.
     /// </summary>
-    /// <returns></returns>
+    /// <returns><see langword="false"/> if nothing can be drawn, because required data could not be uploaded.</returns>
     bool Update();
 }

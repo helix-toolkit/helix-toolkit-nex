@@ -249,6 +249,18 @@ internal sealed class PickingContext : IDisposable
     }
 
     /// <summary>
+    /// Drops the requests accepted in the current frame without recording their copies.
+    /// </summary>
+    /// <returns>The dropped Request Ids, valid until the next request is accepted.</returns>
+    public ReadOnlySpan<uint> DropPending()
+    {
+        var count = _acceptedThisFrame;
+        ClearPending();
+        _acceptedThisFrame = 0;
+        return _slotRequestId.AsSpan(0, count);
+    }
+
+    /// <summary>
     /// Forgets the recorded copy of a request whose command buffer is not submitted.
     /// </summary>
     public void Cancel(uint requestId) => _readbackByRequestId.Remove(requestId);

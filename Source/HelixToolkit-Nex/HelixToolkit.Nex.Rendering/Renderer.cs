@@ -129,6 +129,7 @@ public class Renderer(IServiceProvider serviceProvider) : Initializable
     public ICommandBuffer Render(RenderContext context, RenderGraph graph, ICommandBuffer? commandBuffer = null)
     {
         var cmdBuf = commandBuffer ?? context.Context.AcquireCommandBuffer();
+        context.IsFrameSkipped = true;
         if (context.WindowSize.Width <= 1 || context.WindowSize.Height <= 1)
         {
             _logger.LogDebug(
@@ -148,7 +149,12 @@ public class Renderer(IServiceProvider serviceProvider) : Initializable
                     _renderers.TryGetValue(nameof(PointComputeNode), out var node)
                     && node is { Enabled: true, IsAttached: true };
             }
-            context.BeginFrame();
+            if (!context.BeginFrame())
+            {
+                context.EndFrame();
+                return cmdBuf;
+            }
+            context.IsFrameSkipped = false;
             foreach (var stage in _renderSequence)
             {
                 var stageInfo = RenderStageNames.Names[(int)stage];

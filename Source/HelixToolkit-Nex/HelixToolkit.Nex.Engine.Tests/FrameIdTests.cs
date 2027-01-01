@@ -177,6 +177,7 @@ public sealed class FrameIdTests
                 .BuildServiceProvider();
             Engine = new Engine(new EngineConfig(_services));
             World = new WorldDataProvider(_services);
+            Assert.AreEqual(ResultCode.Ok, World.ResourceManager.Initialize());
             Assert.IsTrue(World.Initialize());
             A = CreateViewport();
             B = CreateViewport();
