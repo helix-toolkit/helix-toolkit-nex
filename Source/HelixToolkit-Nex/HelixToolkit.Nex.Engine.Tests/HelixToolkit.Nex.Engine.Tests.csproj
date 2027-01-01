@@ -15,6 +15,7 @@
         <!-- Headless Vulkan and mesh builders for the GPURequired end-to-end rendering tests. -->
         <ProjectReference Include="..\HelixToolkit.Nex.Graphics.Vulkan\HelixToolkit.Nex.Graphics.Vulkan.csproj" />
         <ProjectReference Include="..\HelixToolkit.Nex.Geometries.Builders\HelixToolkit.Nex.Geometries.Builders.csproj" />
+        <ProjectReference Include="..\HelixToolkit.Nex.ImGui\HelixToolkit.Nex.ImGui.csproj" />
     </ItemGroup>
 
     <ItemGroup>

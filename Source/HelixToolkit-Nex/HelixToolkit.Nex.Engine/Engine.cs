@@ -87,7 +87,8 @@ public partial class Engine : Initializable
     /// has been paired with each request.
     /// </summary>
     private readonly FastList<uint> _pickingReqIdsPerFrame = [];
-    private readonly FastList<uint> _deliveredThisFrame = [];
+    private readonly FastList<uint> _droppedPickings = [];
+    private readonly List<PendingPicking> _finishedPickings = [];
 
     private uint _frameIndex = 0;
     private bool _frameBegun = false;
@@ -471,6 +472,7 @@ public partial class Engine : Initializable
 
         CancelRecordedPickings(); // The caller discarded the last frame
         ProcessPickingResults();
+        ClearHighlightOfLeftViewport();
         ProcessEvents();
         ShaderHotReload?.Update();
 
@@ -583,10 +585,15 @@ public partial class Engine : Initializable
             renderContext.Data = dataProvider;
             renderContext.FinalOutputTexture = target;
             renderContext.Frame = Frame;
+            if (renderContext.FrameIndex != FrameIndex)
+            {
+                renderContext.PickingContext.BeginFrame();
+            }
             cmd = Renderer.Render(renderContext, RenderGraph, cmd);
             if (renderContext.IsFrameSkipped)
             {
-                DropPendingPickings(renderContext); // The entity ids are those of an earlier frame
+                // The entity ids are those of an earlier frame
+                renderContext.PickingContext.DropPending(_droppedPickings);
             }
             else
             {
@@ -596,9 +603,11 @@ public partial class Engine : Initializable
                     cmd,
                     renderContext,
                     frameSlot,
-                    _pickingReqIdsPerFrame
+                    _pickingReqIdsPerFrame,
+                    _droppedPickings
                 );
             }
+            ForgetDroppedPickings();
             renderContext.FrameIndex = FrameIndex;
             TraceWorld(dataProvider);
             return cmd;

@@ -348,8 +348,9 @@ public sealed class RenderContext(IServiceProvider services) : Initializable
 
     /// <summary>
     /// Current mouse pointer position in screen space (pixels), with (0,0) at the top-left corner of the window.
+    /// Negative while the pointer is outside, and until <see cref="SetPointer(Vector2)"/> is called.
     /// </summary>
-    public Vector2 Pointer { private set; get; }
+    public Vector2 Pointer { private set; get; } = new(-1, -1);
 
     /// <summary>
     /// Whether the current mouse pointer position is within the bounds of the window size. Returns true if the pointer is valid, false otherwise.

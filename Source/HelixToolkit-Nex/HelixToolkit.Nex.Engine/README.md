@@ -162,6 +162,8 @@ engine.CreatePickingRequest(renderContext, new Vector2(mouseX, mouseY), response
 });
 ```
 
+Every accepted request gets its own id (`PickingResponse.RequestId`), unique across all viewports. A request is rejected if it is outside the viewport, or if `GraphicsSettings.MaxRequestsPerFrame` (64) requests already wait for the viewport to be rendered. It then returns `RenderContext.InvalidPickingRequestId`, and its callback never runs. Neither does the callback of a request that can no longer be answered, for example because its viewport was disposed, skipped or has become smaller. If a viewport is rendered more than once per frame, accepted requests beyond that number are answered one frame later. A callback may create new requests.
+
 ### Tracing the Engine State
 
 Each engine records its state to its own tracer while tracing is enabled, which can happen at any time. The

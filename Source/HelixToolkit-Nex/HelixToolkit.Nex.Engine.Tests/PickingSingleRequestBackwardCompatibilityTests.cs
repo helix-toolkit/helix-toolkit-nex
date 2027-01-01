@@ -145,6 +145,54 @@ public class PickingSingleRequestBackwardCompatibilityTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void RequestsOfSeveralViewports_AreAllDelivered(bool submitSeparately)
+    {
+        using var mock = new CannedEntityIdContext();
+        mock.Initialize();
+        var engine = CreateEngine(mock);
+        using var a = engine.CreateRenderContext();
+        using var b = engine.CreateRenderContext();
+        RenderContext[] viewports = [a, b];
+        foreach (var viewport in viewports)
+        {
+            viewport.WindowSize = new Maths.Size(48, 48);
+            engine.RenderOffscreen(viewport, null!, TextureHandle.Null);
+            InstallEntityIdTexture(mock, viewport);
+        }
+
+        var responses = new List<PickingResponse>();
+        engine.BeginFrame();
+        var ids = viewports.Select((v, i) => engine.CreatePickingRequest(v, new Vector2(i, 7), responses.Add)).ToArray();
+        ICommandBuffer? commands = null;
+        foreach (var viewport in viewports)
+        {
+            commands = engine.RenderOffscreen(viewport, null!, TextureHandle.Null, commands);
+            if (submitSeparately)
+            {
+                engine.Submit(commands, TextureHandle.Null);
+                commands = null;
+                engine.BeginFrame();
+            }
+        }
+        if (commands is not null)
+        {
+            engine.Submit(commands, TextureHandle.Null);
+            engine.BeginFrame();
+        }
+
+        Assert.AreNotEqual(ids[0], ids[1]);
+        CollectionAssert.AreEquivalent(ids, responses.Select(r => r.RequestId).ToArray());
+        for (var i = 0; i < viewports.Length; ++i)
+        {
+            var response = responses.Single(r => r.RequestId == ids[i]);
+            Assert.AreSame(viewports[i], response.Context);
+            Assert.AreEqual(new Vector2(i, 7), response.Coord);
+        }
+    }
+
+    [TestMethod]
     public void RequestOfASkippedViewport_IsDropped()
     {
         using var mock = new CannedEntityIdContext();

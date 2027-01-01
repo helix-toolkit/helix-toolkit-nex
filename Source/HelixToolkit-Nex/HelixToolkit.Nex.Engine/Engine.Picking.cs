@@ -116,22 +116,20 @@ public partial class Engine
     }
 
     /// <summary>
-    /// Drops the picking requests of a viewport that was not rendered.
+    /// Forgets the picking requests that were not copied, for example because their viewport was skipped or has
+    /// become smaller.
     /// </summary>
-    private void DropPendingPickings(RenderContext context)
+    private void ForgetDroppedPickings()
     {
-        foreach (var requestId in context.PickingContext.DropPending())
+        foreach (var requestId in _droppedPickings)
         {
-            // Viewports number their requests independently
-            if (_pendingPickings.TryGetValue(requestId, out var pending) && pending.Context == context)
+            if (_pendingPickings.Remove(requestId))
             {
-                _pendingPickings.Remove(requestId);
-                _logger.LogWarning(
-                    "Picking request {RequestId} was dropped because its viewport was skipped.",
-                    requestId
-                );
+                // Not a warning, since a hover request can be dropped in every frame
+                _logger.LogDebug("Picking request {RequestId} was dropped.", requestId);
             }
         }
+        _droppedPickings.Clear();
     }
 
     private void ProcessPickingResults()
@@ -145,21 +143,30 @@ public partial class Engine
         // staging buffer, so the polled handle, the buffer slot, and the request all refer to the
         // same picking request. The handle's fence is still reset through normal frame-pacing
         // reuse, so polling without an eventual blocking Wait is safe.
-        foreach (var (requestId, pending) in _pendingPickings.AsValueEnumerable())
+        foreach (var pending in _pendingPickings.Values)
         {
-            if (!pending.IsReady)
+            if (
+                pending.Context is { IsDisposed: true }
+                || (pending.IsReady && Context.IsReady(pending.CopySubmitHandle))
+            )
             {
-                continue;
+                _finishedPickings.Add(pending);
             }
-            if (!Context.IsReady(pending.CopySubmitHandle))
+        }
+        // Forget them before the first callback, which may create new requests.
+        foreach (var pending in _finishedPickings)
+        {
+            _pendingPickings.Remove(pending.Id);
+        }
+        foreach (var pending in _finishedPickings)
+        {
+            if (pending.Context!.IsDisposed)
             {
-                // Copy not finished on the GPU yet — keep the request pending and try next frame.
-                continue;
+                continue; // Also if an earlier callback disposed it. Its staging buffers are gone.
             }
             // Deliver this request's result. Isolate each delivery so a callback (or readback)
             // that throws for one request is caught and logged, and the remaining pending
-            // requests in this frame are still delivered. The entry is marked delivered either
-            // way so it is not retried indefinitely.
+            // requests in this frame are still delivered.
             try
             {
                 var pickingResult = pending.Context!.PickingContext.ReadResult(pending.Id);
@@ -188,13 +195,8 @@ public partial class Engine
                     pending.Id
                 );
             }
-            _deliveredThisFrame.Add(requestId);
         }
-        foreach (var requestId in _deliveredThisFrame.AsValueEnumerable())
-        {
-            _pendingPickings.Remove(requestId);
-        }
-        _deliveredThisFrame.Clear();
+        _finishedPickings.Clear();
     }
 
     private readonly struct PendingPicking
