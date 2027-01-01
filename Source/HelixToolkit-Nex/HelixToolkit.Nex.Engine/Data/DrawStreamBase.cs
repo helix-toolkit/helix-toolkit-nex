@@ -40,6 +40,14 @@ internal abstract class DrawStreamBase<
     private volatile bool _needsRebuild = true;
     private IEventSubscription? _instChangeSub;
 
+    // Finds the draws of the geometries whose element count changed (see IGeometryManager.ElementCountVersion)
+    private ulong _elementCountVersion;
+    private readonly List<Geometry> _changedGeometries = [];
+    private readonly Dictionary<Geometry, HashSet<Entity>> _entitiesByGeometry = new(
+        ReferenceEqualityComparer.Instance
+    );
+    private readonly Dictionary<Entity, Geometry> _geometryByEntity = [];
+
     // Content versions of the GPU ring slots (see RingElementBuffer.CurrentVersion). Each rebuild and
     // each batch of incremental updates gets a new version; _drawVersions[i] is the version that last
     // changed draw i. A slot whose version predates the last rebuild needs a full upload; otherwise it
@@ -190,6 +198,9 @@ internal abstract class DrawStreamBase<
         _pendingUpdates.Clear();
         _materialTypes.Clear();
         _drawVersions.Clear();
+        _changedGeometries.Clear();
+        _entitiesByGeometry.Clear();
+        _geometryByEntity.Clear();
         Count = 0;
         return ResultCode.Ok;
     }
@@ -200,6 +211,14 @@ internal abstract class DrawStreamBase<
 
     public bool Update()
     {
+        // Not an event: those arrive in the next frame, when the draws have already used the new buffers
+        var elementCountVersion = _resourceManager?.Geometries.ElementCountVersion ?? 0;
+        if (elementCountVersion != _elementCountVersion)
+        {
+            QueueElementCountChanges(_elementCountVersion);
+            _elementCountVersion = elementCountVersion;
+        }
+
         if (_lastDataChangeTicks <= _lastBufferUploadTicks && !_needsRebuild)
         {
             return true;
@@ -260,8 +279,10 @@ internal abstract class DrawStreamBase<
             {
                 continue;
             }
-            ref var lineComp = ref _components[entity];
-            if (!IsValid(ref lineComp))
+            // An entity without a draw must not keep the index of its former one, which is now another's
+            _renderables[entity].DrawCmdIndex = -1;
+            ref var comp = ref _components[entity];
+            if (!HasElements(ref comp))
                 continue;
 
             var draw = CreateDrawInfo(entity);
@@ -360,6 +381,117 @@ internal abstract class DrawStreamBase<
         _pendingUpdates.Clear();
         _lastBufferUploadTicks = _lastDataChangeTicks;
         return true;
+    }
+
+    /// <summary>
+    /// Queues the draws whose geometry has another number of elements on the GPU than when they were created,
+    /// or was removed from its manager.
+    /// </summary>
+    /// <param name="sinceVersion">The version up to which the draws are up to date.</param>
+    private void QueueElementCountChanges(ulong sinceVersion)
+    {
+        if (_needsRebuild || _entities.Count == 0)
+        {
+            return;
+        }
+        try
+        {
+            var complete = _resourceManager!.Geometries.TryGetElementCountChanges(sinceVersion, _changedGeometries);
+            if (complete && TracksGeometries)
+            {
+                foreach (var geometry in _changedGeometries)
+                {
+                    if (
+                        _entitiesByGeometry.TryGetValue(geometry, out var entities)
+                        && !QueueElementCountChanges(entities)
+                    )
+                    {
+                        return;
+                    }
+                }
+                return;
+            }
+            // Dynamic geometries change often, but a stream that does not track its geometries has none
+            if (!complete || _changedGeometries.Exists(static geometry => !geometry.IsDynamic))
+            {
+                QueueElementCountChanges(_entities);
+            }
+        }
+        finally
+        {
+            _changedGeometries.Clear();
+        }
+    }
+
+    /// <returns><see langword="false"/> if the stream has to be rebuilt.</returns>
+    private bool QueueElementCountChanges(HashSet<Entity> entities)
+    {
+        foreach (var entity in entities)
+        {
+            if (!entity.Valid)
+            {
+                continue;
+            }
+            ref var comp = ref _components[entity];
+            var hasDraw = TryGetOwnDraw(entity, out var draw);
+            if (
+                HasElements(ref comp) != hasDraw // For example the first or the last point of a cloud
+                || (hasDraw && GetMeshId(ref draw) != GetGeometry(ref comp)!.Id) // Removed and added again
+            )
+            {
+                MarkRebuildNeeded();
+                return false;
+            }
+            if (hasDraw && GetElementCount(ref draw) != GetElementCount(ref comp))
+            {
+                _pendingUpdates.Add(entity);
+                _lastDataChangeTicks = Stopwatch.GetTimestamp();
+            }
+        }
+        return true;
+    }
+
+    private bool HasElements(ref COMP_TYPE comp)
+    {
+        return IsValid(ref comp) && GetElementCount(ref comp) > 0;
+    }
+
+    private bool TryGetOwnDraw(Entity entity, out DRAW_TYPE draw)
+    {
+        return TryGetDraw(_renderables[entity].DrawCmdIndex, out draw) && GetEntityId(ref draw) == (uint)entity.Id;
+    }
+
+    private void TrackGeometry(Entity entity, Geometry? geometry)
+    {
+        if (!TracksGeometries)
+        {
+            return;
+        }
+        if (_geometryByEntity.TryGetValue(entity, out var previous))
+        {
+            if (ReferenceEquals(previous, geometry))
+            {
+                return;
+            }
+            _geometryByEntity.Remove(entity);
+            var others = _entitiesByGeometry[previous];
+            others.Remove(entity);
+            if (others.Count == 0)
+            {
+                _entitiesByGeometry.Remove(previous);
+            }
+        }
+        if (geometry is null)
+        {
+            return;
+        }
+        _geometryByEntity.Add(entity, geometry);
+        if (!_entitiesByGeometry.TryGetValue(geometry, out var entities))
+        {
+            entities = [];
+            _entitiesByGeometry.Add(geometry, entities);
+        }
+        entities.Add(entity);
     }
 
     /// <summary>
@@ -471,6 +603,7 @@ internal abstract class DrawStreamBase<
         _entities.Add(entity);
         _renderables[entity].DrawVariants = (uint)Variants; // Pre-set category for O(1) checks during updates
         _renderables[entity].DrawType = (int)StreamType;
+        TrackGeometry(entity, GetGeometry(ref _components[entity]));
         MarkRebuildNeeded();
     }
 
@@ -478,6 +611,7 @@ internal abstract class DrawStreamBase<
     {
         Debug.Assert(_entities.Contains(entity));
         _entities.Remove(entity);
+        TrackGeometry(entity, null);
         _renderables[entity].DrawVariants = 0; // Clear category to indicate it's no longer in any stream
         _renderables[entity].DrawType = (int)DrawStreamType.None;
         MarkRebuildNeeded();
@@ -501,9 +635,12 @@ internal abstract class DrawStreamBase<
 
     public void EntityChanged(Entity entity, in EntityChangedEvent e)
     {
-        if (_needsRebuild || !_entities.Contains(entity))
+        if (!_entities.Contains(entity))
             return;
         ref var meshComp = ref _components[entity];
+        TrackGeometry(entity, GetGeometry(ref meshComp));
+        if (_needsRebuild)
+            return;
 
         ref var renderable = ref _renderables[entity];
 
@@ -513,16 +650,15 @@ internal abstract class DrawStreamBase<
             MarkRebuildNeeded();
             return;
         }
-        var exist = TryGetDraw(renderable.DrawCmdIndex, out var drawCmd);
-        if (!exist)
+        var hasDraw = TryGetOwnDraw(entity, out var drawCmd);
+        if (hasDraw != HasElements(ref meshComp))
         {
             MarkRebuildNeeded();
             return;
         }
-        if (!IsValid(ref meshComp))
+        if (!hasDraw)
         {
-            MarkRebuildNeeded();
-            return;
+            return; // Nothing to draw, before and now
         }
         if (GetActualMaterialTypeId(ref meshComp) != GetCurrentMaterialTypeId(ref drawCmd))
         {
@@ -550,6 +686,25 @@ internal abstract class DrawStreamBase<
     }
 
     protected abstract bool IsValid(ref COMP_TYPE comp);
+
+    /// <summary>
+    /// Gets whether the stream remembers which entities use a geometry. Only worth its memory if the
+    /// geometries can change their number of elements.
+    /// </summary>
+    protected virtual bool TracksGeometries => true;
+
+    protected abstract Geometry? GetGeometry(ref COMP_TYPE comp);
+
+    /// <summary>
+    /// Gets how many elements (indices, lines or points) the draw has.
+    /// </summary>
+    protected abstract uint GetElementCount(ref DRAW_TYPE draw);
+
+    /// <summary>
+    /// Gets how many elements of a valid component can be drawn now. Must only count what is uploaded, since
+    /// the draw would read past the end of the buffers otherwise. Nothing is drawn if it is 0.
+    /// </summary>
+    protected abstract uint GetElementCount(ref COMP_TYPE comp);
 
     protected abstract uint GetCurrentMaterialTypeId(ref DRAW_TYPE draw);
 

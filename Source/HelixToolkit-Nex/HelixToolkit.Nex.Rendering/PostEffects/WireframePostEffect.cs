@@ -233,6 +233,12 @@ public sealed class WireframePostEffect : PostEffect
                 continue;
             }
 
+            var indexCount = (uint)mesh.Geometry.DrawableIndexCount;
+            if (indexCount == 0)
+            {
+                continue;
+            }
+
             if (mesh.Geometry.IsDynamic)
             {
                 pc.IndexBufferAddress = mesh.Geometry.IndexBuffer.GpuAddress;
@@ -261,7 +267,7 @@ public sealed class WireframePostEffect : PostEffect
             else
             {
                 pc.VertexBufferAddress = mesh.Geometry.VertexBuffer.GpuAddress;
-                pc.VertexPropsBufferAddress = mesh.Geometry.VertexPropsBuffer.GpuAddress;
+                pc.VertexPropsBufferAddress = mesh.Geometry.VertexPropsAddress;
             }
 
             pc.Color = entry.Color;
@@ -292,7 +298,7 @@ public sealed class WireframePostEffect : PostEffect
                     continue;
                 }
                 cmdBuffer.Draw(
-                    mesh.Geometry.IndexCount,
+                    indexCount,
                     1u,
                     mesh.Geometry.IndexOffset,
                     (uint)entry.InstancingIndex
@@ -301,7 +307,7 @@ public sealed class WireframePostEffect : PostEffect
             else
             {
                 cmdBuffer.Draw(
-                    mesh.Geometry.IndexCount,
+                    indexCount,
                     instanceCount,
                     mesh.Geometry.IndexOffset,
                     0

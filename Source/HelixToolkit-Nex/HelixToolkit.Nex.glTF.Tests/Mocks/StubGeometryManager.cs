@@ -27,6 +27,10 @@ internal sealed class StubGeometryManager : IGeometryManager
     public int Count => 0;
 
     public int TotalStaticIndexCount => 0;
+    public ulong ElementCountVersion => 0;
+    public ulong ContentVersion => 0;
+
+    public bool TryGetElementCountChanges(ulong version, ICollection<Geometry> changed) => false;
 
     public Handle<GeometryResourceType> Add(Geometry geometry) => Handle<GeometryResourceType>.Null;
 

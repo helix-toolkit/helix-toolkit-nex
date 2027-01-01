@@ -191,8 +191,9 @@ internal sealed class SkinningData(IContext context, World world) : Initializabl
                 continue;
             }
 
-            var vertexCount = geometry.Vertices.Count;
-            var hasVertexProps = geometry.VertexPropsBuffer.Valid;
+            // Only what is uploaded: the compute shader reads the vertices from the GPU buffers
+            var vertexCount = geometry.UploadedVertexCount;
+            var hasVertexProps = geometry.VertexPropsAddress != 0;
             if (skinning is not null && !UpdateSkinning(entity, skinning, vertexCount, hasVertexProps, ref reallocated))
             {
                 skinning = null;
@@ -325,15 +326,15 @@ internal sealed class SkinningData(IContext context, World world) : Initializabl
     {
         var result = morphing.EnsureBuffers(
             Context,
-            geometry.Vertices.Count,
-            geometry.VertexPropsBuffer.Valid,
+            geometry.UploadedVertexCount,
+            geometry.VertexPropsAddress != 0,
             ownsOutput,
             out var morphReallocated
         );
         reallocated |= morphReallocated;
         if (result == ResultCode.Ok)
         {
-            result = morphing.UpdateWeights(geometry.MorphTargets.Count);
+            result = morphing.UpdateWeights(geometry.UploadedMorphTargetCount);
         }
         if (result != ResultCode.Ok)
         {
@@ -349,16 +350,11 @@ internal sealed class SkinningData(IContext context, World world) : Initializabl
 
     private static bool IsGeometrySkinReady(Geometry geometry)
     {
-        return geometry.IsSkinned
-            && geometry.VertexBuffer.Valid
-            && geometry.JointInfluenceBuffer.Valid
-            && geometry.JointInfluences.Count == geometry.Vertices.Count;
+        return geometry.IsSkinned && geometry.VertexBuffer.Valid && geometry.JointInfluenceAddress != 0;
     }
 
     private static bool IsGeometryMorphReady(Geometry geometry)
     {
-        return geometry.HasMorphTargets
-            && geometry.VertexBuffer.Valid
-            && geometry.MorphDeltaBuffer.Valid;
+        return geometry.HasMorphTargets && geometry.VertexBuffer.Valid && geometry.MorphDeltaAddress != 0;
     }
 }

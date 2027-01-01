@@ -26,16 +26,17 @@ internal sealed class LineDrawStream : DrawStreamBase<LineDraw, LineDrawInfo>
             return default;
 
         ref var renderable = ref _renderables[entity];
+        var lineCount = GetElementCount(ref lineComp);
         return new LineDraw
         {
             MeshId = lineComp.Geometry!.Id,
             MaterialType = GetActualMaterialTypeId(ref lineComp),
             NodeInfoIndex = (uint)renderable.GPUIndex,
             EntityId = (uint)entity.Id,
-            InstanceCount = (uint)(lineComp.Geometry!.Vertices.Count / 2),
+            InstanceCount = lineCount,
             Cullable = lineComp.Cullable ? 1u : 0u,
             VertexCount = 4,
-            LineCount = (uint)(lineComp.Geometry.Vertices.Count / 2),
+            LineCount = lineCount,
             LineColor = lineComp.LineColor.EncodeToUInt(),
             // Line width, sourced from the per-entity LineDrawInfo.LineThickness, interpreted
             // according to LineDrawInfo.RenderSpace. The vertex shader resolves it to a
@@ -81,6 +82,21 @@ internal sealed class LineDrawStream : DrawStreamBase<LineDraw, LineDrawInfo>
     protected override bool IsValid(ref LineDrawInfo comp)
     {
         return comp.Valid;
+    }
+
+    protected override Geometry? GetGeometry(ref LineDrawInfo comp)
+    {
+        return comp.Geometry;
+    }
+
+    protected override uint GetElementCount(ref LineDraw draw)
+    {
+        return draw.LineCount;
+    }
+
+    protected override uint GetElementCount(ref LineDrawInfo comp)
+    {
+        return (uint)comp.Geometry!.UploadedVertexCount / 2;
     }
 
     protected override uint GetDrawCommandSize()
