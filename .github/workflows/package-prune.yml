@@ -26,6 +26,7 @@ jobs:
             HelixToolkit.Nex.Shaders,
             HelixToolkit.Nex.Scene,
             HelixToolkit.Nex.Geometries.Builders,
+            HelixToolkit.Nex.Geometries.Crater,
             HelixToolkit.Nex.Graphics,
             HelixToolkit.Nex.Textures,
             HelixToolkit.Nex.Textures.SkiaSharp,
