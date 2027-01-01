@@ -606,9 +606,8 @@ public interface IContext : IInitializable
     /// </summary>
     /// <remarks>
     /// When a dedicated transfer queue is available, async upload operations can run concurrently
-    /// with graphics/compute work. When not available, async uploads fall back to submitting
-    /// transfer commands on the graphics queue from a background thread, which still provides
-    /// asynchronous semantics but may contend with graphics work.
+    /// with graphics/compute work. When not available, async uploads run synchronously on the calling
+    /// thread, and the returned handle has completed already.
     /// </remarks>
     bool HasDedicatedTransferQueue => false;
 
@@ -617,16 +616,18 @@ public interface IContext : IInitializable
     /// </summary>
     /// <remarks>
     /// <para>
-    /// This method copies the data into an internal staging buffer and schedules a GPU transfer
-    /// command on a dedicated transfer queue (if available) or the graphics queue. The caller's
-    /// data can be freed immediately after this method returns.
+    /// A background thread copies the data into an internal staging buffer and then to the buffer on the
+    /// dedicated transfer queue. Without one (<see cref="HasDedicatedTransferQueue"/>), this method uploads the
+    /// data before it returns. Do not change the data until the upload is complete.
     /// </para>
     /// <para>
     /// The returned <see cref="AsyncUploadHandle"/> can be polled via <see cref="AsyncUploadHandle.IsCompleted"/>
     /// or awaited via <see cref="AsyncUploadHandle.Task"/>.
     /// </para>
     /// <para>
-    /// <b>Important:</b> The buffer must not be used for rendering until the upload is complete.
+    /// <b>Important:</b> Commands that are submitted after the upload is complete see the data, also if they were
+    /// recorded before. The upload does not wait for the GPU: commands that were submitted earlier and use the same
+    /// range must have completed before this call (see <see cref="SubmitTimeline"/>).
     /// </para>
     /// </remarks>
     /// <param name="handle">The buffer handle to upload data to.</param>
@@ -662,16 +663,18 @@ public interface IContext : IInitializable
     /// </summary>
     /// <remarks>
     /// <para>
-    /// This method copies the data into an internal staging buffer and schedules a GPU transfer
-    /// command on a dedicated transfer queue (if available) or the graphics queue. The caller's
-    /// data can be freed immediately after this method returns.
+    /// A background thread copies the data into an internal staging buffer and then to the buffer on the
+    /// dedicated transfer queue. Without one (<see cref="HasDedicatedTransferQueue"/>), this method uploads the
+    /// data before it returns. Do not change the data until the upload is complete.
     /// </para>
     /// <para>
     /// The returned <see cref="AsyncUploadHandle"/> can be polled via <see cref="AsyncUploadHandle.IsCompleted"/>
     /// or awaited via <see cref="AsyncUploadHandle.Task"/>.
     /// </para>
     /// <para>
-    /// <b>Important:</b> The buffer must not be used for rendering until the upload is complete.
+    /// <b>Important:</b> Commands that are submitted after the upload is complete see the data, also if they were
+    /// recorded before. The upload does not wait for the GPU: commands that were submitted earlier and use the same
+    /// range must have completed before this call (see <see cref="SubmitTimeline"/>).
     /// </para>
     /// </remarks>
     /// <param name="handle">The buffer handle to upload data to.</param>

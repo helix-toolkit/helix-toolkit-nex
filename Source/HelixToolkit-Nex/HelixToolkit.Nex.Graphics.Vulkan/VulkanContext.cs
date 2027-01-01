@@ -319,6 +319,12 @@ internal sealed partial class VulkanContext
     public bool HasKHRSwapchainMaintenance1 { private set; get; } = false;
 
     public bool HasDedicatedTransferQueue => DeviceQueues.HasDedicatedTransferQueue;
+
+    /// <summary>
+    /// The transfers that submits to the graphics queue have to wait for to see the uploaded data. They have
+    /// completed already, so the wait takes no time. The value is 0 if there are none.
+    /// </summary>
+    internal VkSemaphoreSubmitInfo CompletedTransfers => _transferQueue?.CompletedTransfers ?? default;
     public bool SupportsDynamicLocalRead { private set; get; } = false;
 
     public bool SupportsMemorylessAttachments { private set; get; } = false;
