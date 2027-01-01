@@ -29,6 +29,7 @@ This section contains the complete API reference for all Helix Toolkit NEX libra
 
 - **[HelixToolkit.Nex.Geometries](../../Source/HelixToolkit-Nex/HelixToolkit.Nex.Geometry/README.md)** - Geometric data structures and operations for vertices, indices, and vertex properties.
 - **[HelixToolkit.Nex.Geometries.Builders](../../Source/HelixToolkit-Nex/HelixToolkit.Nex.Geometries.Builders/README.md)** - Utilities for building meshes, polygons, and other 3D shapes.
+- **[HelixToolkit.Nex.Geometries.Crater](../../Source/HelixToolkit-Nex/HelixToolkit.Nex.Geometries.Crater/README.md)** - Cuts, joins, repairs and simplifies meshes with Crater.
 - **[HelixToolkit.Nex.Textures](../../Source/HelixToolkit-Nex/HelixToolkit.Nex.Textures/README.md)** - Loading, manipulating, and saving image formats and creating GPU textures.
 - **[HelixToolkit.Nex.Textures.SkiaSharp](../../Source/HelixToolkit-Nex/HelixToolkit.Nex.Textures.SkiaSharp/README.md)** - Codec package for PNG, JPG, WebP, BMP and GIF images.
 - **[HelixToolkit.Nex.Textures.Tiff](../../Source/HelixToolkit-Nex/HelixToolkit.Nex.Textures.Tiff/README.md)** - Codec package for TIFF images.

@@ -105,6 +105,10 @@
                     "value": "Samples/Integration/Billboard/bin/LinuxDebug/net10.0/Billboard"
                 },
                 {
+                    "label": "Integration / CraterCutting",
+                    "value": "Samples/Integration/CraterCutting/bin/LinuxDebug/net10.0/CraterCutting"
+                },
+                {
                     "label": "Integration / CrossSection",
                     "value": "Samples/Integration/CrossSection/bin/LinuxDebug/net10.0/CrossSection"
                 },
@@ -209,6 +213,10 @@
                 {
                     "label": "Integration / Billboard",
                     "value": "Samples/Integration/Billboard/bin/Debug/net10.0/Billboard.exe"
+                },
+                {
+                    "label": "Integration / CraterCutting",
+                    "value": "Samples/Integration/CraterCutting/bin/Debug/net10.0/CraterCutting.exe"
                 },
                 {
                     "label": "Integration / CrossSection",

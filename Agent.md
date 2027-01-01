@@ -59,6 +59,7 @@ Packages are layered bottom-up. Lower layers never depend on higher ones.
 **Geometry + assets**
 - `HelixToolkit.Nex.Geometries` (folder `HelixToolkit.Nex.Geometry`) — geometry types, octrees, serialization.
 - `HelixToolkit.Nex.Geometries.Builders` — mesh/geometry builders.
+- `HelixToolkit.Nex.Geometries.Crater` — optional mesh Booleans, splitting, repair and simplification for `Geometry`, via the native `Crater.Mesh` package. Its namespace is `HelixToolkit.Nex.Geometries`.
 - `HelixToolkit.Nex.glTF` — glTF importer.
 
 **Scene + rendering + engine**

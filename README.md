@@ -53,6 +53,7 @@ Currently in development.
     - :white_check_mark: Tone mapping post-processing effect.
     - :white_check_mark: Cascade shadow map.
     - :white_check_mark: Cross sections with filled cuts. [Demo](Source/HelixToolkit-Nex/Samples/Integration/CrossSection/README.md)
+  - :white_check_mark: Mesh cutting and repair with Crater. [Demo](Source/HelixToolkit-Nex/Samples/Integration/CraterCutting/README.md)
   - :white_check_mark: GPU picking.
   - :white_check_mark: Async Buffer/Texture upload with transfer queue.
   - :white_check_mark: Texture loading and caching system.
@@ -110,6 +111,7 @@ Currently in development.
 | HelixToolkit.Nex.Engine                | [![GitHub](https://img.shields.io/badge/GitHub-package-blue)](https://github.com/helix-toolkit/helix-toolkit-nex/pkgs/nuget/HelixToolkit.Nex.Engine)                | [![NuGet](https://img.shields.io/badge/Nuget-package-green)](https://www.nuget.org/packages/HelixToolkit.Nex.Engine)                |
 | HelixToolkit.Nex.EntityComponentSystem | [![GitHub](https://img.shields.io/badge/GitHub-package-blue)](https://github.com/helix-toolkit/helix-toolkit-nex/pkgs/nuget/HelixToolkit.Nex.EntityComponentSystem) | [![NuGet](https://img.shields.io/badge/Nuget-package-green)](https://www.nuget.org/packages/HelixToolkit.Nex.EntityComponentSystem) |
 | HelixToolkit.Nex.Geometries.Builders   | [![GitHub](https://img.shields.io/badge/GitHub-package-blue)](https://github.com/helix-toolkit/helix-toolkit-nex/pkgs/nuget/HelixToolkit.Nex.Geometries.Builders)   | [![NuGet](https://img.shields.io/badge/Nuget-package-green)](https://www.nuget.org/packages/HelixToolkit.Nex.Geometries.Builders)   |
+| HelixToolkit.Nex.Geometries.Crater     | [![GitHub](https://img.shields.io/badge/GitHub-package-blue)](https://github.com/helix-toolkit/helix-toolkit-nex/pkgs/nuget/HelixToolkit.Nex.Geometries.Crater)   | [![NuGet](https://img.shields.io/badge/Nuget-package-green)](https://www.nuget.org/packages/HelixToolkit.Nex.Geometries.Crater)   |
 | HelixToolkit.Nex.Geometry              | [![GitHub](https://img.shields.io/badge/GitHub-package-blue)](https://github.com/helix-toolkit/helix-toolkit-nex/pkgs/nuget/HelixToolkit.Nex.Geometry)              | [![NuGet](https://img.shields.io/badge/Nuget-package-green)](https://www.nuget.org/packages/HelixToolkit.Nex.Geometry)              |
 | HelixToolkit.Nex.glTF                  | [![GitHub](https://img.shields.io/badge/GitHub-package-blue)](https://github.com/helix-toolkit/helix-toolkit-nex/pkgs/nuget/HelixToolkit.Nex.glTF)                  | [![NuGet](https://img.shields.io/badge/Nuget-package-green)](https://www.nuget.org/packages/HelixToolkit.Nex.glTF)                  |
 | HelixToolkit.Nex.Graphics              | [![GitHub](https://img.shields.io/badge/GitHub-package-blue)](https://github.com/helix-toolkit/helix-toolkit-nex/pkgs/nuget/HelixToolkit.Nex.Graphics)              | [![NuGet](https://img.shields.io/badge/Nuget-package-green)](https://www.nuget.org/packages/HelixToolkit.Nex.Graphics)              |
