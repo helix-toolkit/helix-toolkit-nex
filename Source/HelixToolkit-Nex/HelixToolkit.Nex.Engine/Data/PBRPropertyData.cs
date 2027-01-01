@@ -85,7 +85,8 @@ public sealed class PBRPropertyData : Initializable, IPBRPropertyData
 
     public bool Update()
     {
-        if (!Buffer.Valid || _buffer is null)
+        // The buffer is missing if it could not be created or could not grow before
+        if (_buffer is null || _buffer.EnsureCapacity(InitialBufferSize, exact: true) != ResultCode.Ok)
         {
             return false;
         }
@@ -133,6 +134,6 @@ public sealed class PBRPropertyData : Initializable, IPBRPropertyData
                 }
             }
         }
-        return true;
+        return Buffer.Valid; // A failed growth leaves no buffer to draw with
     }
 }

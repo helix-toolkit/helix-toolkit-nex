@@ -5,7 +5,10 @@ internal sealed class MeshInfoData : Initializable, IRenderData
     public const int InitialBufferSize = 64;
     private static readonly ITracer _tracer = TracerFactory.GetTracer(nameof(MeshInfoData));
     private readonly IResourceManager _resourceManager;
-    private ElementBuffer<MeshInfo>? _buffer;
+
+    // A ring, so that an update does not have to wait for the frames that the GPU still draws
+    private RingElementBuffer<MeshInfo>? _buffer;
+    private readonly HashSet<Geometry> _changed = [];
 
     // The version of the geometries in the buffer, null before the first upload
     private ulong? _version;
@@ -28,7 +31,7 @@ internal sealed class MeshInfoData : Initializable, IRenderData
 
     public bool Update()
     {
-        if (!Buffer.Valid || _buffer is null)
+        if (_buffer is null)
         {
             return false;
         }
@@ -39,20 +42,62 @@ internal sealed class MeshInfoData : Initializable, IRenderData
             return true;
         }
         using var t = _tracer.BeginScope(nameof(Update));
-        // Make sure GPU is not using the buffer before updating.
-        // Must not reset the fence here, engine will handle it.
-        Context.WaitAll(reset: false);
-        if (_resourceManager.Geometries.UploadMeshInfoDynamic(_buffer).CheckResult() == ResultCode.Ok)
+        if (_buffer.CurrentVersion != 0) // Otherwise nothing was drawn with the slot
+        {
+            _buffer.Advance();
+        }
+        if (
+            TryUpdateChanged(_buffer)
+            || _resourceManager.Geometries.UploadMeshInfoDynamic(_buffer.Current).CheckResult() == ResultCode.Ok
+        )
         {
             _version = version;
+            _buffer.CurrentVersion = version + 1; // 0 is a slot without data
+        }
+        else
+        {
+            _version = null; // Try again in the next frame
+            _buffer.CurrentVersion = 0;
+        }
+        _changed.Clear(); // Do not keep removed geometries alive
+        return _version is not null;
+    }
+
+    /// <summary>
+    /// Writes only the geometries that have changed since the current slot was written.
+    /// </summary>
+    /// <returns><see langword="false"/> if all geometries have to be written.</returns>
+    private bool TryUpdateChanged(RingElementBuffer<MeshInfo> buffer)
+    {
+        if (
+            buffer.CurrentVersion == 0
+            || !_resourceManager.Geometries.TryGetChanges(buffer.CurrentVersion - 1, _changed)
+        )
+        {
+            return false;
+        }
+        foreach (var geometry in _changed)
+        {
+            // The geometry may have been removed, and may even belong to another manager now
+            var id = geometry.Id;
+            if (id >= buffer.Count || _resourceManager.Geometries.GetGeometryById(id) != geometry)
+            {
+                return false;
+            }
+            var info = geometry.GetMeshInfo();
+            if (buffer.WriteElement(ref info, (int)id) != ResultCode.Ok)
+            {
+                return false;
+            }
         }
         return true;
     }
 
     protected override ResultCode OnInitializing()
     {
-        _buffer = new ElementBuffer<MeshInfo>(
+        _buffer = new RingElementBuffer<MeshInfo>(
             Context,
+            (int)GraphicsSettings.MaxFrameInFlight,
             InitialBufferSize,
             BufferUsageBits.Storage,
             true,

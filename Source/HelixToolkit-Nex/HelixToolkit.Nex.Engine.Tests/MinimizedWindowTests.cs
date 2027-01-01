@@ -42,4 +42,34 @@ public sealed class MinimizedWindowTests
         Assert.AreEqual(submitted + 1, context.SubmittedCommands.Count);
         Assert.AreEqual(texture, context.SubmittedCommands[submitted].Item3);
     }
+
+    [TestMethod]
+    public void RenderOffscreen_RecordsNothing_WhileTheDataCannotBeUpdated()
+    {
+        using var context = new MockContext();
+        context.Initialize();
+        using var services = new ServiceCollection()
+            .AddSingleton<IContext>(context)
+            .AddSingleton<IResourceManager, ResourceManager>()
+            .BuildServiceProvider();
+        var engine = new Engine(new EngineConfig(services));
+        using var renderContext = engine.CreateRenderContext();
+        renderContext.WindowSize = new Maths.Size(32, 32);
+        using var world = new WorldDataProvider(services);
+        Assert.IsTrue(world.Initialize());
+
+        // The mesh infos have no buffer yet
+        Assert.AreEqual(0, Render());
+        Assert.AreEqual(ResultCode.Ok, world.ResourceManager.Initialize());
+        Assert.AreNotEqual(0, Render());
+
+        int Render()
+        {
+            engine.BeginFrame();
+            var commands = engine.RenderOffscreen(renderContext, world, context.CurrentSwapchainTexture);
+            var count = ((MockCommandBuffer)commands).RecordedCommands.Count;
+            engine.Submit(commands, TextureHandle.Null);
+            return count;
+        }
+    }
 }

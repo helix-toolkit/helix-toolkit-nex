@@ -115,6 +115,25 @@ public partial class Engine
         _pickingReqIdsPerFrame.Clear();
     }
 
+    /// <summary>
+    /// Drops the picking requests of a viewport that was not rendered.
+    /// </summary>
+    private void DropPendingPickings(RenderContext context)
+    {
+        foreach (var requestId in context.PickingContext.DropPending())
+        {
+            // Viewports number their requests independently
+            if (_pendingPickings.TryGetValue(requestId, out var pending) && pending.Context == context)
+            {
+                _pendingPickings.Remove(requestId);
+                _logger.LogWarning(
+                    "Picking request {RequestId} was dropped because its viewport was skipped.",
+                    requestId
+                );
+            }
+        }
+    }
+
     private void ProcessPickingResults()
     {
         // (b) Picking readback: for any pending picking whose copy has actually been submitted,

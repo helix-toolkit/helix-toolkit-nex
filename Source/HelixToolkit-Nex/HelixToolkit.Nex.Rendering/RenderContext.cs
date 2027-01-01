@@ -171,6 +171,12 @@ public sealed class RenderContext(IServiceProvider services) : Initializable
 
     internal readonly PickingContext PickingContext = new(services.GetRequiredService<IContext>());
 
+    /// <summary>
+    /// Whether the last <see cref="Renderer.Render"/> recorded nothing, so that the textures of this viewport still
+    /// show an earlier frame.
+    /// </summary>
+    internal bool IsFrameSkipped { get; set; }
+
     public readonly IContext Context = services.GetRequiredService<IContext>();
 
     public readonly ForwardPlusLightCulling.Config FPLightConfig = ForwardPlusLightCulling
@@ -404,15 +410,20 @@ public sealed class RenderContext(IServiceProvider services) : Initializable
     /// </summary>
     /// <remarks>This method updates the rendering data and logs a warning if the update fails. Ensure that
     /// the <c>Data</c> object is properly initialized before calling this method.</remarks>
-    public void BeginFrame()
+    /// <returns>
+    /// <see langword="false"/> if the update failed. Nothing must be drawn then, since the data may refer to buffers
+    /// that do not exist anymore.
+    /// </returns>
+    public bool BeginFrame()
     {
         Statistics.LogFPS = RenderParams.LogFPSInDebug;
         Statistics.BeginFrame();
         if (Data?.Update(Frame) == false)
         {
             _logger.LogWarning("Failed to update render data.");
-            return;
+            return false;
         }
+        return true;
     }
 
     /// <summary>

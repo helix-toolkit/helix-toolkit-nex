@@ -86,6 +86,17 @@ public sealed class GeometryElementCountTests
         }
     }
 
+    private sealed class WaitCountingContext : MockContext, IContext
+    {
+        public int WaitCount { get; private set; }
+
+        void IContext.WaitAll(bool reset)
+        {
+            ++WaitCount;
+            WaitAll(reset);
+        }
+    }
+
     /// <summary>Keeps async buffer uploads in flight until the test completes them.</summary>
     private sealed class DeferredUploadContext : MockContext, IContext
     {
@@ -311,7 +322,7 @@ public sealed class GeometryElementCountTests
     {
         using var scene = new Scene();
         var nodes = new List<(LineNode Node, Geometry Geometry)>();
-        for (var i = 0; i < 1100; ++i)
+        for (var i = 0; i < 4200; ++i)
         {
             var geometry = scene.Add(new Geometry([new(0, 0, 0, 1), new(1, 0, 0, 1)], Topology.Line));
             nodes.Add((new LineNode(scene.World, "Line") { Geometry = geometry }, geometry));
@@ -719,6 +730,575 @@ public sealed class GeometryElementCountTests
                 Assert.AreEqual(ResultCode.Ok, context.Download(buffer, (nint)(&value), (uint)sizeof(Vector4)));
                 return value.X;
             }
+        }
+    }
+
+    [TestMethod]
+    public void ChangedGeometry_LeavesTheMeshInfosOfSubmittedFramesAlone_WithoutWaiting()
+    {
+        var context = new WaitCountingContext { CompleteSubmitsImmediately = false };
+        using var scene = new Scene(context);
+        var geometry = new Geometry(isDynamic: true);
+        Fill(geometry, 2);
+        scene.AddMesh(scene.Add(geometry));
+        scene.Update();
+        var infos = scene.Provider.ResourceManager.MeshInfoData;
+        var waits = context.WaitCount;
+        var inFlight = new Queue<(SubmitHandle Submit, BufferHandle Buffer, float Radius)>();
+        var buffers = new HashSet<BufferHandle>();
+        for (var frame = 0; frame < 20; ++frame)
+        {
+            if (inFlight.Count == 2)
+            {
+                context.CompleteSubmit(inFlight.Dequeue().Submit); // Like Engine.BeginFrame
+            }
+            geometry.Vertices[0] = new Vector4(100 + frame, 0, 0, 1);
+            geometry.MarkDirty(GeometryBufferType.Vertex);
+            geometry.UpdateBounds();
+            scene.Update();
+            foreach (var (_, buffer, radius) in inFlight)
+            {
+                Assert.AreEqual(radius, ReadRadius(buffer), $"Frame {frame} changed mesh infos that are in flight.");
+            }
+            Assert.AreEqual(geometry.BoundingSphereLocal.Radius, ReadRadius(infos.Buffer));
+            buffers.Add(infos.Buffer);
+            var submit = ((IContext)context).Submit(context.AcquireCommandBuffer(), default, default);
+            inFlight.Enqueue((submit, infos.Buffer, geometry.BoundingSphereLocal.Radius));
+        }
+        Assert.AreEqual(waits, context.WaitCount, "An edited geometry waits for the GPU.");
+        Assert.IsLessThanOrEqualTo(4, buffers.Count, "The buffers are not used again.");
+
+        float ReadRadius(BufferHandle buffer)
+        {
+            unsafe
+            {
+                var values = new MeshInfo[geometry.Id + 1];
+                fixed (MeshInfo* data = values)
+                {
+                    var size = (uint)values.Length * MeshInfo.SizeInBytes;
+                    Assert.AreEqual(ResultCode.Ok, context.Download(buffer, (nint)data, size));
+                }
+                return values[geometry.Id].SphereRadius;
+            }
+        }
+    }
+
+    [TestMethod]
+    public void StaticIndices_AreNotOverwritten_WhileARecordedViewportUsesThem()
+    {
+        var context = new WaitCountingContext { CompleteSubmitsImmediately = false };
+        using var scene = new Scene(context);
+        var removed = scene.Add(new Geometry());
+        Fill(removed, 1);
+        removed.MarkDirty(GeometryBufferType.All);
+        var kept = new Geometry();
+        Fill(kept, 2);
+        var node = scene.AddMesh(scene.Add(kept));
+        scene.Update();
+        var indices = scene.Provider.ResourceManager.StaticMeshIndexData;
+        var recorded = indices.Buffer;
+        var waits = context.WaitCount;
+
+        // Another viewport of the same frame, nothing is submitted in between
+        Assert.IsTrue(scene.Provider.ResourceManager.Geometries.Remove(removed));
+        var added = new Geometry();
+        Fill(added, 50);
+        scene.Add(added);
+        scene.Update();
+
+        Assert.AreNotEqual(recorded, indices.Buffer);
+        Assert.AreEqual(waits, context.WaitCount);
+        Assert.AreEqual(150u, kept.IndexOffset);
+        Assert.AreEqual(150u, FindDraw(scene.Provider.MeshDrawStreams.AllStreams, node)!.Value.FirstIndex);
+    }
+
+    [TestMethod]
+    public void StaticIndicesThatCannotGrow_KeepTheFormerOnes_UntilTheyCan()
+    {
+        using var scene = new Scene();
+        var geometry = new Geometry();
+        Fill(geometry, 2);
+        var node = scene.AddMesh(scene.Add(geometry));
+        scene.Update();
+        var indices = scene.Provider.ResourceManager.StaticMeshIndexData;
+        var former = indices.Buffer;
+
+        var added = new Geometry();
+        Fill(added, 2);
+        var addedNode = scene.AddMesh(scene.Add(added));
+        scene.Context.FailBufferCreation = desc => desc.Usage.HasFlag(BufferUsageBits.Index);
+        scene.Update();
+        Assert.AreEqual(former, indices.Buffer);
+        Assert.AreEqual(6u, FindDraw(scene.Provider.MeshDrawStreams.AllStreams, node)!.Value.IndexCount);
+
+        scene.Context.FailBufferCreation = null;
+        scene.Update();
+        Assert.AreEqual(12u, indices.Count);
+        var draw = FindDraw(scene.Provider.MeshDrawStreams.AllStreams, addedNode)!.Value;
+        Assert.AreEqual(6u, draw.IndexCount);
+        Assert.AreEqual(added.IndexOffset, draw.FirstIndex);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void StaticMeshThatBecomesDynamic_DrawsFromTheStartOfItsOwnIndices(bool addAgain)
+    {
+        using var scene = new Scene();
+        var first = new Geometry();
+        Fill(first, 2);
+        scene.Add(first);
+        var geometry = new Geometry();
+        Fill(geometry, 2);
+        var node = scene.AddMesh(scene.Add(geometry));
+        scene.Update();
+        Assert.AreEqual(6u, FindDraw(scene.Provider.MeshDrawStreams.AllStreams, node)!.Value.FirstIndex);
+
+        SetDynamic(true);
+        var draw = FindDraw(scene.Provider.MeshDrawStreams.AllStreams, node)!.Value;
+        Assert.AreEqual(0u, draw.FirstIndex);
+        Assert.AreEqual(6u, draw.IndexCount);
+
+        SetDynamic(false);
+        draw = FindDraw(scene.Provider.MeshDrawStreams.AllStreams, node)!.Value;
+        Assert.AreEqual(6u, draw.FirstIndex);
+        Assert.AreEqual(6u, draw.IndexCount);
+
+        void SetDynamic(bool dynamic)
+        {
+            var geometries = scene.Provider.ResourceManager.Geometries;
+            if (addAgain)
+            {
+                Assert.IsTrue(geometries.Remove(geometry));
+            }
+            geometry.IsDynamic = dynamic;
+            if (addAgain)
+            {
+                scene.Add(geometry);
+            }
+            geometry.MarkDirty(GeometryBufferType.All);
+            node.Geometry = null;
+            node.Geometry = geometry;
+            scene.Update();
+        }
+    }
+
+    [TestMethod]
+    public void UploadOfAnotherThread_DoesNotBlockTheFrame()
+    {
+        using var context = new DeferredUploadContext();
+        using var scene = new Scene(context);
+        var geometry = scene.Add(CreateLine());
+        var node = new LineNode(scene.World, "Line") { Geometry = geometry };
+        scene.Update();
+        AddLines(geometry, 1);
+        var first = geometry.UpdateBuffersAsync(context, GeometryBufferType.Vertex);
+        AddLines(geometry, 1);
+        var second = new Thread(() => geometry.UpdateBuffers(context, GeometryBufferType.Vertex));
+        second.Start(); // Waits for the first upload
+        Assert.IsTrue(SpinWait.SpinUntil(() => second.ThreadState == ThreadState.WaitSleepJoin, 5000));
+
+        var frame = Task.Run(scene.Update);
+        var finished = frame.Wait(5000);
+        context.CompleteUploads(ResultCode.Ok);
+        second.Join();
+        frame.Wait();
+        Assert.IsTrue(finished, "The frame waited for the upload.");
+        Assert.AreEqual(ResultCode.Ok, first.GetAwaiter().GetResult());
+
+        scene.Update();
+        Assert.AreEqual(3u, FindLine(scene, node)!.Value.LineCount);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void UpdatesWithoutAFrame_UseTheSameBuffer(bool dynamic)
+    {
+        using var scene = new Scene();
+        var geometry = new Geometry(isDynamic: dynamic);
+        Fill(geometry, 2);
+        scene.AddMesh(scene.Add(geometry));
+        scene.Update();
+        var inUse = geometry.VertexBuffer.GpuAddress;
+        var created = 0;
+        scene.Context.FailBufferCreation = _ =>
+        {
+            ++created;
+            return false;
+        };
+
+        for (var i = 1; i <= 100; ++i)
+        {
+            geometry.Vertices[0] = new Vector4(i, 0, 0, 1);
+            Assert.AreEqual(ResultCode.Ok, geometry.UpdateBuffers(scene.Context, GeometryBufferType.Vertex));
+        }
+        Assert.AreEqual(1, created);
+        Assert.AreEqual(inUse, geometry.VertexBuffer.GpuAddress);
+
+        scene.Update();
+        Assert.AreNotEqual(inUse, geometry.VertexBuffer.GpuAddress);
+        unsafe
+        {
+            Vector4 value;
+            scene.Context.Download(geometry.VertexBuffer, (nint)(&value), (uint)sizeof(Vector4));
+            Assert.AreEqual(100, value.X);
+        }
+    }
+
+    [TestMethod]
+    public void MeshInfosThatCannotBeUploaded_StopTheFrame_UntilTheyCan()
+    {
+        using var scene = new Scene();
+        var geometry = new Geometry(isDynamic: true);
+        Fill(geometry, 2);
+        scene.AddMesh(scene.Add(geometry));
+        scene.Update();
+        ((IContext)scene.Context).Submit(scene.Context.AcquireCommandBuffer(), default, default);
+
+        for (var i = 0; i < 100; ++i) // More than fit
+        {
+            scene.Add(CreateLine());
+        }
+        scene.Context.FailBufferCreation = _ => true;
+        var frame = new FrameInfo(1000, TimeSpan.FromSeconds(1000));
+        using (HxDebug.TemporarilyDisableAsserts())
+        {
+            Assert.IsFalse(scene.Provider.Update(in frame));
+            Assert.IsFalse(scene.Provider.Update(in frame));
+        }
+
+        scene.Context.FailBufferCreation = null;
+        Assert.IsTrue(scene.Provider.Update(in frame));
+        Assert.AreEqual(geometry.GetMeshInfo(), scene.GetMeshInfo(geometry));
+    }
+
+    [TestMethod]
+    public void MaterialsThatCannotGrow_StopTheFrame_UntilTheyCan()
+    {
+        using var scene = new Scene();
+        var resources = scene.Provider.ResourceManager;
+        scene.Update();
+        for (var i = 0; i < 2 * Data.PBRPropertyData.InitialBufferSize; ++i)
+        {
+            resources.PBRPropertyManager.Create(PBRShadingMode.PBR);
+        }
+        resources.ProcessEvents();
+        scene.Context.FailBufferCreation = _ => true;
+        var frame = new FrameInfo(1000, TimeSpan.FromSeconds(1000));
+        using (HxDebug.TemporarilyDisableAsserts())
+        {
+            Assert.IsFalse(scene.Provider.Update(in frame));
+            Assert.IsFalse(scene.Provider.Update(in frame));
+        }
+
+        scene.Context.FailBufferCreation = null;
+        Assert.IsTrue(scene.Provider.Update(in frame));
+        Assert.IsTrue(resources.PBRPropertyData.Buffer.Valid);
+        Assert.AreEqual(2u * Data.PBRPropertyData.InitialBufferSize, resources.PBRPropertyData.Count);
+    }
+
+    [TestMethod]
+    public void BuffersThatCannotBeCreated_StopTheFrame_UntilTheyCan()
+    {
+        var context = new MockContext { FailBufferCreation = desc => desc.Usage.HasFlag(BufferUsageBits.Index) };
+        using var scene = new Scene(context);
+        var geometry = new Geometry();
+        Fill(geometry, 2);
+        scene.AddMesh(scene.Add(geometry));
+        scene.Provider.ResourceManager.ProcessEvents();
+        var frame = new FrameInfo(1000, TimeSpan.FromSeconds(1000));
+        using (HxDebug.TemporarilyDisableAsserts())
+        {
+            Assert.IsFalse(scene.Provider.Update(in frame));
+        }
+
+        context.FailBufferCreation = null;
+        Assert.IsTrue(scene.Provider.Update(in frame));
+        Assert.AreEqual(6u, scene.Provider.ResourceManager.StaticMeshIndexData.Count);
+    }
+
+    [TestMethod]
+    public void StaticMeshWithTooFewVertices_IsNotDrawn_AfterTheIndicesArePackedAgain()
+    {
+        using var scene = new Scene();
+        var geometry = new Geometry();
+        Fill(geometry, 10);
+        geometry.Vertices.Add(Vector4.UnitW); // No index refers to it
+        var node = scene.AddMesh(scene.Add(geometry));
+        scene.Update();
+        Assert.AreEqual(30u, FindDraw(scene.Provider.MeshDrawStreams.AllStreams, node)!.Value.IndexCount);
+
+        geometry.Vertices.RemoveRange(30, 1);
+        AssertDrawnAfterPacking(true);
+        geometry.Vertices.RemoveRange(29, 1);
+        AssertDrawnAfterPacking(false);
+
+        void AssertDrawnAfterPacking(bool drawn)
+        {
+            geometry.MarkDirty(GeometryBufferType.Vertex);
+            scene.Update();
+            Assert.AreEqual(drawn, FindDraw(scene.Provider.MeshDrawStreams.AllStreams, node) is not null);
+
+            var other = new Geometry();
+            Fill(other, 1);
+            scene.Add(other);
+            scene.Update();
+            Assert.AreEqual(drawn, FindDraw(scene.Provider.MeshDrawStreams.AllStreams, node) is not null);
+        }
+    }
+
+    [TestMethod]
+    public void LastStaticIndicesRemoved_AreNotDrawn()
+    {
+        using var scene = new Scene();
+        var geometry = new Geometry();
+        Fill(geometry, 2);
+        var node = scene.AddMesh(scene.Add(geometry));
+        scene.Update();
+
+        geometry.Indices.Clear();
+        geometry.MarkDirty(GeometryBufferType.Index);
+        scene.Update();
+        Assert.AreEqual(0, geometry.DrawableIndexCount);
+        Assert.IsNull(FindDraw(scene.Provider.MeshDrawStreams.AllStreams, node));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void StaticGeometryUploadedBeforeItWasAdded_IsDrawn(bool async)
+    {
+        using var scene = new Scene();
+        var first = new Geometry();
+        Fill(first, 1);
+        scene.Add(first);
+        scene.Update();
+
+        var geometry = new Geometry();
+        Fill(geometry, 2);
+        Assert.AreEqual(ResultCode.Ok, geometry.UpdateBuffers(scene.Context));
+        Assert.AreEqual(GeometryBufferType.None, geometry.BufferDirty);
+        if (async)
+        {
+            Assert.IsTrue(scene.Provider.ResourceManager.Geometries.AddAsync(geometry).GetAwaiter().GetResult().Success);
+        }
+        else
+        {
+            scene.Add(geometry);
+        }
+        var node = scene.AddMesh(geometry);
+        scene.Update();
+
+        var draw = FindDraw(scene.Provider.MeshDrawStreams.AllStreams, node)!.Value;
+        Assert.AreEqual(6u, draw.IndexCount);
+        Assert.AreEqual(3u, draw.FirstIndex);
+    }
+
+    [TestMethod]
+    public void AsyncUpdateAfterASynchronousOne_UsesAnotherBuffer()
+    {
+        // The copies run on different queues, so the older one could finish last
+        using var scene = new Scene();
+        var geometry = scene.Add(CreateLine());
+        scene.Update();
+        var created = 0;
+        scene.Context.FailBufferCreation = _ =>
+        {
+            ++created;
+            return false;
+        };
+
+        geometry.UpdateBuffers(scene.Context, GeometryBufferType.Vertex);
+        Assert.AreEqual(1, created);
+        var update = geometry.UpdateBuffersAsync(scene.Context, GeometryBufferType.Vertex);
+        Assert.AreEqual(ResultCode.Ok, update.GetAwaiter().GetResult());
+        Assert.AreEqual(2, created);
+        geometry.UpdateBuffers(scene.Context, GeometryBufferType.Vertex);
+        Assert.AreEqual(2, created, "The async upload has finished, so its buffer can be used again.");
+    }
+
+    [TestMethod]
+    public void GeometryMovedToAnotherEngine_LeavesTheMeshInfosOfTheFirstOne()
+    {
+        using var first = new Scene();
+        using var second = new Scene();
+        var kept = first.Add(CreateLine());
+        var moved = first.Add(CreateLine());
+        for (var i = 0; i < 10; ++i)
+        {
+            kept.MarkDirty(GeometryBufferType.Vertex); // Writes all ring slots
+            first.Update();
+            ((IContext)first.Context).Submit(first.Context.AcquireCommandBuffer(), default, default);
+        }
+
+        Assert.IsTrue(first.Provider.ResourceManager.Geometries.Remove(moved));
+        moved.Vertices.Add(new Vector4(50, 0, 0, 1));
+        moved.Vertices.Add(new Vector4(60, 0, 0, 1));
+        second.Add(moved);
+        second.Update();
+        Assert.AreEqual(kept.Id, moved.Id);
+        first.Update();
+
+        Assert.AreEqual(kept.GetMeshInfo(), first.GetMeshInfo(kept));
+    }
+
+    [TestMethod]
+    public void RemovedGeometry_IsNotKeptAlive()
+    {
+        using var scene = new Scene();
+        scene.Add(CreateLine());
+        scene.Update();
+        var removed = AddAndRemove();
+        for (var i = 0; i < 5; ++i)
+        {
+            scene.Update();
+            ((IContext)scene.Context).Submit(scene.Context.AcquireCommandBuffer(), default, default);
+        }
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.IsFalse(removed.TryGetTarget(out _));
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        WeakReference<Geometry> AddAndRemove()
+        {
+            var geometry = scene.Add(CreateLine());
+            for (var i = 0; i < 10; ++i)
+            {
+                geometry.MarkDirty(GeometryBufferType.Vertex);
+                scene.Update();
+                ((IContext)scene.Context).Submit(scene.Context.AcquireCommandBuffer(), default, default);
+            }
+            scene.Provider.ResourceManager.Geometries.Remove(geometry);
+            return new WeakReference<Geometry>(geometry);
+        }
+    }
+
+    [TestMethod]
+    public void MeshInfos_OfUnchangedGeometries_AreNotWrittenAgain()
+    {
+        using var scene = new Scene();
+        var edited = new Geometry(isDynamic: true);
+        Fill(edited, 2);
+        scene.AddMesh(scene.Add(edited));
+        var unchanged = new Geometry(isDynamic: true);
+        Fill(unchanged, 2);
+        scene.AddMesh(scene.Add(unchanged));
+        for (var i = 0; i < 10; ++i)
+        {
+            Edit(); // Writes all ring slots
+        }
+        var infos = scene.Provider.ResourceManager.MeshInfoData;
+        var marked = infos.Buffer;
+        var marker = new MeshInfo { SphereRadius = 1234 };
+        unsafe
+        {
+            var offset = unchanged.Id * MeshInfo.SizeInBytes;
+            scene.Context.Upload(marked, offset, (nint)(&marker), MeshInfo.SizeInBytes);
+        }
+        var frames = 0;
+        do
+        {
+            Edit();
+            Assert.IsLessThan(10, ++frames, "The buffer is not used again.");
+        } while (infos.Buffer != marked);
+
+        Assert.AreEqual(1234, scene.GetMeshInfo(unchanged).SphereRadius);
+
+        void Edit()
+        {
+            edited.MarkDirty(GeometryBufferType.Vertex);
+            scene.Update();
+            Assert.AreEqual(edited.VertexBuffer.GpuAddress, scene.GetMeshInfo(edited).VertexBufferAddress);
+            ((IContext)scene.Context).Submit(scene.Context.AcquireCommandBuffer(), default, default);
+        }
+    }
+
+    [TestMethod]
+    public void MeshInfos_FollowRandomChanges()
+    {
+        var context = new MockContext { CompleteSubmitsImmediately = false };
+        using var scene = new Scene(context);
+        var manager = scene.Provider.ResourceManager.Geometries;
+        var random = new Random(1);
+        var geometries = new List<Geometry>();
+        var submits = new Queue<SubmitHandle>();
+        for (var frame = 0; frame < 300; ++frame)
+        {
+            for (var change = random.Next(4); change > 0; --change)
+            {
+                var index = random.Next(geometries.Count + 1);
+                if (index == geometries.Count || geometries.Count < 5)
+                {
+                    var geometry = new Geometry(isDynamic: random.Next(2) == 0);
+                    Fill(geometry, random.Next(1, 20));
+                    geometries.Add(scene.Add(geometry));
+                }
+                else if (random.Next(3) == 0)
+                {
+                    Assert.IsTrue(manager.Remove(geometries[index]));
+                    geometries.RemoveAt(index);
+                }
+                else
+                {
+                    Fill(geometries[index], random.Next(1, 20));
+                    geometries[index].MarkDirty(GeometryBufferType.Vertex | GeometryBufferType.Index);
+                    geometries[index].UpdateBounds();
+                }
+            }
+            scene.Update();
+            foreach (var geometry in geometries)
+            {
+                Assert.AreEqual(geometry.GetMeshInfo(), scene.GetMeshInfo(geometry), $"Frame {frame}");
+            }
+            submits.Enqueue(((IContext)context).Submit(context.AcquireCommandBuffer(), default, default));
+            if (submits.Count > 2)
+            {
+                context.CompleteSubmit(submits.Dequeue());
+            }
+        }
+    }
+
+    [TestMethod]
+    public void AttributesSetBeforeTheVertices_AreUploadedWithThem()
+    {
+        using var scene = new Scene();
+        var geometry = scene.Add(CreateLine(colors: true));
+        scene.Update();
+        geometry.VertexColors = [Vector4.One, Vector4.One, Vector4.One, Vector4.One];
+        geometry.MarkDirty(GeometryBufferType.VertexColor);
+        using (HxDebug.TemporarilyDisableAsserts())
+        {
+            scene.Update(); // They do not fit yet
+        }
+
+        AddLines(geometry, 1);
+        geometry.MarkDirty(GeometryBufferType.Vertex);
+        scene.Update();
+
+        Assert.AreEqual(4, geometry.UploadedVertexCount);
+        Assert.AreNotEqual(0ul, geometry.VertexColorAddress);
+        Assert.AreEqual(geometry.VertexColorAddress, scene.GetMeshInfo(geometry).VertexColorBufferAddress);
+
+        // The same when the number is that of the former colors again
+        AddLines(geometry, 1);
+        geometry.MarkDirty(GeometryBufferType.Vertex);
+        scene.Update();
+        geometry.VertexColors = [Vector4.Zero, Vector4.Zero, Vector4.Zero, Vector4.Zero];
+        geometry.MarkDirty(GeometryBufferType.VertexColor);
+        using (HxDebug.TemporarilyDisableAsserts())
+        {
+            scene.Update();
+        }
+        geometry.Vertices.RemoveRange(4, 2);
+        geometry.MarkDirty(GeometryBufferType.Vertex);
+        scene.Update();
+        unsafe
+        {
+            Vector4 color;
+            scene.Context.Download(geometry.VertexColorBuffer, (nint)(&color), (uint)sizeof(Vector4));
+            Assert.AreEqual(Vector4.Zero, color);
         }
     }
 

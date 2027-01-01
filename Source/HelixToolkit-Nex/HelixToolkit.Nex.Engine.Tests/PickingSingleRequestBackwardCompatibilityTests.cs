@@ -144,6 +144,41 @@ public class PickingSingleRequestBackwardCompatibilityTests
         Assert.AreEqual(1, invocations, "A delivered single request must not be re-delivered on a later frame.");
     }
 
+    [TestMethod]
+    public void RequestOfASkippedViewport_IsDropped()
+    {
+        using var mock = new CannedEntityIdContext();
+        mock.Initialize();
+        using var services = new ServiceCollection()
+            .AddSingleton<IContext>(mock)
+            .AddSingleton<IResourceManager, ResourceManager>()
+            .BuildServiceProvider();
+        var engine = new Engine(new EngineConfig(services));
+        using var rc = engine.CreateRenderContext();
+        rc.WindowSize = new Maths.Size(48, 48);
+        engine.RenderOffscreen(rc, null!, TextureHandle.Null);
+        InstallEntityIdTexture(mock, rc);
+        // Cannot be updated, since the resource manager is not initialized
+        using var world = new WorldDataProvider(services);
+        Assert.IsTrue(world.Initialize());
+
+        var dropped = 0;
+        var delivered = 0;
+        Render(world, () => ++dropped);
+        Render(null, () => ++delivered);
+        engine.BeginFrame();
+        Assert.AreEqual(0, dropped);
+        Assert.AreEqual(1, delivered);
+
+        void Render(WorldDataProvider? data, Action onPicked)
+        {
+            engine.BeginFrame();
+            var id = engine.CreatePickingRequest(rc, new Vector2(12, 34), _ => onPicked());
+            Assert.AreNotEqual(RenderContext.InvalidPickingRequestId, id);
+            engine.Submit(engine.RenderOffscreen(rc, data!, TextureHandle.Null), TextureHandle.Null);
+        }
+    }
+
     /// <summary>
     /// Requirement 7.3: issuing one picking request per frame across successive frames delivers each
     /// request's Picking Result to its own callback. Each frame issues a single request at a distinct

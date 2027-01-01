@@ -230,11 +230,12 @@ public sealed class ResourceManager : Initializable, IResourceManager
         InstancingManager.ProcessPendingRemovals();
         // Update all geometries with dirty buffers
         Geometries.UpdateDirtyBuffers(Context);
-        StaticMeshIndexData.Update();
-        PBRPropertyData.Update();
-        MeshInfoData.Update();
+        // The draws read all three. Update each of them, so that a failure does not hold back the others.
+        var ready = StaticMeshIndexData.Update();
+        ready &= PBRPropertyData.Update();
+        ready &= MeshInfoData.Update();
         InstancingManager.UploadInstanceBuffers();
-        return true;
+        return ready;
     }
 }
 

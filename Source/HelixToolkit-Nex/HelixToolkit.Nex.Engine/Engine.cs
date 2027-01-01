@@ -584,14 +584,21 @@ public partial class Engine : Initializable
             renderContext.FinalOutputTexture = target;
             renderContext.Frame = Frame;
             cmd = Renderer.Render(renderContext, RenderGraph, cmd);
-            CreateHoverHighlightRequest(renderContext);
-            var frameSlot = (int)(FrameIndex % GraphicsSettings.MaxFrameInFlight);
-            renderContext.PickingContext.SendCommand(
-                cmd,
-                renderContext,
-                frameSlot,
-                _pickingReqIdsPerFrame
-            );
+            if (renderContext.IsFrameSkipped)
+            {
+                DropPendingPickings(renderContext); // The entity ids are those of an earlier frame
+            }
+            else
+            {
+                CreateHoverHighlightRequest(renderContext);
+                var frameSlot = (int)(FrameIndex % GraphicsSettings.MaxFrameInFlight);
+                renderContext.PickingContext.SendCommand(
+                    cmd,
+                    renderContext,
+                    frameSlot,
+                    _pickingReqIdsPerFrame
+                );
+            }
             renderContext.FrameIndex = FrameIndex;
             TraceWorld(dataProvider);
             return cmd;

@@ -74,6 +74,7 @@ public sealed class PointComputeTests
                 .AddSingleton<IResourceManager, ResourceManager>()
                 .BuildServiceProvider();
             Provider = new WorldDataProvider(_services);
+            Assert.AreEqual(ResultCode.Ok, Provider.ResourceManager.Initialize());
             Assert.IsTrue(Provider.Initialize());
             Provider.PointComputeData!.IsNodeEnabled = true;
         }

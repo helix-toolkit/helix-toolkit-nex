@@ -69,7 +69,7 @@ public sealed class GeometryManager(IContext context, EventChannel? events = nul
 
     // The last geometries that have changed. Weak, so that the log keeps no geometry alive. Has its own lock,
     // since a geometry may change while another thread holds the lock of the manager.
-    private const int ChangeLogSize = 1024;
+    private const int ChangeLogSize = 4096;
     private readonly WeakReference<Geometry>?[] _changeLog = new WeakReference<Geometry>?[ChangeLogSize];
     private readonly object _changeLogLock = new();
     private ulong _changeVersion;

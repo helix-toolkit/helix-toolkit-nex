@@ -275,7 +275,9 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 - **Draw streams (issue #176)**: incremental draw updates no longer write the GPU ring slot that submits in flight may still read. They advance the ring and patch the new slot with every draw changed since that slot was last written (or re-upload all draws if the slot predates the last rebuild).
 - **Geometries that change their size**: meshes with dynamic geometry, lines and points are drawn with the new number of indices or vertices in the frame that uploads them. Assigning the geometry to the node again is not needed anymore.
 - **`SceneState`** (node infos): partial updates follow the same scheme, using a CPU copy of the node infos. A full upload no longer idles the GPU (`WaitAll`) to rewrite every slot.
-- Both rely on the fence-retired `RingElementBuffer<T>` (HelixToolkit.Nex.Graphics), so any number of `RenderOffscreen` calls per `Submit` is safe.
+- **Mesh infos**: a changed geometry only updates its own mesh info, in a ring slot that is not in use. The engine does not wait for the GPU anymore.
+- **Static mesh indices**: the shared index buffer is replaced instead of overwritten when its layout changes. Viewports that are already recorded keep their indices, and the engine does not wait for the GPU.
+- All of them except the static mesh indices rely on the fence-retired `RingElementBuffer<T>` (HelixToolkit.Nex.Graphics), so any number of `RenderOffscreen` calls per `Submit` is safe.
 
 ### Updates to Camera Controllers
 

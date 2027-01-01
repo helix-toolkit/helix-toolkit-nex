@@ -33,14 +33,19 @@ public sealed class StaticMeshIndexData : Initializable, IStaticMeshIndexData
 
     protected override ResultCode OnInitializing()
     {
-        _buffer = new ElementBuffer<uint>(
+        _buffer = CreateBuffer(InitialBufferSize);
+        return ResultCode.Ok;
+    }
+
+    private ElementBuffer<uint> CreateBuffer(int capacity)
+    {
+        return new ElementBuffer<uint>(
             _context,
-            InitialBufferSize,
+            capacity,
             BufferUsageBits.Storage | BufferUsageBits.Index,
             true,
             "StaticMeshIndices"
         );
-        return ResultCode.Ok;
     }
 
     protected override ResultCode OnTearingDown()
@@ -53,7 +58,7 @@ public sealed class StaticMeshIndexData : Initializable, IStaticMeshIndexData
 
     public bool Update()
     {
-        if (!Buffer.Valid || _buffer is null)
+        if (_buffer is null)
         {
             return false;
         }
@@ -63,17 +68,25 @@ public sealed class StaticMeshIndexData : Initializable, IStaticMeshIndexData
             return true;
         }
         using var t = _tracer.BeginScope(nameof(Update));
-        // Make sure GPU is not using the buffer before updating.
-        // Must not reset the fence here, engine will handle it.
-        _context.WaitAll(false);
         _logger.LogInformation("Updating static mesh index buffer...");
-        var result = _resourceManager.Geometries.UploadStaticMeshIndices(_buffer);
-        // The offsets may have moved even when the upload failed halfway.
-        ++LayoutVersion;
-        if (result == ResultCode.Ok)
+        // A new buffer, since viewports that are recorded or submitted already still draw with the former indices.
+        // The context frees the former buffer once the GPU has finished with it.
+        var capacity = Math.Max(InitialBufferSize, _resourceManager.Geometries.TotalStaticIndexCount);
+        var buffer = CreateBuffer(capacity);
+        var result = buffer.Buffer.Valid
+            ? _resourceManager.Geometries.UploadStaticMeshIndices(buffer)
+            : ResultCode.OutOfMemory;
+        if (result != ResultCode.Ok)
         {
-            _version = version;
+            _logger.LogError("Failed to update the static mesh indices: {RESULT}", result);
+            buffer.Dispose();
+            // The former indices, if any, are still right for the existing draws. Try again in the next frame
+            return Buffer.Valid;
         }
+        _buffer.Dispose();
+        _buffer = buffer;
+        ++LayoutVersion;
+        _version = version;
         return true;
     }
 }
