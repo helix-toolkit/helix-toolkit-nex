@@ -431,7 +431,10 @@ public sealed class Viewport
     /// <remarks>Requirement 4.3.</remarks>
     public ImGuiMouseButton PickButton { get; set; } = ImGuiMouseButton.Left;
 
-    /// <summary>Whether to report the pointer to the render context each frame. Defaults to <c>true</c>.</summary>
+    /// <summary>
+    /// Whether to report the pointer to the render context each frame, as (-1, -1) while the viewport is not
+    /// hovered. Defaults to <c>true</c>.
+    /// </summary>
     /// <remarks>Requirement 8.4.</remarks>
     public bool ReportPointerToRenderContext { get; set; } = true;
 
@@ -652,6 +655,12 @@ public sealed class Viewport
             if (actions.ReportPointer)
             {
                 _renderContext.SetPointer(actions.PointerX, actions.PointerY);
+            }
+            else if (ReportPointerToRenderContext)
+            {
+                // The pointer is elsewhere. A stale position would keep requesting hover picks, which clear the
+                // gizmo highlight of the viewport under the pointer.
+                _renderContext.SetPointer(-1, -1);
             }
 
             // Invoke the pick callback with clamped, DPI-scaled coordinates (Requirement 7.1). The

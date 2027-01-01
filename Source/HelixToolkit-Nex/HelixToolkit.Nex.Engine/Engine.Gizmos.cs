@@ -95,6 +95,24 @@ public partial class Engine
         Disposer.DisposeAndRemove(ref _gizmoService);
     }
 
+    /// <summary>The viewport whose pointer is over the highlighted handle, if any.</summary>
+    private RenderContext? _highlightViewport;
+
+    private bool IsHighlightCurrent => _highlightViewport is { IsDisposed: false, PointerValid: true };
+
+    /// <summary>
+    /// Clears the highlight once the pointer has left its viewport, which then requests no hover picks anymore.
+    /// </summary>
+    private void ClearHighlightOfLeftViewport()
+    {
+        if (_highlightViewport is null || IsHighlightCurrent || _gizmoService is { IsDragging: true })
+        {
+            return;
+        }
+        _highlightViewport = null;
+        _gizmoService?.ResolveHighlight(false, 0, default);
+    }
+
     private bool CreateHoverHighlightRequest(RenderContext context)
     {
         if (
@@ -122,11 +140,17 @@ public partial class Engine
             return;
         }
         var decoded = Utils.UnpackEntityId(response.Data);
-        Gizmos.ResolveHighlight(
-            decoded.Kind == EntityIdPickKind.Gizmo,
-            decoded.OwningEntityId,
-            decoded.Handle
-        );
+        var isGizmo = decoded.Kind == EntityIdPickKind.Gizmo;
+        // Ignore the result if the pointer has left the viewport meanwhile. Another viewport must not clear the
+        // highlight of the one under the pointer.
+        if (
+            response.Context.PointerValid
+            && (isGizmo || _highlightViewport == response.Context || !IsHighlightCurrent)
+        )
+        {
+            _highlightViewport = isGizmo ? response.Context : null;
+            _gizmoService.ResolveHighlight(isGizmo, decoded.OwningEntityId, decoded.Handle);
+        }
         OnViewportHovering?.Invoke(this, response);
     }
 }
