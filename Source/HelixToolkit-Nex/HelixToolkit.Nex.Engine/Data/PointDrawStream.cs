@@ -26,7 +26,7 @@ internal sealed class PointDrawStream : DrawStreamBase<PointDraw, PointDrawInfo>
             return default;
 
         ref var renderable = ref _renderables[entity];
-        var pointCount = (uint)pointComp.Geometry!.Vertices.Count;
+        var pointCount = GetElementCount(ref pointComp);
         var compute = pointComp.Compute;
         var computed = compute is not null && compute.HasOutput(pointComp.Geometry);
         return new PointDraw
@@ -37,7 +37,7 @@ internal sealed class PointDrawStream : DrawStreamBase<PointDraw, PointDrawInfo>
             EntityId = (uint)entity.Id,
             // A single Point_Quad emits 4 vertices (triangle-strip quad).
             VertexCount = 4,
-            // Plain vertex list: point s = vertex s, so pointCount = Vertices.Count.
+            // Plain vertex list: point s = vertex s, so pointCount = the number of uploaded vertices.
             PointCount = pointCount,
             // One Point_Quad instance per point; PointFrustumCull rewrites this to 0 when culled.
             InstanceCount = pointCount,
@@ -84,6 +84,21 @@ internal sealed class PointDrawStream : DrawStreamBase<PointDraw, PointDrawInfo>
     protected override bool IsValid(ref PointDrawInfo comp)
     {
         return comp.Valid;
+    }
+
+    protected override Geometry? GetGeometry(ref PointDrawInfo comp)
+    {
+        return comp.Geometry;
+    }
+
+    protected override uint GetElementCount(ref PointDraw draw)
+    {
+        return draw.PointCount;
+    }
+
+    protected override uint GetElementCount(ref PointDrawInfo comp)
+    {
+        return (uint)comp.Geometry!.UploadedVertexCount;
     }
 
     protected override uint GetDrawCommandSize()

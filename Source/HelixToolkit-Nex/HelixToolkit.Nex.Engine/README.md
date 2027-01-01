@@ -273,6 +273,7 @@ camera.FocusOn(new Vector3(0, 0, 0), 10f);
 ### Ring-Slot Safety for World Data
 
 - **Draw streams (issue #176)**: incremental draw updates no longer write the GPU ring slot that submits in flight may still read. They advance the ring and patch the new slot with every draw changed since that slot was last written (or re-upload all draws if the slot predates the last rebuild).
+- **Geometries that change their size**: meshes with dynamic geometry, lines and points are drawn with the new number of indices or vertices in the frame that uploads them. Assigning the geometry to the node again is not needed anymore.
 - **`SceneState`** (node infos): partial updates follow the same scheme, using a CPU copy of the node infos. A full upload no longer idles the GPU (`WaitAll`) to rewrite every slot.
 - Both rely on the fence-retired `RingElementBuffer<T>` (HelixToolkit.Nex.Graphics), so any number of `RenderOffscreen` calls per `Submit` is safe.
 

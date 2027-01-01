@@ -48,6 +48,55 @@ public sealed class GeometryManager(IContext context, EventChannel? events = nul
     /// <inheritdoc/>
     public int TotalStaticIndexCount { get; private set; } = 0;
 
+    // The last geometries whose element count changed. Weak, so that the log keeps no geometry alive.
+    // Has its own lock, which is taken while the locks of the manager or a geometry are held.
+    private const int ChangeLogSize = 1024;
+    private readonly WeakReference<Geometry>?[] _changeLog = new WeakReference<Geometry>?[ChangeLogSize];
+    private readonly object _changeLogLock = new();
+    private ulong _elementCountVersion;
+    private ulong _contentVersion;
+
+    /// <inheritdoc/>
+    public ulong ElementCountVersion => Volatile.Read(ref _elementCountVersion);
+
+    /// <inheritdoc/>
+    public ulong ContentVersion => Volatile.Read(ref _contentVersion);
+
+    /// <inheritdoc/>
+    public bool TryGetElementCountChanges(ulong version, ICollection<Geometry> changed)
+    {
+        lock (_changeLogLock)
+        {
+            if (version > _elementCountVersion || _elementCountVersion - version > ChangeLogSize)
+            {
+                return false;
+            }
+            for (var i = version; i < _elementCountVersion; ++i)
+            {
+                if (_changeLog[i % ChangeLogSize]!.TryGetTarget(out var geometry))
+                {
+                    changed.Add(geometry);
+                }
+            }
+            return true;
+        }
+    }
+
+    internal void NotifyElementCountChanged(Geometry geometry)
+    {
+        lock (_changeLogLock)
+        {
+            _changeLog[_elementCountVersion % ChangeLogSize] = geometry.WeakSelf;
+            Volatile.Write(ref _elementCountVersion, _elementCountVersion + 1);
+        }
+    }
+
+    internal void PublishChange(uint geometryId, GeometryChangeOp operation)
+    {
+        Interlocked.Increment(ref _contentVersion);
+        Events.PublishAsync(new GeometryUpdatedEvent(geometryId, operation));
+    }
+
     /// <inheritdoc/>
     public async Task<(bool Success, Handle<GeometryResourceType>)> AddAsync(Geometry geometry)
     {
@@ -120,9 +169,7 @@ public sealed class GeometryManager(IContext context, EventChannel? events = nul
                 Remove(geometry);
                 return (false, Handle<GeometryResourceType>.Null);
             }
-            Events.PublishAsync(
-                new GeometryUpdatedEvent(handle.Index, GeometryChangeOp.Added)
-            );
+            PublishChange(handle.Index, GeometryChangeOp.Added);
         }
         return (true, handle);
     }
@@ -175,9 +222,7 @@ public sealed class GeometryManager(IContext context, EventChannel? events = nul
                     Remove(geometry);
                     return Handle<GeometryResourceType>.Null;
                 }
-                Events.PublishAsync(
-                    new GeometryUpdatedEvent(geometry.Id, GeometryChangeOp.Added)
-                );
+                PublishChange(geometry.Id, GeometryChangeOp.Added);
             }
             return geometry.Handle;
         }
@@ -215,9 +260,7 @@ public sealed class GeometryManager(IContext context, EventChannel? events = nul
         {
             // Handle property changes if needed, e.g., mark geometry as dirty for rendering
             _logger.LogDebug("Geometry property changed: {PropertyName}", e.PropertyName);
-            Events.PublishAsync(
-                new GeometryUpdatedEvent(geometry.Id, GeometryChangeOp.Updated)
-            );
+            PublishChange(geometry.Id, GeometryChangeOp.Updated);
         }
     }
 
@@ -359,8 +402,8 @@ public sealed class GeometryManager(IContext context, EventChannel? events = nul
                             SphereRadius = geo.BoundingSphereLocal.Radius,
                             IndexBufferAddress = geo.IndexBuffer.GpuAddress,
                             VertexBufferAddress = geo.VertexBuffer.GpuAddress,
-                            VertexColorBufferAddress = geo.VertexColorBuffer.GpuAddress,
-                            VertexPropsBufferAddress = geo.VertexPropsBuffer.GpuAddress,
+                            VertexColorBufferAddress = geo.VertexColorAddress,
+                            VertexPropsBufferAddress = geo.VertexPropsAddress,
                         };
                         ctx.Write(ref meshInfo);
                     }
@@ -396,9 +439,7 @@ public sealed class GeometryManager(IContext context, EventChannel? events = nul
                 TotalStaticIndexCount -= _indexCountDict[geometry];
                 _indexCountDict.Remove(geometry);
             }
-            Events.PublishAsync(
-                new GeometryUpdatedEvent(id, GeometryChangeOp.Removed)
-            );
+            PublishChange(id, GeometryChangeOp.Removed);
             return true;
         }
     }

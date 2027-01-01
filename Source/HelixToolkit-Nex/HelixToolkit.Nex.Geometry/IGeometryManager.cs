@@ -8,10 +8,7 @@ public enum GeometryChangeOp
     Removed,
 }
 
-public readonly struct GeometryUpdatedEvent(
-    uint geometryId,
-    GeometryChangeOp changeType
-) : IEvent
+public readonly struct GeometryUpdatedEvent(uint geometryId, GeometryChangeOp changeType) : IEvent
 {
     public readonly uint GeometryId { get; } = geometryId;
     public readonly GeometryChangeOp ChangeType { get; } = changeType;
@@ -42,6 +39,33 @@ public interface IGeometryManager : IDisposable
     /// Gets the total number of indices in static geometries.
     /// </summary>
     int TotalStaticIndexCount { get; }
+
+    /// <summary>
+    /// Gets a number that increases whenever an upload changed how many vertices or indices a geometry has on
+    /// the GPU, or a geometry was removed. The draw streams refresh their draw commands then. A manager that
+    /// wraps another one must return the number of the wrapped manager.
+    /// </summary>
+    ulong ElementCountVersion { get; }
+
+    /// <summary>
+    /// Gets a number that increases with every change that is published as a
+    /// <see cref="GeometryUpdatedEvent"/>. It is visible immediately, while the event arrives when the
+    /// channel is processed. The engine uploads the mesh infos when it changes. A manager that wraps another
+    /// one must return the number of the wrapped manager.
+    /// </summary>
+    ulong ContentVersion { get; }
+
+    /// <summary>
+    /// Adds the geometries that increased <see cref="ElementCountVersion"/> after the given version to a list.
+    /// A geometry may be added more than once.
+    /// </summary>
+    /// <param name="version">A former value of <see cref="ElementCountVersion"/>.</param>
+    /// <param name="changed">The list to add to.</param>
+    /// <returns>
+    /// <see langword="false"/> if the changes are not known, for example because there were too many. The
+    /// caller has to check every geometry then.
+    /// </returns>
+    bool TryGetElementCountChanges(ulong version, ICollection<Geometry> changed);
 
     /// <summary>
     /// Adds a new geometry to the Geometry Manager.

@@ -330,6 +330,8 @@ public sealed class PointComputeTests
         using var compute = new PointCompute(Shader);
         var a = CreateGeometry();
         var b = CreateGeometry();
+        Assert.AreEqual(ResultCode.Ok, a.UpdateBuffers(context));
+        Assert.AreEqual(ResultCode.Ok, b.UpdateBuffers(context));
 
         Prepare(a, 1);
         Prepare(b, 1);

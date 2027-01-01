@@ -87,7 +87,7 @@ public sealed class PointCompute : IDisposable
     public bool HasOutput(Geometry? geometry) =>
         geometry is not null
         && ReferenceEquals(geometry, _geometry)
-        && geometry.Vertices.Count == _pointCount
+        && geometry.UploadedVertexCount == _pointCount
         && VertexBuffer.Valid
         && ColorBuffer.Valid;
 
@@ -108,17 +108,17 @@ public sealed class PointCompute : IDisposable
         dispatch = default;
         if (!HasOutput(geometry))
         {
-            if (ReferenceEquals(geometry, _geometry) && geometry.Vertices.Count == _pointCount)
+            if (ReferenceEquals(geometry, _geometry) && geometry.UploadedVertexCount == _pointCount)
             {
                 return false; // Already failed. Do not try it again in every frame
             }
             DetectConflict(geometry, frame.Id);
             ReleaseOutput();
             _createdFrameId = frame.Id;
-            _vertexBuffer = CreateBuffer(context, geometry.Vertices.Count, "Vert");
-            _colorBuffer = CreateBuffer(context, geometry.Vertices.Count, "Color");
+            _vertexBuffer = CreateBuffer(context, geometry.UploadedVertexCount, "Vert");
+            _colorBuffer = CreateBuffer(context, geometry.UploadedVertexCount, "Color");
             _geometry = geometry;
-            _pointCount = geometry.Vertices.Count;
+            _pointCount = geometry.UploadedVertexCount;
             if (!HasOutput(geometry))
             {
                 _logger.LogError(
@@ -131,8 +131,6 @@ public sealed class PointCompute : IDisposable
                 return false;
             }
         }
-        var hasColors =
-            geometry.VertexColorBuffer.Valid && geometry.VertexColors.Count >= geometry.Vertices.Count;
         dispatch = new PointComputeDispatch(
             this,
             pipeline,
@@ -144,7 +142,7 @@ public sealed class PointCompute : IDisposable
                 Parameter2 = Parameter2,
                 Parameter3 = Parameter3,
                 SrcVertexAddress = geometry.VertexBuffer.GpuAddress,
-                SrcColorAddress = hasColors ? geometry.VertexColorBuffer.GpuAddress : 0,
+                SrcColorAddress = geometry.VertexColorAddress,
                 DstVertexAddress = VertexBuffer.GpuAddress,
                 DstColorAddress = ColorBuffer.GpuAddress,
                 PointCount = (uint)_pointCount,

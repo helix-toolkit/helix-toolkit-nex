@@ -146,6 +146,13 @@ var deserializedGeometry = JsonSerializer.Deserialize<Geometry>(json, options);
   - `Geometry.UpdateBuffers` waits for a pending asynchronous update, whose older data could otherwise overwrite the new data.
 - **Async uploads (issue #184)**: a pending upload is applied exactly once, and changes made while it is in flight stay dirty and are uploaded after it.
 - **Async update errors**: `Geometry.UpdateBuffers` returns the error code of a failed upload instead of always `ResultCode.Ok`. While an async update is pending, `Geometry.UpdateBuffersAsync` returns `ResultCode.InvalidState` and schedules nothing; it no longer cancels the pending update. `Geometry.HasPendingBufferUpdate` reports whether an async update is in flight.
+- **Geometries that change their size**: added `Geometry.UploadedVertexCount`, `Geometry.DrawableIndexCount` and `IGeometryManager.ElementCountVersion`, which tell the draw streams when to refresh their draw commands. With `IGeometryManager.TryGetElementCountChanges`, only the draws of the changed geometries are checked. Custom managers must add both. Call `Geometry.UpdateBounds` after changing vertices, since the bounds are not calculated again automatically.
+- **`Geometry.VertexPropsAddress` and `Geometry.VertexColorAddress`**: new. They are 0 while the buffer has fewer elements than the vertex buffer, for example because only the vertices were uploaded. Use them instead of the address of the buffer in shaders.
+- **`Geometry.JointInfluenceAddress`, `Geometry.MorphDeltaAddress` and `Geometry.UploadedMorphTargetCount`**: new. The addresses are 0 while the uploaded data does not fit the uploaded vertices. The mesh is drawn without deformation then.
+- **Bounds**: changing `Geometry.BoundingBoxLocal` or `Geometry.BoundingSphereLocal`, also with `UpdateBounds`, publishes a `GeometryUpdatedEvent`, so that GPU culling uses the new bounds.
+- **Async uploads that need larger buffers**: the old buffers stay in use until the upload has completed.
+- **Failed uploads**: a geometry whose buffer could not grow is not drawn until an upload succeeds.
+- **`IGeometryManager.ContentVersion`**: new. It lets the engine upload a change in the same frame, before its event arrives. Custom managers must add it.
 - **`IGeometryManager.Events`**: new. `GeometryUpdatedEvent` is published to this channel instead of `EventBus.Instance` (issue #185). Custom managers must add it.
 - **TangentGenerator Class**: 
   - New static class for generating tangent vectors for geometries using the Lengyel algorithm.

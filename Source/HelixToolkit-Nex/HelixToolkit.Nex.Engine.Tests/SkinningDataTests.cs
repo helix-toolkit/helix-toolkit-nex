@@ -131,6 +131,71 @@ public sealed class SkinningDataTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void VerticesThatAreNotUploaded_AreNotDeformed(bool morphed)
+    {
+        var geometry = CreateGeometry(skinned: !morphed);
+        if (morphed)
+        {
+            geometry.MorphTargets.Add(CreateTarget(3));
+            geometry.UpdateBuffers(_context, GeometryBufferType.Morph);
+        }
+        using var morphing = morphed ? new Morphing(new MorphWeights(1)) : null;
+        var node = new MeshNode(_world, "Deformed") { Geometry = geometry };
+        if (morphed)
+        {
+            node.Morphing = morphing;
+        }
+        else
+        {
+            node.Skinning = CreateSkinning();
+        }
+        Assert.IsTrue(_skinningData.Update());
+        Assert.AreEqual(3, _skinningData.Dispatches[0].VertexCount);
+
+        // Not uploaded yet: the old vertices
+        for (var i = 0; i < 300; ++i)
+        {
+            geometry.Vertices.Add(Vector4.UnitW);
+            geometry.VertexProps.Add(new VertexProperties(Vector3.UnitZ));
+            if (!morphed)
+            {
+                geometry.JointInfluences.Add(new GpuJointInfluence { Weights = Vector4.UnitX });
+            }
+        }
+        Assert.IsTrue(_skinningData.Update());
+        Assert.AreEqual(1, _skinningData.Dispatches.Length);
+        Assert.AreEqual(3, _skinningData.Dispatches[0].VertexCount);
+
+        // Joint influences or morph deltas are still those of the old vertices
+        geometry.UpdateBuffers(_context, GeometryBufferType.Vertex);
+        Assert.IsTrue(_skinningData.Update());
+        Assert.AreEqual(0, _skinningData.Dispatches.Length);
+        Assert.IsFalse(node.Entity.Get<MeshDrawInfo>().DeformedVertexBuffer.Valid);
+
+        if (morphed)
+        {
+            geometry.MorphTargets.Clear();
+            geometry.MorphTargets.Add(CreateTarget(303));
+        }
+        geometry.UpdateBuffers(_context, GeometryBufferType.All);
+        Assert.IsTrue(_skinningData.Update());
+        Assert.AreEqual(1, _skinningData.Dispatches.Length);
+        Assert.AreEqual(303, _skinningData.Dispatches[0].VertexCount);
+
+        static MorphTarget CreateTarget(int count)
+        {
+            var target = new MorphTarget("Target");
+            for (var i = 0; i < count; ++i)
+            {
+                target.PositionDeltas.Add(Vector3.UnitX);
+            }
+            return target;
+        }
+    }
+
+    [TestMethod]
     public void MeshWithoutJointInfluences_IsNotDispatched()
     {
         var geometry = CreateGeometry(skinned: false);

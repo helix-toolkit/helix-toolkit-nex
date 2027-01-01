@@ -25,7 +25,7 @@ public class MockContext : IContext
     > _renderPipelines = new();
     private readonly ConcurrentDictionary<QueryPoolHandle, MockQueryPoolData> _queryPools = new();
 
-    private ushort _handleCounter = 1;
+    private uint _handleCounter = 1;
     private uint _submitCounter;
     private readonly object _handleLock = new();
     private bool _isInitialized = false;
@@ -273,7 +273,12 @@ public class MockContext : IContext
         SubmitHandle submitHandle;
         lock (_handleLock)
         {
-            submitHandle = new SubmitHandle { BufferIndex = _handleCounter++, SubmitId = ++_submitCounter };
+            // The index may repeat, the submit id makes the handle unique
+            submitHandle = new SubmitHandle
+            {
+                BufferIndex = unchecked((ushort)_handleCounter++),
+                SubmitId = ++_submitCounter,
+            };
         }
         SubmittedCommands.Add((commandBuffer, submitHandle, present));
         mockCmdBuffer.IsSubmitted = true;

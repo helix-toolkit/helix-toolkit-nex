@@ -80,7 +80,7 @@ internal sealed class MeshDrawStream : DrawStreamBase<MeshDraw, MeshDrawInfo>
                     ? meshComp.Instancing.CulledIndicesBuffer.GpuAddress(Context)
                     : 0,
             FirstIndex = meshComp.Geometry!.IndexOffset,
-            IndexCount = meshComp.Geometry!.IndexCount,
+            IndexCount = GetElementCount(ref meshComp),
             InstanceCount = meshComp.Instancing is not null
                 ? (uint)meshComp.Instancing.Transforms.Count
                 : 1u,
@@ -123,6 +123,24 @@ internal sealed class MeshDrawStream : DrawStreamBase<MeshDraw, MeshDrawInfo>
     protected override DrawStreamVariants GetVariant(ref MeshDrawInfo comp)
     {
         return comp.Variants;
+    }
+
+    // Dynamic geometry is only in dynamic streams
+    protected override bool TracksGeometries => IsDynamic;
+
+    protected override Geometry? GetGeometry(ref MeshDrawInfo comp)
+    {
+        return comp.Geometry;
+    }
+
+    protected override uint GetElementCount(ref MeshDraw draw)
+    {
+        return draw.IndexCount;
+    }
+
+    protected override uint GetElementCount(ref MeshDrawInfo comp)
+    {
+        return (uint)comp.Geometry!.DrawableIndexCount;
     }
 
     protected override uint GetDrawCommandSize()

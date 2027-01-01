@@ -175,7 +175,7 @@ public sealed class MorphPostEffect : PostEffect
             var skinning = mesh.Skinning?.SkinnedVertexBuffer.Valid == true ? mesh.Skinning : null;
             // Never draw more vertices than the deformed output holds.
             var vertexCount = Math.Min(
-                geometry.Vertices.Count,
+                geometry.UploadedVertexCount,
                 skinning?.VertexCount ?? morphing.VertexCount
             );
             if (vertexCount == 0)
@@ -190,7 +190,7 @@ public sealed class MorphPostEffect : PostEffect
                     SrcVertexAddress = geometry.VertexBuffer.GpuAddress,
                     DstVertexAddress = deformed.GpuAddress,
                     PaletteAddress = skinning?.PaletteBuffer.GpuAddress ?? 0,
-                    InfluenceAddress = skinning is not null ? geometry.JointInfluenceBuffer.GpuAddress : 0,
+                    InfluenceAddress = skinning is not null ? geometry.JointInfluenceAddress : 0,
                     VertexCount = (uint)vertexCount,
                     JointCount = (uint)(skinning?.Skeleton.JointCount ?? 0),
                     MinLength = minLength,

@@ -3,14 +3,12 @@ namespace HelixToolkit.Nex.Engine.Data;
 internal sealed class MeshInfoData : Initializable, IRenderData
 {
     public const int InitialBufferSize = 64;
-    private static readonly ILogger _logger = LogManager.Create<MeshInfoData>();
     private static readonly ITracer _tracer = TracerFactory.GetTracer(nameof(MeshInfoData));
     private readonly IResourceManager _resourceManager;
     private ElementBuffer<MeshInfo>? _buffer;
 
-    private long _lastBufferUpdateTicks = 0;
-    private long _lastDataUpdateTicks = Stopwatch.GetTimestamp();
-    private readonly IEventSubscription _sub;
+    // The version of the geometries in the buffer, null before the first upload
+    private ulong? _contentVersion;
 
     public IContext Context => _resourceManager.Context;
 
@@ -26,13 +24,6 @@ internal sealed class MeshInfoData : Initializable, IRenderData
     public MeshInfoData(IResourceManager resourceManager)
     {
         _resourceManager = resourceManager;
-        _sub = _resourceManager.Geometries.Events.Subscribe<GeometryUpdatedEvent>(
-            (e) =>
-            {
-                _logger.LogTrace("Geometry [{ID}] updated. Op: {TYPE}", e.GeometryId, e.ChangeType);
-                _lastDataUpdateTicks = Stopwatch.GetTimestamp();
-            }
-        );
     }
 
     public bool Update()
@@ -41,19 +32,20 @@ internal sealed class MeshInfoData : Initializable, IRenderData
         {
             return false;
         }
-        if (_lastDataUpdateTicks <= _lastBufferUpdateTicks)
+        // Not the GeometryUpdatedEvent, which arrives in the next frame: the draws use the new size of a
+        // geometry in this one. Read before uploading, so a change made meanwhile triggers another update.
+        var contentVersion = _resourceManager.Geometries.ContentVersion;
+        if (contentVersion == _contentVersion)
         {
             return true;
         }
-        // Read before uploading, so an event arriving meanwhile triggers another update.
-        var dataUpdateTicks = _lastDataUpdateTicks;
         using var t = _tracer.BeginScope(nameof(Update));
         // Make sure GPU is not using the buffer before updating.
         // Must not reset the fence here, engine will handle it.
         Context.WaitAll(reset: false);
         if (_resourceManager.Geometries.UploadMeshInfoDynamic(_buffer).CheckResult() == ResultCode.Ok)
         {
-            _lastBufferUpdateTicks = dataUpdateTicks;
+            _contentVersion = contentVersion;
         }
         return true;
     }
@@ -72,9 +64,9 @@ internal sealed class MeshInfoData : Initializable, IRenderData
 
     protected override ResultCode OnTearingDown()
     {
-        _sub.Dispose();
         _buffer?.Dispose();
         _buffer = null;
+        _contentVersion = null;
         return ResultCode.Ok;
     }
 }
