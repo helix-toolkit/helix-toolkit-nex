@@ -154,7 +154,7 @@ internal sealed class SkinningData(IContext context, World world) : Initializabl
             }
             ref var mesh = ref _meshes[entity];
             var geometry = mesh.Geometry;
-            if (geometry is null || !geometry.Valid || geometry.HasPendingBufferUpdate)
+            if (geometry is null || !geometry.Valid)
             {
                 continue;
             }

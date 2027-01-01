@@ -70,6 +70,7 @@ public sealed class LineTextureIndicesTests
             Topology.Line
         );
         Assert.IsTrue(geometryManager.Add(geometry).Valid);
+        geometryManager.UpdateDirtyBuffers(context);
 
         var node = new LineNode(world, "TexturedLine")
         {
@@ -122,6 +123,7 @@ public sealed class LineTextureIndicesTests
             Topology.Line
         );
         Assert.IsTrue(geometryManager.Add(geometry).Valid);
+        geometryManager.UpdateDirtyBuffers(context);
 
         var node = new LineNode(world, "Polyline") { Geometry = geometry };
         Assert.AreEqual(LineCap.Butt, node.Cap);

@@ -101,16 +101,14 @@ public static class CraterMeshConverter
     /// the result of an interactive cut without creating a new geometry for every step.
     /// </summary>
     /// <remarks>
-    /// Call it on the thread that renders the geometry. Joint influences and morph targets are removed,
+    /// Call it on the thread that renders the geometry. Use a dynamic geometry if it changes often, since each change
+    /// of a static one creates new buffers and packs the indices of all static geometries again. Joint influences and morph targets are removed,
     /// because they do not fit the new vertices.
     /// </remarks>
     /// <param name="mesh">The mesh to copy.</param>
     /// <param name="geometry">The geometry to fill.</param>
     /// <param name="missingNormals">How to generate normals if the mesh has none.</param>
     /// <exception cref="ArgumentException">The topology is not <see cref="Topology.Triangle"/>.</exception>
-    /// <exception cref="InvalidOperationException">
-    /// The geometry is static and already belongs to a <see cref="GeometryManager"/>, which relies on its index count.
-    /// </exception>
     public static void CopyTo(
         this CraterMesh mesh,
         Geometry geometry,
@@ -124,12 +122,6 @@ public static class CraterMeshConverter
             throw new ArgumentException(
                 $"Only triangle lists can be filled, but the topology is {geometry.Topology}.",
                 nameof(geometry)
-            );
-        }
-        if (geometry.Valid && !geometry.IsDynamic)
-        {
-            throw new InvalidOperationException(
-                "A static geometry cannot change after it was added to a geometry manager. Create it as dynamic."
             );
         }
 

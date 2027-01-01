@@ -160,12 +160,9 @@ public sealed class MorphPostEffect : PostEffect
             ref var mesh = ref entity.Get<MeshDrawInfo>();
             var geometry = mesh.Geometry;
             var deformed = mesh.DeformedVertexBuffer;
-            // While an upload is pending, the deformation pass skips the geometry, so its output
-            // may still be sized for the previous vertices.
             if (
                 mesh.Morphing is not { ActiveWeightCount: > 0 } morphing
                 || geometry is null
-                || geometry.HasPendingBufferUpdate
                 || !geometry.VertexBuffer.Valid
                 || !deformed.Valid
             )

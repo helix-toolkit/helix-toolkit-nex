@@ -192,6 +192,21 @@ public sealed class GeometryManagerDeferredRemovalTests
         Assert.AreEqual(countAfterAdd - 1, _manager.Count);
     }
 
+    [TestMethod]
+    public void RemoveDeferred_ThenRemovedAndAddedAgain_KeepsTheGeometry()
+    {
+        using var geometry = NewStaticGeometry();
+        _manager!.Add(geometry);
+        _manager.RemoveDeferred(geometry);
+        Assert.IsTrue(_manager.Remove(geometry));
+        Assert.IsTrue(_manager.Add(geometry).Valid);
+
+        _manager.ProcessPendingRemovals();
+
+        Assert.IsTrue(geometry.Valid);
+        Assert.AreEqual(1, _manager.Count);
+    }
+
     // -----------------------------------------------------------------------
     // Geometry.Dispose routes through deferred removal
     // -----------------------------------------------------------------------

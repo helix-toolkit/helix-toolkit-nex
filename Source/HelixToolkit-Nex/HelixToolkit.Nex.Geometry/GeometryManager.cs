@@ -14,8 +14,14 @@ namespace HelixToolkit.Nex.Geometries;
 /// <item>Thread-safe operations</item>
 /// </list>
 /// Every operation can be called from any thread, for example while a background import adds
-/// geometries. The exceptions are <see cref="Objects"/> and <see cref="GetEnumerator"/>: they are live
-/// views of the pool and may miss, or already include, geometries another thread is adding or removing.
+/// geometries. The exceptions are:
+/// <list type="bullet">
+/// <item><see cref="Objects"/> and <see cref="GetEnumerator"/> are live views of the pool and may miss, or already
+/// include, geometries another thread is adding or removing.</item>
+/// <item><see cref="Remove"/>, <see cref="Clear"/> and <see cref="Dispose"/> release the buffers immediately. Do not
+/// call them while a viewport that draws the geometry is recorded. Use <see cref="RemoveDeferred"/> or
+/// <see cref="Geometry.Dispose()"/> on other threads.</item>
+/// </list>
 /// </remarks>
 /// <param name="context">The graphics context used to create and fill the buffers.</param>
 /// <param name="events">The channel for the events of the manager, or <see langword="null"/> to create one.</param>
@@ -24,7 +30,6 @@ public sealed class GeometryManager(IContext context, EventChannel? events = nul
     private static readonly ILogger _logger = LogManager.Create<GeometryManager>();
     private readonly IContext _context = context;
     private readonly Pool<GeometryResourceType, Geometry> _pool = new();
-    private readonly Dictionary<Geometry, int> _indexCountDict = []; // Tracks index counts for static geometries to manage TotalStaticIndexCount
     private readonly object _lock = new();
 
     // Geometries queued for deferred removal. Enqueued by RemoveDeferred (e.g. from Geometry.Dispose)
@@ -46,32 +51,49 @@ public sealed class GeometryManager(IContext context, EventChannel? events = nul
     public IReadOnlyList<Pool<GeometryResourceType, Geometry>.PoolEntry> Objects => _pool.Objects;
 
     /// <inheritdoc/>
-    public int TotalStaticIndexCount { get; private set; } = 0;
+    public int TotalStaticIndexCount
+    {
+        get
+        {
+            lock (_lock)
+            {
+                var count = 0;
+                foreach (var geometry in _pool)
+                {
+                    count += geometry.IsDynamic ? 0 : (int)geometry.IndexCount;
+                }
+                return count;
+            }
+        }
+    }
 
-    // The last geometries whose element count changed. Weak, so that the log keeps no geometry alive.
-    // Has its own lock, which is taken while the locks of the manager or a geometry are held.
+    // The last geometries that have changed. Weak, so that the log keeps no geometry alive. Has its own lock,
+    // since a geometry may change while another thread holds the lock of the manager.
     private const int ChangeLogSize = 1024;
     private readonly WeakReference<Geometry>?[] _changeLog = new WeakReference<Geometry>?[ChangeLogSize];
     private readonly object _changeLogLock = new();
-    private ulong _elementCountVersion;
-    private ulong _contentVersion;
+    private ulong _changeVersion;
+
+    // Whether a geometry may have something to upload or to commit, so that a frame without changes does not have
+    // to look at every geometry
+    private int _updateRequested;
 
     /// <inheritdoc/>
-    public ulong ElementCountVersion => Volatile.Read(ref _elementCountVersion);
+    public ulong ChangeVersion => Volatile.Read(ref _changeVersion);
 
     /// <inheritdoc/>
-    public ulong ContentVersion => Volatile.Read(ref _contentVersion);
+    public ulong StaticIndexVersion { get; private set; }
 
     /// <inheritdoc/>
-    public bool TryGetElementCountChanges(ulong version, ICollection<Geometry> changed)
+    public bool TryGetChanges(ulong version, ICollection<Geometry> changed)
     {
         lock (_changeLogLock)
         {
-            if (version > _elementCountVersion || _elementCountVersion - version > ChangeLogSize)
+            if (version > _changeVersion || _changeVersion - version > ChangeLogSize)
             {
                 return false;
             }
-            for (var i = version; i < _elementCountVersion; ++i)
+            for (var i = version; i < _changeVersion; ++i)
             {
                 if (_changeLog[i % ChangeLogSize]!.TryGetTarget(out var geometry))
                 {
@@ -82,19 +104,46 @@ public sealed class GeometryManager(IContext context, EventChannel? events = nul
         }
     }
 
-    internal void NotifyElementCountChanged(Geometry geometry)
+    /// <summary>
+    /// Makes the render loop look for geometries with new data. Call it after the geometry was marked.
+    /// </summary>
+    internal void RequestUpdate()
     {
-        lock (_changeLogLock)
+        Volatile.Write(ref _updateRequested, 1);
+    }
+
+    /// <summary>
+    /// Tells the engine and the subscribers of <see cref="Events"/> that a geometry has changed.
+    /// </summary>
+    internal void NotifyChanged(Geometry geometry)
+    {
+        // A copy, since another thread may be removing the geometry
+        var handle = geometry.Handle;
+        if (handle.Valid)
         {
-            _changeLog[_elementCountVersion % ChangeLogSize] = geometry.WeakSelf;
-            Volatile.Write(ref _elementCountVersion, _elementCountVersion + 1);
+            NotifyChanged(geometry, handle.Index, GeometryChangeOp.Updated);
         }
     }
 
-    internal void PublishChange(uint geometryId, GeometryChangeOp operation)
+    private void NotifyChanged(Geometry geometry, uint id, GeometryChangeOp operation)
     {
-        Interlocked.Increment(ref _contentVersion);
-        Events.PublishAsync(new GeometryUpdatedEvent(geometryId, operation));
+        lock (_changeLogLock)
+        {
+            _changeLog[_changeVersion % ChangeLogSize] = geometry.WeakSelf;
+            Volatile.Write(ref _changeVersion, _changeVersion + 1);
+        }
+        Events.PublishAsync(new GeometryUpdatedEvent(id, operation));
+    }
+
+    /// <summary>
+    /// Static geometry may have uploaded everything before it was added, but the shared index buffer lacks its indices.
+    /// </summary>
+    private static void RequestSharedIndices(Geometry geometry)
+    {
+        if (!geometry.IsDynamic)
+        {
+            geometry.MarkDirty(GeometryBufferType.Index);
+        }
     }
 
     /// <inheritdoc/>
@@ -125,27 +174,13 @@ public sealed class GeometryManager(IContext context, EventChannel? events = nul
 
             geometry.Handle = handle;
             geometry.Manager = this;
-            geometry.PropertyChanged += Geometry_PropertyChanged;
+            RequestSharedIndices(geometry);
             geometry.UpdateBounds();
-
-            if (!geometry.IsDynamic)
-            {
-                TotalStaticIndexCount += (int)geometry.IndexCount;
-                _indexCountDict[geometry] = (int)geometry.IndexCount;
-            }
 
             try
             {
                 // Schedule GPU transfers inside the lock (fast: only enqueues work, no blocking I/O).
-                var scheduled = geometry.ScheduleBufferUploadsInternal(
-                    _context,
-                    geometry.BufferDirty
-                );
-                // Started inside the lock, so that the render loop cannot finish the uploads unnoticed.
-                uploads =
-                    scheduled == ResultCode.Ok
-                        ? geometry.WaitForPendingUploadsAsync()
-                        : Task.FromResult(scheduled);
+                uploads = geometry.UpdateBuffersAsync(_context);
             }
             catch
             {
@@ -169,7 +204,7 @@ public sealed class GeometryManager(IContext context, EventChannel? events = nul
                 Remove(geometry);
                 return (false, Handle<GeometryResourceType>.Null);
             }
-            PublishChange(handle.Index, GeometryChangeOp.Added);
+            NotifyChanged(geometry, handle.Index, GeometryChangeOp.Added);
         }
         return (true, handle);
     }
@@ -199,7 +234,7 @@ public sealed class GeometryManager(IContext context, EventChannel? events = nul
             {
                 geometry.Handle = handle;
                 geometry.Manager = this;
-                geometry.PropertyChanged += Geometry_PropertyChanged;
+                RequestSharedIndices(geometry);
                 ResultCode uploadResult;
                 try
                 {
@@ -211,18 +246,13 @@ public sealed class GeometryManager(IContext context, EventChannel? events = nul
                     throw;
                 }
                 geometry.UpdateBounds();
-                if (!geometry.IsDynamic)
-                {
-                    TotalStaticIndexCount += (int)geometry.IndexCount;
-                    _indexCountDict[geometry] = (int)geometry.IndexCount;
-                }
                 if (uploadResult != ResultCode.Ok)
                 {
                     _logger.LogError("Failed to upload the buffers of a geometry: {RESULT}", uploadResult);
                     Remove(geometry);
                     return Handle<GeometryResourceType>.Null;
                 }
-                PublishChange(geometry.Id, GeometryChangeOp.Added);
+                NotifyChanged(geometry, handle.Index, GeometryChangeOp.Added);
             }
             return geometry.Handle;
         }
@@ -254,30 +284,25 @@ public sealed class GeometryManager(IContext context, EventChannel? events = nul
         return _pool.Get(handle);
     }
 
-    private void Geometry_PropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (sender is Geometry geometry)
-        {
-            // Handle property changes if needed, e.g., mark geometry as dirty for rendering
-            _logger.LogDebug("Geometry property changed: {PropertyName}", e.PropertyName);
-            PublishChange(geometry.Id, GeometryChangeOp.Updated);
-        }
-    }
-
     /// <inheritdoc/>
     public ResultCode UploadStaticMeshIndices(ElementBuffer<uint> buffer)
     {
         // One lock over sizing and writing, so a concurrent add or remove cannot make them disagree.
         lock (_lock)
         {
-            var totalCount = 0;
-            foreach (var geometry in _pool.Where(g => !g.IsDynamic))
+            var count = TotalStaticIndexCount;
+            if (count == 0)
             {
-                totalCount += (int)geometry.IndexCount;
+                // Nothing to write, but geometries whose indices were removed must not draw the former ones
+                foreach (var geometry in _pool)
+                {
+                    geometry.SetSharedIndices(0);
+                }
+                return ResultCode.Ok;
             }
             var written = true;
             var result = buffer.WriteDynamic(
-                totalCount,
+                count,
                 ctx => written = UploadStaticMeshIndices(ref ctx)
             );
             return result == ResultCode.Ok && !written ? ResultCode.RuntimeError : result;
@@ -287,22 +312,27 @@ public sealed class GeometryManager(IContext context, EventChannel? events = nul
     /// <inheritdoc/>
     public void UpdateDirtyBuffers(IContext context)
     {
+        // Reset before looking, so that a change made meanwhile requests another update
+        if (Interlocked.Exchange(ref _updateRequested, 0) == 0)
+        {
+            return;
+        }
         // Holding the lock keeps geometries that another thread is adding or removing out of sight
         // until their buffer uploads are scheduled, respectively their buffers are released.
         lock (_lock)
         {
             foreach (var geometry in _pool)
             {
-                geometry.TryCompletePendingBufferUpdate();
-                // An upload still in flight could overwrite newer data written now, so changes made
-                // meanwhile stay dirty until it has completed.
-                if (
-                    geometry.BufferDirty != GeometryBufferType.None
-                    && !geometry.HasPendingBufferUpdate
-                )
+                var changed = geometry.UploadAndCommit(context);
+                if (changed == GeometryBufferType.None)
                 {
-                    geometry.UpdateBuffers(context);
+                    continue;
                 }
+                if (changed.HasAllFlags(GeometryBufferType.Index) && !geometry.IsDynamic)
+                {
+                    ++StaticIndexVersion;
+                }
+                NotifyChanged(geometry);
             }
         }
     }
@@ -328,7 +358,7 @@ public sealed class GeometryManager(IContext context, EventChannel? events = nul
                         );
                         return false;
                     }
-                    geometry.IndexOffset = currentOffset;
+                    geometry.SetSharedIndices(currentOffset);
                     currentOffset += geometry.IndexCount;
                 }
             }
@@ -355,14 +385,6 @@ public sealed class GeometryManager(IContext context, EventChannel? events = nul
                 Remove(geometry!);
             }
             Debug.Assert(_pool.Count == 0, "Pool should be empty after Clear.");
-            Debug.Assert(
-                TotalStaticIndexCount == 0,
-                "TotalStaticIndexCount should be zero after Clear."
-            );
-            Debug.Assert(
-                _indexCountDict.Count == 0,
-                "_indexCountDict should be empty after Clear."
-            );
         }
     }
 
@@ -375,36 +397,9 @@ public sealed class GeometryManager(IContext context, EventChannel? events = nul
                 _pool,
                 static (ctx, pool) =>
                 {
-                    var empty = new MeshInfo
-                    {
-                        BoxMax = Vector3.Zero,
-                        BoxMin = Vector3.Zero,
-                        SphereCenter = Vector3.Zero,
-                        SphereRadius = 0,
-                        IndexBufferAddress = 0,
-                        VertexBufferAddress = 0,
-                        VertexColorBufferAddress = 0,
-                        VertexPropsBufferAddress = 0,
-                    };
                     for (var i = 0; i <= pool.LastObjectIndex; ++i)
                     {
-                        if (pool.Objects[i].Obj is null)
-                        {
-                            ctx.Write(ref empty);
-                            continue;
-                        }
-                        var geo = pool.Objects[i].Obj!;
-                        var meshInfo = new MeshInfo
-                        {
-                            BoxMax = geo.BoundingBoxLocal.Maximum,
-                            BoxMin = geo.BoundingBoxLocal.Minimum,
-                            SphereCenter = geo.BoundingSphereLocal.Center,
-                            SphereRadius = geo.BoundingSphereLocal.Radius,
-                            IndexBufferAddress = geo.IndexBuffer.GpuAddress,
-                            VertexBufferAddress = geo.VertexBuffer.GpuAddress,
-                            VertexColorBufferAddress = geo.VertexColorAddress,
-                            VertexPropsBufferAddress = geo.VertexPropsAddress,
-                        };
+                        var meshInfo = pool.Objects[i].Obj?.GetMeshInfo() ?? default;
                         ctx.Write(ref meshInfo);
                     }
                 }
@@ -429,17 +424,12 @@ public sealed class GeometryManager(IContext context, EventChannel? events = nul
                 _logger.LogError("Geometry does not belong to this GeometryManager.");
                 return false;
             }
+            _pendingRemovals.Remove(geometry); // Or it would be removed again after it was added again
             var handle = geometry.Handle;
             var id = geometry.Id; // save before clearing the handle
-            geometry.PropertyChanged -= Geometry_PropertyChanged;
             geometry.Release();
             _pool.Destroy(handle);
-            if (_indexCountDict.ContainsKey(geometry))
-            {
-                TotalStaticIndexCount -= _indexCountDict[geometry];
-                _indexCountDict.Remove(geometry);
-            }
-            PublishChange(id, GeometryChangeOp.Removed);
+            NotifyChanged(geometry, id, GeometryChangeOp.Removed);
             return true;
         }
     }
@@ -447,15 +437,15 @@ public sealed class GeometryManager(IContext context, EventChannel? events = nul
     /// <inheritdoc/>
     public void RemoveDeferred(Geometry geometry)
     {
-        // geometry.Manager may already be null if called from Geometry.Dispose after the manager
-        // reference was cleared; in that case there is nothing pooled to defer.
-        if (geometry.Manager != this || !geometry.Handle.Valid)
-        {
-            _logger.LogError("Geometry does not belong to this GeometryManager.");
-            return;
-        }
         lock (_lock)
         {
+            // geometry.Manager may already be null if called from Geometry.Dispose after the manager
+            // reference was cleared; in that case there is nothing pooled to defer.
+            if (geometry.Manager != this || !geometry.Handle.Valid)
+            {
+                _logger.LogError("Geometry does not belong to this GeometryManager.");
+                return;
+            }
             // The geometry stays live in the pool until ProcessPendingRemovals runs, so its indices
             // remain in the shared static-index buffer (harmless — it is no longer drawn) and other
             // geometries' offsets are not disturbed until the controlled removal point.

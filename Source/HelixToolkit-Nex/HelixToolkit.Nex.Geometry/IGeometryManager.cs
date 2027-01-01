@@ -17,6 +17,10 @@ public readonly struct GeometryUpdatedEvent(uint geometryId, GeometryChangeOp ch
 /// <summary>
 /// Defines the contract for a geometry pool that manages geometry resources with automatic ID assignment and lifecycle management.
 /// </summary>
+/// <remarks>
+/// A manager belongs to one resource manager of the engine, since a geometry has only one
+/// <see cref="Geometry.IndexOffset"/>. To share geometries, share the whole resource manager.
+/// </remarks>
 public interface IGeometryManager : IDisposable
 {
     /// <summary>
@@ -41,34 +45,33 @@ public interface IGeometryManager : IDisposable
     int TotalStaticIndexCount { get; }
 
     /// <summary>
-    /// Gets a number that increases whenever an upload changed how many vertices or indices a geometry has on
-    /// the GPU, or a geometry was removed. The draw streams refresh their draw commands then. A manager that
+    /// Gets a number that increases whenever a geometry changed: it was added or removed, it uses new buffers, or
+    /// it has other bounds. Unlike a <see cref="GeometryUpdatedEvent"/> it is visible immediately. A manager that
     /// wraps another one must return the number of the wrapped manager.
     /// </summary>
-    ulong ElementCountVersion { get; }
+    ulong ChangeVersion { get; }
 
     /// <summary>
-    /// Gets a number that increases with every change that is published as a
-    /// <see cref="GeometryUpdatedEvent"/>. It is visible immediately, while the event arrives when the
-    /// channel is processed. The engine uploads the mesh infos when it changes. A manager that wraps another
-    /// one must return the number of the wrapped manager.
+    /// Gets a number that increases whenever <see cref="UploadStaticMeshIndices(ElementBuffer{uint})"/> has to be
+    /// called, because a static geometry has new indices.
     /// </summary>
-    ulong ContentVersion { get; }
+    ulong StaticIndexVersion { get; }
 
     /// <summary>
-    /// Adds the geometries that increased <see cref="ElementCountVersion"/> after the given version to a list.
-    /// A geometry may be added more than once.
+    /// Adds the geometries that increased <see cref="ChangeVersion"/> after the given version to a list. A
+    /// geometry may be added more than once.
     /// </summary>
-    /// <param name="version">A former value of <see cref="ElementCountVersion"/>.</param>
+    /// <param name="version">A former value of <see cref="ChangeVersion"/>.</param>
     /// <param name="changed">The list to add to.</param>
     /// <returns>
     /// <see langword="false"/> if the changes are not known, for example because there were too many. The
     /// caller has to check every geometry then.
     /// </returns>
-    bool TryGetElementCountChanges(ulong version, ICollection<Geometry> changed);
+    bool TryGetChanges(ulong version, ICollection<Geometry> changed);
 
     /// <summary>
-    /// Adds a new geometry to the Geometry Manager.
+    /// Adds a new geometry to the Geometry Manager and uploads its buffers. The render loop uses them from the
+    /// next frame on.
     /// </summary>
     /// <param name="geometry">The geometry to add.</param>
     /// <returns>Returns valid handle if success, otherwise failed.</returns>
@@ -76,7 +79,7 @@ public interface IGeometryManager : IDisposable
 
     /// <summary>
     /// Adds the geometry to the pool, schedules GPU buffer uploads, and returns a <see cref="Task"/> that
-    /// completes once all GPU transfers have finished and the new buffers are live.
+    /// completes once all GPU transfers have finished. The render loop uses the buffers from the next frame on.
     /// </summary>
     /// <param name="geometry">The geometry to add. Must not already belong to a manager.</param>
     /// <returns>
@@ -90,6 +93,10 @@ public interface IGeometryManager : IDisposable
     /// <summary>
     /// Remove geometry from Geometry Manager. You can also call geometry.Dispose() to remove geometry from Geometry Manager.
     /// </summary>
+    /// <remarks>
+    /// Releases the buffers immediately, so do not call it while a viewport that draws the geometry is recorded. Use
+    /// <see cref="RemoveDeferred"/> or <see cref="Geometry.Dispose()"/> on other threads.
+    /// </remarks>
     /// <param name="geometry"></param>
     /// <returns>Whether geometry is removed successfully.</returns>
     bool Remove(Geometry geometry);
@@ -135,21 +142,12 @@ public interface IGeometryManager : IDisposable
     }
 
     /// <summary>
-    /// Finishes completed asynchronous buffer uploads and uploads the buffers of all geometries that
-    /// changed. Called by the render loop once per frame.
+    /// Uploads the buffers of all geometries that changed, and starts to use the new buffers. Only the render loop
+    /// calls it, before it records a viewport, so the geometries have the same buffers while a viewport is recorded.
+    /// Only <see cref="Remove"/> does not wait for it.
     /// </summary>
     /// <param name="context">The graphics context used to create and fill the buffers.</param>
-    void UpdateDirtyBuffers(IContext context)
-    {
-        foreach (var geometry in this)
-        {
-            geometry.TryCompletePendingBufferUpdate();
-            if (geometry.BufferDirty != GeometryBufferType.None && !geometry.HasPendingBufferUpdate)
-            {
-                geometry.UpdateBuffers(context);
-            }
-        }
-    }
+    void UpdateDirtyBuffers(IContext context);
 
     /// <summary>
     /// Clears all geometries from the pool and disposes their resources.

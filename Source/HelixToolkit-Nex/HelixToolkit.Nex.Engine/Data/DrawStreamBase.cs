@@ -40,8 +40,8 @@ internal abstract class DrawStreamBase<
     private volatile bool _needsRebuild = true;
     private IEventSubscription? _instChangeSub;
 
-    // Finds the draws of the geometries whose element count changed (see IGeometryManager.ElementCountVersion)
-    private ulong _elementCountVersion;
+    // Finds the draws of the geometries that have changed (see IGeometryManager.ChangeVersion)
+    private ulong _geometryVersion;
     private readonly List<Geometry> _changedGeometries = [];
     private readonly Dictionary<Geometry, HashSet<Entity>> _entitiesByGeometry = new(
         ReferenceEqualityComparer.Instance
@@ -211,12 +211,11 @@ internal abstract class DrawStreamBase<
 
     public bool Update()
     {
-        // Not an event: those arrive in the next frame, when the draws have already used the new buffers
-        var elementCountVersion = _resourceManager?.Geometries.ElementCountVersion ?? 0;
-        if (elementCountVersion != _elementCountVersion)
+        var geometryVersion = _resourceManager?.Geometries.ChangeVersion ?? 0;
+        if (geometryVersion != _geometryVersion)
         {
-            QueueElementCountChanges(_elementCountVersion);
-            _elementCountVersion = elementCountVersion;
+            QueueElementCountChanges(_geometryVersion);
+            _geometryVersion = geometryVersion;
         }
 
         if (_lastDataChangeTicks <= _lastBufferUploadTicks && !_needsRebuild)
@@ -396,25 +395,20 @@ internal abstract class DrawStreamBase<
         }
         try
         {
-            var complete = _resourceManager!.Geometries.TryGetElementCountChanges(sinceVersion, _changedGeometries);
-            if (complete && TracksGeometries)
-            {
-                foreach (var geometry in _changedGeometries)
-                {
-                    if (
-                        _entitiesByGeometry.TryGetValue(geometry, out var entities)
-                        && !QueueElementCountChanges(entities)
-                    )
-                    {
-                        return;
-                    }
-                }
-                return;
-            }
-            // Dynamic geometries change often, but a stream that does not track its geometries has none
-            if (!complete || _changedGeometries.Exists(static geometry => !geometry.IsDynamic))
+            if (!_resourceManager!.Geometries.TryGetChanges(sinceVersion, _changedGeometries))
             {
                 QueueElementCountChanges(_entities);
+                return;
+            }
+            foreach (var geometry in _changedGeometries)
+            {
+                if (
+                    _entitiesByGeometry.TryGetValue(geometry, out var entities)
+                    && !QueueElementCountChanges(entities)
+                )
+                {
+                    return;
+                }
             }
         }
         finally
@@ -463,10 +457,6 @@ internal abstract class DrawStreamBase<
 
     private void TrackGeometry(Entity entity, Geometry? geometry)
     {
-        if (!TracksGeometries)
-        {
-            return;
-        }
         if (_geometryByEntity.TryGetValue(entity, out var previous))
         {
             if (ReferenceEquals(previous, geometry))
@@ -686,12 +676,6 @@ internal abstract class DrawStreamBase<
     }
 
     protected abstract bool IsValid(ref COMP_TYPE comp);
-
-    /// <summary>
-    /// Gets whether the stream remembers which entities use a geometry. Only worth its memory if the
-    /// geometries can change their number of elements.
-    /// </summary>
-    protected virtual bool TracksGeometries => true;
 
     protected abstract Geometry? GetGeometry(ref COMP_TYPE comp);
 

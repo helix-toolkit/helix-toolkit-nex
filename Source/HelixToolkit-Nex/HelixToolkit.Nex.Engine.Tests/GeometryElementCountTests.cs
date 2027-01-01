@@ -210,19 +210,23 @@ public sealed class GeometryElementCountTests
 
         Fill(geometry, 50);
         geometry.UpdateBuffers(scene.Context, GeometryBufferType.Index);
-        Assert.AreEqual(0, geometry.DrawableIndexCount);
         scene.Update();
+        Assert.AreEqual(0, geometry.DrawableIndexCount);
         Assert.IsNull(FindDraw(scene.Provider.MeshDrawStreams.AllStreams, node));
 
         geometry.UpdateBuffers(scene.Context, GeometryBufferType.Vertex);
         scene.Update();
         Assert.AreEqual(150u, FindDraw(scene.Provider.MeshDrawStreams.AllStreams, node)!.Value.IndexCount);
 
-        // Fewer vertices leave the larger buffer, so the old indices can still be read
+        // The old indices refer to vertices that are gone
         Fill(geometry, 1);
         geometry.UpdateBuffers(scene.Context, GeometryBufferType.Vertex);
         scene.Update();
-        Assert.AreEqual(150u, FindDraw(scene.Provider.MeshDrawStreams.AllStreams, node)!.Value.IndexCount);
+        Assert.IsNull(FindDraw(scene.Provider.MeshDrawStreams.AllStreams, node));
+
+        geometry.UpdateBuffers(scene.Context, GeometryBufferType.Index);
+        scene.Update();
+        Assert.AreEqual(3u, FindDraw(scene.Provider.MeshDrawStreams.AllStreams, node)!.Value.IndexCount);
     }
 
     [TestMethod]
@@ -314,7 +318,7 @@ public sealed class GeometryElementCountTests
         }
         scene.Update();
         var geometries = scene.Provider.ResourceManager.Geometries;
-        var version = geometries.ElementCountVersion;
+        var version = geometries.ChangeVersion;
         foreach (var (_, geometry) in nodes)
         {
             geometry.Vertices.Add(new Vector4(2, 0, 0, 1));
@@ -324,8 +328,8 @@ public sealed class GeometryElementCountTests
         scene.Update();
 
         var changed = new List<Geometry>();
-        Assert.IsFalse(geometries.TryGetElementCountChanges(version, changed));
-        Assert.IsTrue(geometries.TryGetElementCountChanges(geometries.ElementCountVersion - 1, changed));
+        Assert.IsFalse(geometries.TryGetChanges(version, changed));
+        Assert.IsTrue(geometries.TryGetChanges(geometries.ChangeVersion - 1, changed));
         Assert.HasCount(1, changed);
         foreach (var (node, _) in nodes)
         {
@@ -390,10 +394,10 @@ public sealed class GeometryElementCountTests
         Assert.AreEqual(geometry.BoundingSphereLocal.Radius, info.SphereRadius);
 
         // Nothing is published if the bounds stay the same
-        var version = scene.Provider.ResourceManager.Geometries.ContentVersion;
+        var version = scene.Provider.ResourceManager.Geometries.ChangeVersion;
         geometry.IsBoundDirty = true;
         geometry.UpdateBounds();
-        Assert.AreEqual(version, scene.Provider.ResourceManager.Geometries.ContentVersion);
+        Assert.AreEqual(version, scene.Provider.ResourceManager.Geometries.ChangeVersion);
     }
 
     [TestMethod]
@@ -443,7 +447,7 @@ public sealed class GeometryElementCountTests
     }
 
     [TestMethod]
-    public void BufferThatCannotGrow_IsNotDrawn_UntilItCan()
+    public void BufferThatCannotGrow_KeepsItsFormerData_UntilItCan()
     {
         using var scene = new Scene();
         var line = scene.Add(CreateLine());
@@ -459,10 +463,9 @@ public sealed class GeometryElementCountTests
         mesh.MarkDirty(GeometryBufferType.Index);
         scene.Context.FailBufferCreation = desc => desc.DataSize > 10_000;
         scene.Update();
-        Assert.AreEqual(0, line.UploadedVertexCount);
-        Assert.AreEqual(0, mesh.DrawableIndexCount);
-        Assert.IsNull(FindLine(scene, lineNode));
-        Assert.IsNull(FindDraw(scene.Provider.MeshDrawStreams.AllStreams, meshNode));
+        Assert.AreEqual(1u, FindLine(scene, lineNode)!.Value.LineCount);
+        Assert.AreEqual(6u, FindDraw(scene.Provider.MeshDrawStreams.AllStreams, meshNode)!.Value.IndexCount);
+        Assert.AreEqual(line.VertexBuffer.GpuAddress, scene.GetMeshInfo(line).VertexBufferAddress);
 
         scene.Context.FailBufferCreation = null;
         mesh.MarkDirty(GeometryBufferType.Vertex);
@@ -503,12 +506,9 @@ public sealed class GeometryElementCountTests
         }
 
         context.CompleteUploads(result);
-        geometry.TryCompletePendingBufferUpdate();
-        if (result != ResultCode.Ok)
-        {
-            Assert.AreEqual(oldBuffer, (BufferHandle)geometry.VertexBuffer);
-            Assert.AreEqual(2, geometry.UploadedVertexCount);
-        }
+        Assert.AreEqual(result, update.GetAwaiter().GetResult());
+        Assert.AreEqual(oldBuffer, (BufferHandle)geometry.VertexBuffer);
+        Assert.AreEqual(2, geometry.UploadedVertexCount);
         scene.Update(); // Repeats a failed upload
         Assert.AreNotEqual(oldBuffer, (BufferHandle)geometry.VertexBuffer);
         Assert.AreEqual(1001u, FindLine(scene, node)!.Value.LineCount);
@@ -516,7 +516,6 @@ public sealed class GeometryElementCountTests
         Assert.AreEqual(geometry.VertexBuffer.GpuAddress, after.VertexBufferAddress);
         Assert.AreEqual(geometry.VertexColorBuffer.GpuAddress, after.VertexColorBufferAddress);
         Assert.AreNotEqual(0ul, after.VertexColorBufferAddress);
-        Assert.AreEqual(result, update.Result);
     }
 
     [TestMethod]
@@ -531,7 +530,7 @@ public sealed class GeometryElementCountTests
 
         scene.Provider.ResourceManager.Geometries.Remove(geometry);
         context.CompleteUploads(ResultCode.Ok);
-        Assert.IsFalse(geometry.TryCompletePendingBufferUpdate());
+        scene.Update();
         Assert.IsFalse(geometry.VertexBuffer.Valid);
         Assert.AreEqual(0, geometry.UploadedVertexCount);
     }
@@ -558,7 +557,7 @@ public sealed class GeometryElementCountTests
     }
 
     [TestMethod]
-    public void UploadFinishedWhileTheDrawsAreUpdated_ReachesTheGpuInTheSameFrame()
+    public void UploadFinishedWhileTheDrawsAreUpdated_IsUsedInTheNextFrame()
     {
         using var scene = new Scene();
         var line = scene.Add(CreateLine());
@@ -589,10 +588,14 @@ public sealed class GeometryElementCountTests
             }
             return false;
         };
-        scene.Update();
-        Assert.IsTrue(uploaded);
-        Assert.AreEqual(1001u, FindLine(scene, node)?.LineCount);
-        Assert.AreEqual(line.VertexBuffer.GpuAddress, scene.GetMeshInfo(line).VertexBufferAddress);
+        foreach (var count in new[] { 1u, 1001u })
+        {
+            scene.Update();
+            Assert.IsTrue(uploaded);
+            Assert.AreEqual(count, FindLine(scene, node)?.LineCount);
+            Assert.AreEqual((int)count * 2, line.UploadedVertexCount);
+            Assert.AreEqual(line.VertexBuffer.GpuAddress, scene.GetMeshInfo(line).VertexBufferAddress);
+        }
     }
 
     [TestMethod]
@@ -679,25 +682,101 @@ public sealed class GeometryElementCountTests
     }
 
     [TestMethod]
-    public async Task AsyncUpdate_ChangesVersionOnlyWithTheSize()
+    public void EditedDynamicGeometry_LeavesTheBuffersOfSubmittedFramesAlone()
+    {
+        var context = new MockContext { CompleteSubmitsImmediately = false };
+        using var scene = new Scene(context);
+        var geometry = new Geometry(isDynamic: true);
+        Fill(geometry, 2);
+        scene.AddMesh(scene.Add(geometry));
+        var inFlight = new Queue<(SubmitHandle Submit, BufferHandle Buffer, float Value)>();
+        var buffers = new HashSet<BufferHandle>();
+        for (var frame = 0; frame < 20; ++frame)
+        {
+            if (inFlight.Count == 2)
+            {
+                context.CompleteSubmit(inFlight.Dequeue().Submit); // Like Engine.BeginFrame
+            }
+            geometry.Vertices[0] = new Vector4(frame, 0, 0, 1);
+            geometry.MarkDirty(GeometryBufferType.Vertex);
+            scene.Update();
+            foreach (var (_, buffer, value) in inFlight)
+            {
+                Assert.AreEqual(value, ReadFirst(buffer), $"Frame {frame} changed a buffer that is in flight.");
+            }
+            Assert.AreEqual(frame, ReadFirst(geometry.VertexBuffer));
+            buffers.Add(geometry.VertexBuffer);
+            var submit = ((IContext)context).Submit(context.AcquireCommandBuffer(), default, default);
+            inFlight.Enqueue((submit, geometry.VertexBuffer, frame));
+        }
+        Assert.IsLessThanOrEqualTo(4, buffers.Count, "The buffers are not used again.");
+
+        float ReadFirst(BufferHandle buffer)
+        {
+            unsafe
+            {
+                Vector4 value;
+                Assert.AreEqual(ResultCode.Ok, context.Download(buffer, (nint)(&value), (uint)sizeof(Vector4)));
+                return value.X;
+            }
+        }
+    }
+
+    [TestMethod]
+    public void StaticMesh_DrawsNewIndicesInTheSameFrame()
+    {
+        using var scene = new Scene();
+        var first = new Geometry();
+        Fill(first, 2);
+        var second = new Geometry();
+        Fill(second, 3);
+        var firstNode = scene.AddMesh(scene.Add(first));
+        var secondNode = scene.AddMesh(scene.Add(second));
+        AssertDraws(6, 9);
+
+        Fill(first, 50);
+        first.MarkDirty(GeometryBufferType.Vertex | GeometryBufferType.Index);
+        AssertDraws(150, 9);
+
+        void AssertDraws(uint firstCount, uint secondCount)
+        {
+            scene.Update();
+            var streams = scene.Provider.MeshDrawStreams.AllStreams;
+            var (a, b) = (FindDraw(streams, firstNode)!.Value, FindDraw(streams, secondNode)!.Value);
+            Assert.AreEqual((0u, firstCount), (a.FirstIndex, a.IndexCount));
+            Assert.AreEqual((firstCount, secondCount), (b.FirstIndex, b.IndexCount));
+            Assert.AreEqual(firstCount + secondCount, scene.Provider.StaticMeshIndexData.Count);
+        }
+    }
+
+    [TestMethod]
+    public async Task Update_IsVisibleOnceTheRenderLoopCommitsIt()
     {
         using var context = new MockContext();
         context.Initialize();
         using var manager = new GeometryManager(context);
         var geometry = new Geometry([new(0, 0, 0, 1), new(1, 0, 0, 1)], Topology.Line);
         Assert.IsTrue((await manager.AddAsync(geometry)).Success);
+        Assert.AreEqual(0, geometry.UploadedVertexCount);
+        manager.UpdateDirtyBuffers(context);
         Assert.AreEqual(2, geometry.UploadedVertexCount);
-        var version = manager.ElementCountVersion;
 
-        geometry.Vertices[0] = new Vector4(5, 0, 0, 1);
-        Assert.AreEqual(ResultCode.Ok, await geometry.UpdateBuffersAsync(context, GeometryBufferType.Vertex));
-        Assert.AreEqual(version, manager.ElementCountVersion);
+        foreach (var async in new[] { false, true })
+        {
+            var version = manager.ChangeVersion;
+            var count = geometry.UploadedVertexCount;
+            geometry.Vertices.Add(new Vector4(2, 0, 0, 1));
+            var result = async
+                ? await geometry.UpdateBuffersAsync(context, GeometryBufferType.Vertex)
+                : geometry.UpdateBuffers(context, GeometryBufferType.Vertex);
+            Assert.AreEqual(ResultCode.Ok, result);
+            Assert.AreEqual(count, geometry.UploadedVertexCount);
+            Assert.AreEqual(version, manager.ChangeVersion);
 
-        geometry.Vertices.Add(new Vector4(2, 0, 0, 1));
-        Assert.AreEqual(2, geometry.UploadedVertexCount);
-        Assert.AreEqual(ResultCode.Ok, await geometry.UpdateBuffersAsync(context, GeometryBufferType.Vertex));
-        Assert.AreEqual(3, geometry.UploadedVertexCount);
-        Assert.AreNotEqual(version, manager.ElementCountVersion);
+            manager.UpdateDirtyBuffers(context);
+            Assert.AreEqual(count + 1, geometry.UploadedVertexCount);
+            Assert.AreEqual(version + 1, manager.ChangeVersion);
+        }
 
         manager.Remove(geometry);
         Assert.AreEqual(0, geometry.UploadedVertexCount);

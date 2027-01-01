@@ -162,10 +162,12 @@ public class MockVariantPreservationPropertyTests
             throw new NotImplementedException();
         public int Count => 0;
         public int TotalStaticIndexCount => 0;
-        public ulong ElementCountVersion => 0;
-        public ulong ContentVersion => 0;
+        public ulong ChangeVersion => 0;
+        public ulong StaticIndexVersion => 0;
 
-        public bool TryGetElementCountChanges(ulong version, ICollection<Geometry> changed) => false;
+        public bool TryGetChanges(ulong version, ICollection<Geometry> changed) => false;
+
+        public void UpdateDirtyBuffers(IContext context) { }
 
         public Handle<GeometryResourceType> Add(Geometry geometry) =>
             Handle<GeometryResourceType>.Null;

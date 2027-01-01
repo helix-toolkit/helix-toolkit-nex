@@ -8,7 +8,7 @@ internal sealed class MeshInfoData : Initializable, IRenderData
     private ElementBuffer<MeshInfo>? _buffer;
 
     // The version of the geometries in the buffer, null before the first upload
-    private ulong? _contentVersion;
+    private ulong? _version;
 
     public IContext Context => _resourceManager.Context;
 
@@ -32,10 +32,9 @@ internal sealed class MeshInfoData : Initializable, IRenderData
         {
             return false;
         }
-        // Not the GeometryUpdatedEvent, which arrives in the next frame: the draws use the new size of a
-        // geometry in this one. Read before uploading, so a change made meanwhile triggers another update.
-        var contentVersion = _resourceManager.Geometries.ContentVersion;
-        if (contentVersion == _contentVersion)
+        // Read before uploading, so that bounds changed meanwhile by another thread trigger another update
+        var version = _resourceManager.Geometries.ChangeVersion;
+        if (version == _version)
         {
             return true;
         }
@@ -45,7 +44,7 @@ internal sealed class MeshInfoData : Initializable, IRenderData
         Context.WaitAll(reset: false);
         if (_resourceManager.Geometries.UploadMeshInfoDynamic(_buffer).CheckResult() == ResultCode.Ok)
         {
-            _contentVersion = contentVersion;
+            _version = version;
         }
         return true;
     }
@@ -66,7 +65,7 @@ internal sealed class MeshInfoData : Initializable, IRenderData
     {
         _buffer?.Dispose();
         _buffer = null;
-        _contentVersion = null;
+        _version = null;
         return ResultCode.Ok;
     }
 }

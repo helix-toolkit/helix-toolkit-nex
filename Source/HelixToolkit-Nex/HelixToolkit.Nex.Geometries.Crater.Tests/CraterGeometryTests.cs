@@ -338,14 +338,28 @@ public sealed class CraterGeometryTests
     }
 
     [TestMethod]
-    public void CopyTo_StaticGeometryInManager_Throws()
+    public void CopyTo_StaticGeometryInManager_ReplacesItsContents()
     {
         using var context = new MockContext();
         context.Initialize();
         using var manager = new GeometryManager(context);
         using var target = CreateBox();
         Assert.IsTrue(manager.Add(target).Valid);
-        using var mesh = target.ToCraterMesh();
-        Assert.ThrowsExactly<InvalidOperationException>(() => mesh.CopyTo(target));
+        manager.UpdateDirtyBuffers(context);
+        var version = manager.StaticIndexVersion;
+        using var tool = CreateBox();
+        for (var i = 0; i < tool.Vertices.Count; ++i)
+        {
+            tool.Vertices[i] += new Vector4(0.3f, 0.3f, 0.3f, 0);
+        }
+        using var result = target.Subtract(tool);
+        using var mesh = result.ToCraterMesh();
+
+        mesh.CopyTo(target);
+        manager.UpdateDirtyBuffers(context);
+
+        Assert.AreEqual(result.Vertices.Count, target.UploadedVertexCount);
+        Assert.AreEqual((int)target.IndexCount, manager.TotalStaticIndexCount);
+        Assert.IsGreaterThan(version, manager.StaticIndexVersion);
     }
 }

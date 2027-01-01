@@ -49,6 +49,36 @@ public sealed class GeometryPendingUploadTests
         new([new Vector4(0, 0, 0, 1), new Vector4(1, 0, 0, 1), new Vector4(0, 1, 0, 1)], [0u, 1u, 2u]);
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task FailedBuffer_IsReportedAfterTheOtherUploads(bool managed)
+    {
+        using var context = new DeferredUploadContext();
+        Assert.AreEqual(ResultCode.Ok, context.Initialize());
+        using var manager = new GeometryManager(context);
+        using var geometry = CreateGeometry();
+        geometry.VertexColors.AddRange([Vector4.One, Vector4.One, Vector4.One]);
+        var created = 0;
+        context.FailBufferCreation = _ => ++created == 2; // The first buffer is uploaded
+
+        if (managed)
+        {
+            var add = manager.AddAsync(geometry);
+            Assert.IsFalse(add.IsCompleted, "The upload still reads the vertices.");
+            context.CompleteUploads();
+            Assert.IsFalse((await add).Success);
+        }
+        else
+        {
+            var update = geometry.UpdateBuffersAsync(context, GeometryBufferType.All);
+            Assert.IsFalse(update.IsCompleted, "The upload still reads the vertices.");
+            context.CompleteUploads();
+            Assert.AreEqual(ResultCode.OutOfMemory, await update);
+        }
+        Assert.IsFalse(geometry.HasPendingBufferUpdate);
+    }
+
+    [TestMethod]
     public async Task ChangesMadeDuringAnUpload_AreUploadedAfterIt()
     {
         using var context = new DeferredUploadContext();
@@ -135,6 +165,7 @@ public sealed class GeometryPendingUploadTests
         add = manager.AddAsync(geometry);
         context.CompleteUploads();
         Assert.IsTrue((await add).Success);
+        manager.UpdateDirtyBuffers(context);
         Assert.IsTrue(geometry.VertexBuffer.Valid);
         Assert.AreEqual(1, manager.Count);
     }
