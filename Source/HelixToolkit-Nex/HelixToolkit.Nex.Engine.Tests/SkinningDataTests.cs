@@ -40,6 +40,12 @@ public sealed class SkinningDataTests
         _context.Dispose();
     }
 
+    private bool UpdateFrame()
+    {
+        _geometryManager.UpdateDirtyBuffers(_context); // Like ResourceManager.Update
+        return _skinningData.Update();
+    }
+
     private Geometry CreateGeometry(bool skinned)
     {
         var geometry = new Geometry(
@@ -80,7 +86,7 @@ public sealed class SkinningDataTests
         var skinning = CreateSkinning();
         _ = new MeshNode(_world, "Skinned") { Geometry = geometry, Skinning = skinning };
 
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
 
         Assert.AreEqual(1, _skinningData.Dispatches.Length);
         Assert.AreSame(skinning, _skinningData.Dispatches[0].Skinning);
@@ -115,7 +121,7 @@ public sealed class SkinningDataTests
         _world.SortSceneNodes();
         _world.UpdateTransforms();
 
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
 
         var bound = new GpuJointInfluence { Joint0 = 1, Weights = Vector4.UnitX };
         var local = skinning.SkinPosition(new Vector3(2, 0, 0), bound);
@@ -151,7 +157,7 @@ public sealed class SkinningDataTests
         {
             node.Skinning = CreateSkinning();
         }
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
         Assert.AreEqual(3, _skinningData.Dispatches[0].VertexCount);
 
         // Not uploaded yet: the old vertices
@@ -164,13 +170,13 @@ public sealed class SkinningDataTests
                 geometry.JointInfluences.Add(new GpuJointInfluence { Weights = Vector4.UnitX });
             }
         }
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
         Assert.AreEqual(1, _skinningData.Dispatches.Length);
         Assert.AreEqual(3, _skinningData.Dispatches[0].VertexCount);
 
         // Joint influences or morph deltas are still those of the old vertices
         geometry.UpdateBuffers(_context, GeometryBufferType.Vertex);
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
         Assert.AreEqual(0, _skinningData.Dispatches.Length);
         Assert.IsFalse(node.Entity.Get<MeshDrawInfo>().DeformedVertexBuffer.Valid);
 
@@ -180,7 +186,7 @@ public sealed class SkinningDataTests
             geometry.MorphTargets.Add(CreateTarget(303));
         }
         geometry.UpdateBuffers(_context, GeometryBufferType.All);
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
         Assert.AreEqual(1, _skinningData.Dispatches.Length);
         Assert.AreEqual(303, _skinningData.Dispatches[0].VertexCount);
 
@@ -201,7 +207,7 @@ public sealed class SkinningDataTests
         var geometry = CreateGeometry(skinned: false);
         _ = new MeshNode(_world, "NotSkinnable") { Geometry = geometry, Skinning = CreateSkinning() };
 
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
 
         Assert.AreEqual(0, _skinningData.Dispatches.Length);
     }
@@ -213,7 +219,7 @@ public sealed class SkinningDataTests
         _ = new MeshNode(_world, "A") { Geometry = CreateGeometry(true), Skinning = skinning };
         _ = new MeshNode(_world, "B") { Geometry = CreateGeometry(true), Skinning = skinning };
 
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
 
         Assert.AreEqual(1, _skinningData.Dispatches.Length);
     }
@@ -226,11 +232,11 @@ public sealed class SkinningDataTests
             Geometry = CreateGeometry(true),
             Skinning = CreateSkinning(),
         };
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
         Assert.AreEqual(1, _skinningData.Dispatches.Length);
 
         node.Skinning = null;
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
 
         Assert.AreEqual(0, _skinningData.Dispatches.Length);
     }
@@ -245,7 +251,7 @@ public sealed class SkinningDataTests
         };
         node.Enabled = false;
 
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
 
         Assert.AreEqual(0, _skinningData.Dispatches.Length);
     }
@@ -263,10 +269,10 @@ public sealed class SkinningDataTests
         _world.SortSceneNodes();
         _world.UpdateTransforms();
 
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
         var uploaded = skinning.JointMatrixBuffer;
 
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
         Assert.AreSame(uploaded, skinning.JointMatrixBuffer);
         Assert.AreEqual(1, _skinningData.Dispatches.Length, "Still dispatched without an upload.");
 
@@ -274,7 +280,7 @@ public sealed class SkinningDataTests
         joint1.NotifyTransformChanged();
         _world.UpdateTransforms();
 
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
         Assert.AreNotSame(uploaded, skinning.JointMatrixBuffer);
         var moved = skinning.SkinPosition(
             Vector3.Zero,
@@ -317,6 +323,7 @@ public sealed class SkinningDataTests
         geometry.MorphTargets.Add(up);
         geometry.MorphTargets.Add(side);
         Assert.IsTrue(_geometryManager.Add(geometry).Valid);
+        _geometryManager.UpdateDirtyBuffers(_context);
         Assert.IsTrue(geometry.MorphDeltaBuffer.Valid);
         return geometry;
     }
@@ -328,7 +335,7 @@ public sealed class SkinningDataTests
         var morphing = new Morphing(new MorphWeights([0.5f, 0f]));
         var node = new MeshNode(_world, "Morphed") { Geometry = geometry, Morphing = morphing };
 
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
 
         Assert.AreEqual(1, _skinningData.Dispatches.Length);
         var dispatch = _skinningData.Dispatches[0];
@@ -356,7 +363,7 @@ public sealed class SkinningDataTests
             Morphing = morphing,
         };
 
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
 
         Assert.AreEqual(1, _skinningData.Dispatches.Length);
         Assert.AreSame(skinning, _skinningData.Dispatches[0].Skinning);
@@ -367,7 +374,7 @@ public sealed class SkinningDataTests
 
         // Removing the skinning hands the output over to the morphing.
         node.Skinning = null;
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
         Assert.IsTrue(morphing.MorphedVertexBuffer.Valid);
         Assert.AreSame(morphing.MorphedVertexBuffer, node.Entity.Get<MeshDrawInfo>().DeformedVertexBuffer);
     }
@@ -383,13 +390,13 @@ public sealed class SkinningDataTests
             Skinning = skinning,
             Morphing = morphing,
         };
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
         Assert.IsTrue(skinning.SkinnedVertexBuffer.Valid);
 
         // The new geometry has morph targets but no joint influences: the skinning no longer
         // applies, so its stale output must not be drawn.
         node.Geometry = CreateMorphGeometry(skinned: false);
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
 
         Assert.IsNull(_skinningData.Dispatches[0].Skinning);
         Assert.IsFalse(skinning.SkinnedVertexBuffer.Valid);
@@ -402,11 +409,11 @@ public sealed class SkinningDataTests
     {
         var morphing = new Morphing(new MorphWeights([1f, 0f]));
         var node = new MeshNode(_world, "Morphed") { Geometry = CreateMorphGeometry(false), Morphing = morphing };
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
         Assert.IsTrue(morphing.MorphedVertexBuffer.Valid);
 
         node.Geometry = CreateGeometry(skinned: false);
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
 
         Assert.AreEqual(0, _skinningData.Dispatches.Length);
         Assert.IsFalse(node.Entity.Get<MeshDrawInfo>().DeformedVertexBuffer.Valid, "Falls back to the base vertices.");
@@ -419,16 +426,16 @@ public sealed class SkinningDataTests
         var morphing = new Morphing(weights);
         _ = new MeshNode(_world, "Morphed") { Geometry = CreateMorphGeometry(false), Morphing = morphing };
 
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
         Assert.AreEqual(0, morphing.ActiveWeightCount);
         Assert.AreEqual(1, _skinningData.Dispatches.Length, "Dispatched with all weights zero.");
         var uploaded = morphing.WeightBuffer;
 
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
         Assert.AreSame(uploaded, morphing.WeightBuffer, "Unchanged weights do not advance the ring.");
 
         weights[1] = 0.25f;
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
         Assert.AreNotSame(uploaded, morphing.WeightBuffer);
         Assert.AreEqual(1, morphing.ActiveWeightCount);
     }
@@ -441,7 +448,7 @@ public sealed class SkinningDataTests
         var morphing = new Morphing(weights);
         _ = new MeshNode(_world, "Morphed") { Geometry = geometry, Morphing = morphing };
 
-        Assert.IsTrue(_skinningData.Update());
+        Assert.IsTrue(UpdateFrame());
 
         // Vertex 2: base (0, 1, 0) + 0.5 * (0, 0, 1) + 2 * (2, 0, 0).
         var morphed = morphing.MorphPosition(geometry, 2, new Vector3(0, 1, 0));

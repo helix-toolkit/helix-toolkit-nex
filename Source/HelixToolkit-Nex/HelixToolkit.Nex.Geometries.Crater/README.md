@@ -73,7 +73,7 @@ The [CraterCutting sample](https://github.com/helix-toolkit/helix-toolkit-nex/tr
 - If an input has tangents, the results of the other operations have them, too. Where Crater has none, for example on cut surfaces or after `Simplify`, they are generated. Results that you convert yourself with `ToGeometry` only get them on cut surfaces; call `TangentGenerator.ComputeTangents` if Crater dropped them all.
 - A cut that removes everything returns a geometry without vertices. You can pass it to the operations above, where it has no volume. `ToCraterMesh` throws an `InvalidInputException` for it.
 - `Subtract`, `Union` and `Intersect` throw an `OpenMeshException` for meshes with holes. Call `Repair` first, or set `AllowOpen`. Other errors are a `CraterException`, too.
-- A static geometry that was added to a `GeometryManager` cannot be the target of `CopyTo`.
+- `CopyTo` works with static geometry, too, but each call creates new buffers and packs the indices of all static geometries again. Use dynamic geometry for interactive cuts.
 - To only *show* a cut without changing the mesh, the cross sections of `HelixToolkit.Nex.Rendering` are cheaper.
 
 ## Platforms

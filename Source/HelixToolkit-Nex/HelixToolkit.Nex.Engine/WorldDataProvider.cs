@@ -150,10 +150,6 @@ public sealed class WorldDataProvider : IRenderDataProvider, IDisposable
         {
             return false;
         }
-        // Another thread may have finished an upload since the resources were updated, and the draws may use
-        // its new size. They need the new buffers then. After the draws, since a buffer that is newer than the
-        // size of a draw is large enough, but an older one may not be. Does nothing otherwise.
-        ResourceManager.MeshInfoData.Update();
         _gizmoDataProvider.Update();
         return true;
     }

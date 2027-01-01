@@ -125,9 +125,6 @@ internal sealed class MeshDrawStream : DrawStreamBase<MeshDraw, MeshDrawInfo>
         return comp.Variants;
     }
 
-    // Dynamic geometry is only in dynamic streams
-    protected override bool TracksGeometries => IsDynamic;
-
     protected override Geometry? GetGeometry(ref MeshDrawInfo comp)
     {
         return comp.Geometry;

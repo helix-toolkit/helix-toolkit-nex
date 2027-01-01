@@ -158,6 +158,7 @@ public sealed class PerFrameRingRetirementTests
             drawStream.EntityAdded(line.Entity);
             lines.Add(line);
         }
+        geometryManager.UpdateDirtyBuffers(context);
         Assert.IsTrue(drawStream.Update(), "The initial rebuild failed.");
 
         var inFlight = new Queue<Frame>();

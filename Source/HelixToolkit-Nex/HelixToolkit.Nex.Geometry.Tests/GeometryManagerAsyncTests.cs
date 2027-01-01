@@ -77,10 +77,11 @@ public sealed class GeometryManagerAsyncTests
         };
 
         await _manager!.AddAsync(geometry);
+        _manager.UpdateDirtyBuffers(_vkContext!);
 
         Assert.IsTrue(
             geometry.VertexBuffer.Valid,
-            "VertexBuffer should be valid after awaiting AddAsync."
+            "VertexBuffer should be valid in the frame after AddAsync."
         );
     }
 
@@ -95,6 +96,7 @@ public sealed class GeometryManagerAsyncTests
         geometry.VertexColors = [.. Enumerable.Repeat(new Vector4(1, 0, 0, 1), 64)];
 
         await _manager!.AddAsync(geometry);
+        _manager.UpdateDirtyBuffers(_vkContext!);
 
         Assert.IsTrue(geometry.VertexBuffer.Valid, "VertexBuffer should be valid.");
         Assert.IsTrue(geometry.IndexBuffer.Valid, "IndexBuffer should be valid for dynamic geometry with indices.");

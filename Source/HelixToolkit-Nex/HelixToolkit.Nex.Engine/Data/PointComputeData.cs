@@ -156,7 +156,6 @@ internal sealed class PointComputeData(IResourceManager resourceManager, World w
         if (
             compute.IsDisposed
             || geometry.UploadedVertexCount == 0
-            || geometry.HasPendingBufferUpdate
             || !geometry.VertexBuffer.Valid
         )
         {
