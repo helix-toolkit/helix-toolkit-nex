@@ -77,6 +77,10 @@
                     "value": "Samples/Integration/Billboard/bin/LinuxDebug/net10.0/Billboard"
                 },
                 {
+                    "label": "Integration / CncSimulator",
+                    "value": "Samples/Integration/CncSimulator/bin/LinuxDebug/net10.0/CncSimulator"
+                },
+                {
                     "label": "Integration / CraterCutting",
                     "value": "Samples/Integration/CraterCutting/bin/LinuxDebug/net10.0/CraterCutting"
                 },
@@ -185,6 +189,10 @@
                 {
                     "label": "Integration / Billboard",
                     "value": "Samples/Integration/Billboard/bin/Debug/net10.0/Billboard.exe"
+                },
+                {
+                    "label": "Integration / CncSimulator",
+                    "value": "Samples/Integration/CncSimulator/bin/Debug/net10.0/CncSimulator.exe"
                 },
                 {
                     "label": "Integration / CraterCutting",
