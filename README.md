@@ -53,7 +53,7 @@ Currently in development.
     - :white_check_mark: Tone mapping post-processing effect.
     - :white_check_mark: Cascade shadow map.
     - :white_check_mark: Cross sections with filled cuts. [Demo](Source/HelixToolkit-Nex/Samples/Integration/CrossSection/README.md)
-  - :white_check_mark: Mesh cutting and repair with Crater. [Demo](Source/HelixToolkit-Nex/Samples/Integration/CraterCutting/README.md)
+  - :white_check_mark: Mesh cutting and repair with Crater. [Demo](Source/HelixToolkit-Nex/Samples/Integration/CraterCutting/README.md), [CNC simulator](Source/HelixToolkit-Nex/Samples/Integration/CncSimulator/README.md)
   - :white_check_mark: GPU picking.
   - :white_check_mark: Async Buffer/Texture upload with transfer queue.
   - :white_check_mark: Texture loading and caching system.
