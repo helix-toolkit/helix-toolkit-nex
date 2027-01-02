@@ -3,12 +3,13 @@
 [![License: MIT](https://img.shields.io/github/license/helix-toolkit/helix-toolkit-nex)](https://github.com/helix-toolkit/helix-toolkit-nex/blob/main/LICENSE)
 [![Github Action](https://github.com/helix-toolkit/helix-toolkit-nex/actions/workflows/ci.yml/badge.svg)](https://github.com/helix-toolkit/helix-toolkit-nex/actions?query=workflow%3ACI
 )
+[![Sponsor](https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/holance)
 
 HelixToolkit Nex is the next generation 3D graphics engine from HelixToolkit. It offers a unified graphics interface designed to support multiple backend implementations, with an initial focus on Vulkan 1.3.
 
 The graphics interface and Vulkan backend are inspired by [LightWeightVk](https://github.com/corporateshark/lightweightvk).
 
-Currently in development.
+HelixToolkit Nex is a hobby project that I maintain in my spare time. Sponsorship helps offset the cost of maintaining it and lets me keep improving it. If you find this project useful, please consider [sponsoring HelixToolkit Nex](https://github.com/sponsors/holance). Any amount is appreciated!
 
 ## Minimum Requirements
 - Windows 10 or later
